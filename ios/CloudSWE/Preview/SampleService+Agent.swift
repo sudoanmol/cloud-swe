@@ -14,8 +14,8 @@ nonisolated extension SampleService {
         box.withLock { $0.pace = .milliseconds(900) }
     }
 
-    /// Reads a waiting steer, as Pi does at its next step: its entry lands, marked steered as the server marks it,
-    /// then the session stops listing it.
+    /// Reads a waiting steer, as the agent does at its next step: its entry lands, marked steered as the server marks
+    /// it, then the session stops listing it.
     func read(steer operation: OperationID, in conversation: ConversationRef) {
         guard box.withLock({ $0.pace }) != nil else { return }
         Task {
@@ -130,7 +130,7 @@ nonisolated private struct SampleAgent {
         }
     }
 
-    /// Streams text into the live message a few words at a time, as Pi's partials arrive.
+    /// Streams text into the live message a few words at a time, as the server's do.
     private func stream(_ text: String, as block: (String) -> ContentBlock) async throws {
         let words = text.split(separator: " ", omittingEmptySubsequences: false)
         let start = try act { $0.now }

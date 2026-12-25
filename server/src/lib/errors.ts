@@ -2,6 +2,7 @@
 
 import { ApiError, type ApiErrorCode } from '@cloud-swe/protocol';
 import { ENVIRONMENT_LIMITS } from '@cloud-swe/protocol/environments';
+import { MCP_LIMITS } from '@cloud-swe/protocol/mcp';
 import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -45,6 +46,11 @@ const API_ERRORS = {
     status: 409,
     message:
       'Another network secret already goes to that host in the same header. Replace that one, or store this key as a variable, which the agent can read.',
+  },
+  mcp_server_not_found: { status: 404, message: "That MCP server doesn't exist. It may have been removed." },
+  mcp_server_limit: {
+    status: 409,
+    message: `You have reached the limit of ${MCP_LIMITS.servers} MCP servers. Remove one, then try again.`,
   },
   no_environment: {
     status: 409,
@@ -154,10 +160,6 @@ const API_ERRORS = {
   model_unavailable: {
     status: 503,
     message: 'Add your {provider} API key in Settings, then try again.',
-  },
-  message_unconfirmed: {
-    status: 503,
-    message: "We couldn't confirm your message was received. Try again; it won't be sent twice.",
   },
   cancel_unconfirmed: { status: 503, message: "We couldn't confirm the work was stopped. Try cancelling again." },
   internal_error: { status: 500, message: 'Something went wrong on our side. Try again in a moment.' },

@@ -129,6 +129,10 @@ struct ToolSummaryTests {
         ("ls", ["path": "src"], "Listed src"),
         ("web_search", ["query": "github rate limits"], "Searched the web for github rate limits"),
         ("codemode", [:], "Ran a script"),
+        ("skill", ["name": "review"], "Used the skill review"),
+        ("mcp_search", ["query": "open issues"], "Searched the MCP tools for open issues"),
+        ("mcp_call", ["server": "linear", "tool": "list_issues"], "Used linear list_issues"),
+        ("mcp_call", [:], "Used an MCP tool"),
         ("git", [:], "Used Git"),
         ("environment", [:], "Updated the environment"),
         ("set_environment_variable", [:], "Updated the environment"),
@@ -147,6 +151,6 @@ struct ToolGroupSummaryTests {
         let calls = ["read", "grep", "edit", "web_search", "bash", "bash"].map {
             Sample.toolActivity($0, arguments: ["path": .string("src/\($0).ts")])
         }
-        #expect(ToolGroupSummary.sentence(calls.compactMap(ToolSummary.init)) == "Changed 1 file, ran 2 commands, and performed 3 other actions")
+        #expect(ToolGroupSummary.sentence(calls.compactMap { ToolSummary($0) }) == "Changed 1 file, ran 2 commands, and performed 3 other actions")
     }
 }

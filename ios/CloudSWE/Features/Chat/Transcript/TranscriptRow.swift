@@ -98,13 +98,11 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
         /// Only when nothing else on screen says that the model is working.
         case thinking
         case stopping
-        /// Pi is waiting out a provider failure.
+        /// The server is waiting out a provider failure.
         case retrying(Open<RunFailureCode>, at: Date)
         case compacting
         /// An unknown command outcome is being checked.
         case checking
-        /// The sandbox is starting.
-        case starting
     }
 
     enum RunFailure: Hashable, Sendable {
@@ -124,6 +122,8 @@ nonisolated struct TranscriptRow: Identifiable, Hashable, Sendable {
             case .billing:
                 self = .transient(message: "The model provider refused the key's billing. Check your account there.")
             case .contextOverflow: self = .transient(message: "This chat ran out of room for the model.")
+            case .unfinished:
+                self = .transient(message: "The model stopped before it was done. Its answers were empty or cut off.")
             case .internal, .unknown, nil:
                 self = .transient(message: "Something went wrong talking to the model.")
             }

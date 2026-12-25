@@ -1,10 +1,10 @@
 import { BACKGROUND_LIMITS, BackgroundCommandId } from '@cloud-swe/protocol/background';
-import { defineTool } from '@earendil-works/pi-durable';
-import { createBashTool } from '@earendil-works/pi-durable/tools';
-import { int, obj, opt, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
-import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
-import { invalid, text } from '../lib/tool-result.ts';
+import type { Diagnostic } from '../harness/entries.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { defineTool } from '../harness/tools.ts';
+import { text } from '../lib/tool-result.ts';
 import {
   backgroundCommandView,
   backgroundOutput,
@@ -15,10 +15,11 @@ import {
   stopWaitMs,
 } from './background.ts';
 import { outputSlice, type SliceLimit } from './output-slice.ts';
-import { unresolvedReason } from './records.ts';
-import { commandPrefix, ShellInput } from './supervisor.ts';
+import { bashParameters, shellInput } from './shell-input.ts';
+import { UNRESOLVED } from './state.ts';
+import { commandPrefix } from './supervisor.ts';
 
-// Pi keeps the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
+// The model gets the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
 // both with room for its first line and its last, so the text arrives whole and the next offset is never cut off.
 const READ: SliceLimit = { bytes: 50_000, lines: 1_990 };
 const START = `Start a bash command in the background, in the current working directory, and return at once with its ID. Use it for anything that keeps running, such as a dev server or a watcher, instead of \`&\`, \`nohup\` or \`setsid\` in bash: those escape stop and are not tracked. The command keeps running after your turn ends; read it with bash_output and stop it with bash_stop. A paused sandbox freezes it and a resumed one continues it. At most ${BACKGROUND_LIMITS.running} run at once. Optionally provide a timeout in seconds.`;
@@ -45,29 +46,20 @@ const describe = (command: ReturnType<typeof backgroundCommandView>) => {
 const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
 
-const idParameter = str({ description: 'The background command ID bash_background returned' });
+const idParameter = z.string().describe('The background command ID bash_background returned');
 
 export function backgroundTools(host: ToolHost) {
-  const bash = createBashTool();
-
   const start = defineTool({
     name: 'bash_background',
     description: START,
-    parameters: bash.parameters,
+    parameters: bashParameters,
     // The command's ID derives from this call, so a replay finds it and never starts it again.
     replay: 'safe',
-    async execute(args, api, context) {
-      const sandbox = await toolWorkspace(host);
-
-      const input = ShellInput.safeParse({
-        command: args.command,
-        cwd: api.env?.cwd ?? (await sandbox.root()),
-        timeoutSeconds: args.timeout,
-      });
-
-      if (!input.success) return text(invalid(input.error), true);
-
-      const started = await startBackground(host, sandbox, api, input.data, context.abortSignal);
+    async execute(args, call) {
+      const sandbox = await toolWorkspace(host, call.signal);
+      const input = shellInput(args, await sandbox.root());
+      const diagnostics: Diagnostic[] = [];
+      const started = await startBackground(host, sandbox, input, call, (warning) => diagnostics.push(warning));
 
       if (started === 'limit')
         return text(
@@ -75,29 +67,30 @@ export function backgroundTools(host: ToolHost) {
           true,
         );
 
-      if (started === 'blocked') return text(unresolvedReason, true);
+      if (started === 'blocked') return text(UNRESOLVED, true);
 
       const command = backgroundCommandView(started);
       const { output } = started.record;
 
-      return text(
-        `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.`,
-      );
+      return {
+        output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.`,
+        diagnostics,
+      };
     },
   });
 
   const output = defineTool({
     name: 'bash_output',
     description: OUTPUT,
-    parameters: obj({
-      id: opt(idParameter),
-      offset: opt(int({ minimum: 0, description: 'Read from this byte of the output' })),
+    parameters: z.object({
+      id: idParameter.optional(),
+      offset: z.int().min(0).optional().describe('Read from this byte of the output'),
     }),
     replay: 'safe',
-    async execute(args) {
+    async execute(args, { signal }) {
       if (args.id === undefined) {
         // The sandbox runs during a tool call, so the list is current; a failed refresh lists what was last seen.
-        await refreshOpenBackground(host, await toolWorkspace(host));
+        await refreshOpenBackground(host, await toolWorkspace(host, signal));
         const rows = listBackground(host.store);
 
         return text(
@@ -108,7 +101,8 @@ export function backgroundTools(host: ToolHost) {
       }
 
       const id = BackgroundCommandId.safeParse(args.id);
-      const read = id.success ? await backgroundOutput(host, await toolWorkspace(host), id.data) : undefined;
+
+      const read = id.success ? await backgroundOutput(host, await toolWorkspace(host, signal), id.data) : undefined;
 
       if (!read) return text(`No background command has the ID ${args.id}.`, true);
       const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
@@ -128,11 +122,14 @@ export function backgroundTools(host: ToolHost) {
   const stopTool = defineTool({
     name: 'bash_stop',
     description: stop(stopWaitMs(host.env)),
-    parameters: obj({ id: idParameter }),
+    parameters: z.object({ id: idParameter }),
     replay: 'safe',
-    async execute(args) {
+    async execute(args, { signal }) {
       const id = BackgroundCommandId.safeParse(args.id);
-      const row = id.success ? await stopBackground(host, await toolWorkspace(host), id.data, 'agent') : undefined;
+
+      const row = id.success
+        ? await stopBackground(host, await toolWorkspace(host, signal), id.data, 'agent')
+        : undefined;
 
       if (!row) return text(`No background command has the ID ${args.id}.`, true);
 

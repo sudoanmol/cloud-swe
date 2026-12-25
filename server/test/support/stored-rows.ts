@@ -1,5 +1,5 @@
 import type { StateDb } from '../../src/db/state.ts';
-import { fakeSession, storedSession } from './fakes.ts';
+import { baseRepo, fakeSession, storedSession, transcriptOf } from './fakes.ts';
 
 type Row = {
   title?: string;
@@ -16,12 +16,18 @@ export const rowId = (n: number) => `00000000-0000-4000-8000-${String(n).padStar
 export function writeRow(db: StateDb, n: number, { title, repo, messages = [], updatedAt, archivedAt }: Row = {}) {
   const session = fakeSession({ id: rowId(n), title: title ?? null, archivedAt: archivedAt ?? null });
   const store = storedSession(session, db);
-  store.saveActivity({ ...store.activity(), updatedAt: updatedAt ?? `2026-12-0${n}T00:00:00.000Z` });
+  store.saveActivity({
+    ...store.activity(),
+    preview: messages.at(-1) ?? null,
+    updatedAt: updatedAt ?? `2026-12-0${n}T00:00:00.000Z`,
+  });
 
-  if (repo) store.saveRepos([{ url: `https://github.com/${repo}`, path: 'repo', base: true }]);
+  if (repo) store.saveRepos(baseRepo(`https://github.com/${repo}`, 'repo'));
 
-  for (const [index, text] of messages.entries())
-    db.sql.query('INSERT INTO messages (session_id, entry, text) VALUES (?, ?, ?)').run(store.id, index + 1, text);
+  const { conversationId } = store.requireSession();
+
+  for (const text of messages)
+    transcriptOf(store).append(conversationId, { kind: 'user', user: { text, attachments: [], steered: false } });
 
   return store;
 }

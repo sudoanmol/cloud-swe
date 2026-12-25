@@ -23,13 +23,14 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 - **`backgroundCommands[].checkedAt`** says when the server last looked. After a run nothing looks, so one can read `running` with an old time. Reading its output looks, and keeps a running sandbox awake. A stop for a sleeping sandbox answers `running` with `stopping: true` and happens when it wakes.
 - **Files and changes** wake a sleeping sandbox and keep it awake for some minutes after each read. Read when the person opens or refreshes a view, never on a timer. No run starts. When `truncated`, the totals count only what was read, and a null patch means left out, not empty.
 - **A network secret's value** never comes back, nor its placeholder. Environment changes don't come over the stream: read `GET /v1/environments` again.
+- **An MCP server** is replaced whole by a `PUT`, key and sign-in included. Its key, path and arguments never come back. `POST /v1/mcp/servers/:name/test` connects to it, and may take 20 seconds. The answer `sign_in` holds a page to open in a browser, good for 10 minutes; test again afterwards.
 - **Images** are two uploads under one ID: the copy the model sees, which a message needs, and optionally the original. The app makes both; the server never resizes. The newest 20 that no message names are kept.
 - **A model change** counts from the next model request, also during a run. Leaving `effort` out keeps it, or takes the nearest the new model has.
 - **A tool entry with outcome `uncertain`** may still change.
 
 ## The stream
 
-`snapshot` replaces everything, `session` the session, `entries` adds or replaces finished entries, and `live` replaces what is being written now, at most every 100 ms. In one step they come as `entries`, `live`, `session`, so a run never looks ended before its last entry. A streaming message becomes an entry with the same `createdAt`. A compaction or reset adds a `native` marker and removes nothing.
+`snapshot` replaces everything, `session` the session, `entries` adds or replaces finished entries, and `live` replaces what is being written now, at most every 100 ms. In one step they come as `entries`, `live`, `session`, so a run never looks ended before its last entry. A streaming message becomes an entry with the same `createdAt`. A compaction adds a `compaction` entry and removes nothing. A `notice` entry is context for the model and shows nothing.
 
 ## What a client does with the stream
 
@@ -50,4 +51,4 @@ The same rules the server tests apply in `server/test/support/event-stream.ts`, 
 
 An older app must read a newer server. Response fields and variants are only added: keep an unknown enum value as its raw string, and decode an unknown variant as unknown. Request enums are closed.
 
-`fixtures/` holds one JSON sample per response, event and variant, which the Swift tests decode. `test/fixtures.test.ts` fails when a sample is missing or differs, and `bun run --cwd protocol fixtures` rewrites them.
+`fixtures/` holds one JSON sample per response, event and variant, which the Swift tests decode. Those of routes the app doesn't use are in `fixtures/without-app/`, which they leave out. `test/fixtures.test.ts` fails when a sample is missing or differs, and `bun run --cwd protocol fixtures` rewrites them.

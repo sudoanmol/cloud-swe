@@ -1,7 +1,7 @@
 import Foundation
 
-/// Any JSON the server passes through without a schema: tool arguments, a tool's structured output and details, a
-/// native entry's payload and the raw Pi record on a history entry.
+/// Any JSON the server passes through without a schema: tool arguments, and a tool's structured output and
+/// details.
 nonisolated enum JSONValue: Hashable, Sendable, Codable {
     case null
     case bool(Bool)

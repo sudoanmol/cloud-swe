@@ -5,11 +5,12 @@ import {
   SecretName,
   SecretRequest,
 } from '@cloud-swe/protocol/environments';
-import { defineTool } from '@earendil-works/pi-durable';
-import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
-import { type FollowUpHost, followUps, newestEntry } from '../core/follow-ups.ts';
-import type { SessionStore } from '../core/session-store.ts';
+import { callKey } from '../harness/entries.ts';
+import { type FollowUpHost, followUps } from '../harness/follow-ups.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
+import { defineTool } from '../harness/tools.ts';
 import { failure, renderMessage, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { invalid, text } from '../lib/tool-result.ts';
@@ -55,48 +56,40 @@ Usage notes:
 - A secret has one header for all its hosts, one host takes one key per header, and an environment's network secrets cover ${ENVIRONMENT_LIMITS.hosts} hosts in all.
 - You never see the value: once stored, the env var holds a placeholder that works like the real key on the allowed hosts.`;
 
-const parameters = obj({
-  name: str({
-    description: 'The env var name the code reads, such as OPENAI_API_KEY',
-    maxLength: ENVIRONMENT_LIMITS.secretNameLength,
-  }),
-  hosts: arr(
-    str({ description: 'An exact API host, such as api.openai.com', maxLength: ENVIRONMENT_LIMITS.hostLength }),
-    { minItems: 1, maxItems: ENVIRONMENT_LIMITS.hosts },
-  ),
-  header: opt(
-    str({
-      description: 'The header that carries the key; default what the secret has, or Authorization for a new one',
-    }),
-  ),
-  format: opt(
-    str({
-      description:
-        'What the header holds, such as "Token {key}"; default "Bearer {key}" for Authorization and "{key}" for any other header',
-    }),
-  ),
-  newKey: opt(
-    bool({
-      description: 'True when the stored key itself is wrong, such as expired or revoked, so the user enters a new one',
-    }),
-  ),
-  reason: str({
-    description: 'Why the task needs it, shown to the user',
-    maxLength: SECRET_REQUEST_LIMITS.reason,
-  }),
+const Host = z.string().max(ENVIRONMENT_LIMITS.hostLength).describe('An exact API host, such as api.openai.com');
+
+const parameters = z.object({
+  name: z
+    .string()
+    .max(ENVIRONMENT_LIMITS.secretNameLength)
+    .describe('The env var name the code reads, such as OPENAI_API_KEY'),
+  hosts: z.array(Host).min(1).max(ENVIRONMENT_LIMITS.hosts),
+  header: z
+    .string()
+    .optional()
+    .describe('The header that carries the key; default what the secret has, or Authorization for a new one'),
+  format: z
+    .string()
+    .optional()
+    .describe(
+      'What the header holds, such as "Token {key}"; default "Bearer {key}" for Authorization and "{key}" for any other header',
+    ),
+  newKey: z
+    .boolean()
+    .optional()
+    .describe('True when the stored key itself is wrong, such as expired or revoked, so the user enters a new one'),
+  reason: z.string().max(SECRET_REQUEST_LIMITS.reason).describe('Why the task needs it, shown to the user'),
 });
 
-/** Model callers only: a codemode script could never receive the outcome. */
-export function secretRequestTool(store: SessionStore) {
-  return defineTool({
+export const secretRequestTool = ({ store, transcript }: Pick<ToolHost, 'store' | 'transcript'>) =>
+  defineTool({
     name: 'request_network_secret',
     description: DESCRIPTION,
     parameters,
-    callers: ['model'],
     // The ID derives from the call ID, so a replay finds the record instead of filing another, and setting a header
     // twice is setting it once.
     replay: 'safe',
-    async execute(args, api, context) {
+    execute(args, { ref, conversationId }) {
       const { environment } = store.requireSession();
 
       if (!environment) return text(renderMessage('no_environment'), true);
@@ -107,7 +100,7 @@ export function secretRequestTool(store: SessionStore) {
       if (!name.success) return text(invalid(name.error, 'name'), true);
       if (!access.success) return text(invalid(access.error), true);
       if (!reason) return text('Give a reason the user can judge', true);
-      const id = deterministicUuid('secret-request:' + api.callId);
+      const id = deterministicUuid(`secret-request:${callKey(ref)}`);
 
       if (!secretRequests.has(store, id)) {
         const { hosts } = access.data;
@@ -123,9 +116,6 @@ export function secretRequestTool(store: SessionStore) {
               ? `${name.data} now goes to ${hosts.join(', ')} in the header you gave. Commands you start from now on use it; try the request again.`
               : `${name.data} already goes to ${hosts.join(', ')} in that header. If it is refused, check the header in the API's docs, or call this again with newKey when the key itself is wrong.`,
           );
-
-        // Read before the count, so nothing else runs between counting and writing.
-        const afterEntry = await newestEntry(api, context);
 
         if (secretRequests.openCount(store) >= MAX_OPEN)
           return text(`${MAX_OPEN} secret requests are already waiting for the user.`, true);
@@ -146,7 +136,7 @@ export function secretRequestTool(store: SessionStore) {
             state: 'pending',
             createdAt: new Date().toISOString(),
           },
-          afterEntry,
+          transcript.newestId(conversationId),
         );
       }
 
@@ -155,7 +145,6 @@ export function secretRequestTool(store: SessionStore) {
       );
     },
   });
-}
 
 /** A key goes straight to the environment and is never written here. */
 export const answerSecretRequest = (host: FollowUpHost, id: string, answer: AnswerSecretRequest) =>

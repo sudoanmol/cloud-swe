@@ -15,12 +15,21 @@ export function singleFlight<T>() {
       return started;
     },
     has: (key: string) => inFlight.has(key),
+    /** Once every call in flight now has settled, failed or not. */
+    settled: async () => void (await Promise.allSettled(inFlight.values())),
   };
 }
 
 /** Waits until `work` ends, however it does, or `ms` pass, after which it goes on by itself. */
 export const waitAtMost = (ms: number, work: () => Promise<unknown>): Promise<void> =>
   Effect.tryPromise(work).pipe(Effect.timeout(ms), Effect.ignore, Effect.runPromise);
+
+/** Waits for work that others share until `signal` aborts, which ends only the wait. */
+export const untilAborted = <T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> =>
+  Effect.runPromise(
+    Effect.promise(() => work),
+    { signal },
+  );
 
 /** Runs work one at a time for each owner: a call waits for the one before it, failed or not. */
 export function oneAtATime<Owner extends WeakKey>() {

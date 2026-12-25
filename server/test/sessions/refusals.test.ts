@@ -3,13 +3,8 @@ import test from 'node:test';
 
 import { ApiError } from '@cloud-swe/protocol';
 import { FileContent } from '@cloud-swe/protocol/files';
-import { createModels } from '@earendil-works/pi-ai/models';
-import { createRegistry } from '@earendil-works/pi-durable';
 import { Sandbox } from 'e2b';
 
-import { LocalPiHarness } from '../../src/core/pi-harness.ts';
-import { configureModel } from '../../src/sessions/pi-models.ts';
-import { piFile } from '../../src/sessions/session-host.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { type Json, printed, refusal } from '../support/rig.ts';
 
@@ -94,16 +89,23 @@ test('requests the server can not serve are refused with a status and a code tha
     await rig.run(session.id, 'Hello');
   });
 
-  await t.test('a chat whose model has left the catalog is 400 unknown_model', async () => {
-    await rig.restart(async () => {
-      const pi = new LocalPiHarness(piFile(rig.dataDir, session.id), () => ({
-        models: createModels(),
-        registry: createRegistry(),
-      }));
+  await t.test(
+    'a model of a provider without a key is 503 and names it, and the chat goes on with the old one',
+    async () => {
+      await rig.update(session.id, { model: { provider: 'openai', id: 'gpt-6.2-sol', effort: 'high' } });
+      const refused = await rig.send(session.id, 'Hello');
+      assert.match(await refused.clone().text(), /OpenAI/);
+      assert.deepEqual(await refusal(refused), { status: 503, code: 'model_unavailable' });
+      await rig.update(session.id, { model: session.model });
+      await rig.run(session.id, 'Hello');
+    },
+  );
 
-      await configureModel(await pi.root(), { ...session.model, id: 'claude-that-was' });
-      await pi.close();
-    });
+  await t.test('a chat whose model has left the catalog is 400 unknown_model', async () => {
+    rig
+      .services()
+      .db.sql.query("UPDATE conversations SET model_id = 'claude-that-was' WHERE session_id = ?")
+      .run(session.id);
     assert.deepEqual(await refusal(await rig.send(session.id, 'Hello')), { status: 400, code: 'unknown_model' });
   });
 });
@@ -121,12 +123,16 @@ test('a key in the environment of the process is never used in place of a missin
   }
 });
 
-test('a creation is 503 sandbox_creation_unconfirmed when E2B may hold more than one sandbox for it', async (t) => {
+test('a chat for which E2B may hold more than one sandbox gets no other one', async (t) => {
   await using rig = await lifecycleRig({ WORKSPACE_BACKEND: 'e2b', E2B_API_KEY: 'e2b_test_transport_only' });
   const nextItems = async () => [{ sandboxId: 'one' }, { sandboxId: 'two' }];
   t.mock.method(Sandbox, 'list', () => ({ hasNext: false, nextItems }));
 
-  assert.deepEqual(await refusal(await rig.createResponse()), { status: 503, code: 'sandbox_creation_unconfirmed' });
+  const create = t.mock.method(Sandbox, 'create', () => assert.fail('another sandbox was made'));
+
+  const log = await printed(async () => assert.equal((await rig.create()).workspace.state, 'unreachable'));
+  assert.match(log, /sandbox_creation_unconfirmed/);
+  assert.equal(create.mock.callCount(), 0);
 });
 
 test('a read works while the sandbox takes none of the keys it is due', { timeout: 60_000 }, async () => {

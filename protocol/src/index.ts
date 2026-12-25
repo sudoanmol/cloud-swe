@@ -18,7 +18,7 @@ import {
   Timestamp,
   WorkspaceId,
 } from './primitives.ts';
-import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
+import { CompactionReason, Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './models.ts';
 
@@ -47,6 +47,8 @@ export const ApiErrorCode = z.enum([
   'network_secret_missing',
   'network_host_limit',
   'network_header_conflict',
+  'mcp_server_not_found',
+  'mcp_server_limit',
   // The agent's environment tool on a session created without an environment.
   'no_environment',
   'unknown_model',
@@ -104,7 +106,6 @@ export const ApiErrorCode = z.enum([
   // The sandbox service definitively refused to create a sandbox; nothing was created.
   'sandbox_refused',
   'model_unavailable',
-  'message_unconfirmed',
   'cancel_unconfirmed',
   'internal_error',
 ]);
@@ -130,6 +131,8 @@ export const RunFailureCode = z.enum([
   'billing',
   // The provider's policy check blocked the request. The message stays in the conversation, so a retry may be blocked too.
   'refused',
+  // The model sent an empty answer or one that was cut off, also when it was asked to go on.
+  'unfinished',
   'internal',
   'unknown',
 ]);
@@ -142,7 +145,7 @@ export const RunState = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cancelling'), runId: RunId }),
   z.strictObject({ kind: z.literal('completed'), runId: RunId }),
   z.strictObject({ kind: z.literal('cancelled'), runId: RunId }),
-  // Pi is waiting out a transient provider failure and will try again by itself.
+  // Waiting out a transient provider failure; the next attempt starts by itself.
   z.strictObject({
     kind: z.literal('retrying'),
     runId: RunId,
@@ -159,9 +162,7 @@ export const RunState = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const CompactionReason = z.enum(['manual', 'threshold', 'overflow']);
-
-// Pi's compaction task projected for clients: running now, or (below) the newest failure. Messages are fixed text.
+// A compaction as clients see it: running now, or (below) the newest failure. Messages are fixed text.
 const CompactionState = z.strictObject({
   reason: CompactionReason,
   blocking: z.boolean(),
@@ -194,7 +195,7 @@ export const SessionTitle = z.string().trim().min(1).max(SESSION_TITLE_LIMIT).re
 export const sessionTitle = (text: string) =>
   (text.trim().split('\n')[0] ?? '').trim().slice(0, SESSION_TITLE_LIMIT).replace(LONE_SURROGATE, '').trimEnd();
 
-// Spend as Pi records it on each model response and tool result, summed over every conversation in the session. Cost
+// Spend on model responses, compactions included, summed over every conversation in the session. Cost
 // is US dollars at the model catalog's price: an estimate of the bill, not the bill.
 export const SessionUsage = z.strictObject({
   input: z.int().nonnegative(),

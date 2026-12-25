@@ -171,7 +171,7 @@ test('a git_clone that fails before its command runs registers nothing', async (
   // A session's list of repositories holds 50.
   rig.setIntercept(() => undefined);
   const listed = Array.from({ length: 50 }, (_, n) => ({ url: `https://github.com/octo/r${n}`, path: `r${n}` }));
-  rig.store(session.id).saveRepos(listed.map((repo, n) => ({ ...repo, base: n === 0 })));
+  rig.store(session.id).saveRepos({ baseUrl: 'https://github.com/octo/r0', repos: listed });
   await rig.run(session.id, 'Clone another', clone());
   const refused = rig.lastResult();
   assert.equal(refused?.isError, true);

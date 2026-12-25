@@ -7,23 +7,22 @@ import type { z } from 'zod';
 import { backgroundCommandView, StoredBackgroundCommand } from '../../src/commands/background.ts';
 import { outputSlice } from '../../src/commands/output-slice.ts';
 import {
-  advance,
   CommandRecord,
   isOpenRecord,
   judge,
   stoppingLimits,
+  transition,
   watchingLimits,
-} from '../../src/commands/records.ts';
+} from '../../src/commands/state.ts';
 import { ShellProgress } from '../../src/commands/supervisor.ts';
 
 const id = '9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b';
 const identity = { workspaceId: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', operationId: id };
 const output = { output: 'ready', outputBytes: 5 };
-const open = { identity, cancelRequested: false, heartbeat: 3, lastSeenAt: 1, ...output };
+const open = { identity, stoppedBy: null, heartbeat: 3, lastSeenAt: 1, ...output };
 const endedAt = '2026-11-20T10:02:00.000Z';
 
-const progress = (report: object) =>
-  ShellProgress.parse({ identity, outputNewlines: 0, droppedEndsWithNewline: false, ...report });
+const progress = (report: object) => ShellProgress.parse({ identity, outputNewlines: 0, ...report });
 
 const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<typeof StoredBackgroundCommand>> = {}) =>
   backgroundCommandView(
@@ -34,7 +33,6 @@ const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<type
       conversationId: '1',
       startedAt: '2026-11-20T10:00:00.000Z',
       record,
-      stoppedBy: null,
       checkedAt: '2026-11-20T10:01:00.000Z',
       endedAt: null,
       ...extra,
@@ -44,7 +42,7 @@ const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<type
 test('every stored state has its public state', () => {
   assert.equal(view({ ...open, kind: 'prepared' }).state, 'starting');
 
-  const stopping = [false, true].map((cancelRequested) => view({ ...open, kind: 'running', cancelRequested }));
+  const stopping = ([null, 'user'] as const).map((stoppedBy) => view({ ...open, kind: 'running', stoppedBy }));
 
   assert.deepEqual(
     stopping.map((command) => command.state === 'running' && command.stopping),
@@ -52,8 +50,8 @@ test('every stored state has its public state', () => {
   );
 
   const stopped = view(
-    { ...output, kind: 'exited', identity, exitCode: 143, termination: 'cancelled' },
-    { stoppedBy: 'user', endedAt },
+    { ...output, kind: 'exited', identity, exitCode: 143, termination: 'cancelled', stoppedBy: 'user' },
+    { endedAt },
   );
 
   assert.deepEqual(stopped.state === 'exited' && [stopped.termination, stopped.stoppedBy, stopped.endedAt], [
@@ -64,14 +62,15 @@ test('every stored state has its public state', () => {
 
   // Who asked for a stop means nothing for a command that exited by itself first.
   const exited = view(
-    { ...output, kind: 'exited', identity, exitCode: 0, termination: 'exit' },
-    { stoppedBy: 'agent', endedAt },
+    { ...output, kind: 'exited', identity, exitCode: 0, termination: 'exit', stoppedBy: 'agent' },
+    { endedAt },
   );
 
   assert.deepEqual(exited.state === 'exited' && [exited.termination, exited.stoppedBy], ['exit', null]);
 
-  const lost = view({ ...output, kind: 'lost', identity, reason: 'gone' }, { endedAt });
-  assert.deepEqual(lost.state === 'lost' && [lost.reason, lost.endedAt], ['gone', endedAt]);
+  const lost = view({ ...output, kind: 'lost', identity, stoppedBy: null, cause: 'silent' }, { endedAt });
+  assert.equal(lost.state === 'lost' && lost.endedAt, endedAt);
+  assert.match(lost.state === 'lost' ? lost.reason : '', /stopped reporting/);
 });
 
 test('a long command is cut to the preview limit without splitting a character', () => {
@@ -131,7 +130,7 @@ test('a saved tail holds at most 8 KB of UTF-8 and starts on a character boundar
   const record = CommandRecord.parse({ ...open, kind: 'running' });
   assert.ok(isOpenRecord(record));
   const reported = progress({ kind: 'running', output: text, outputBytes: 12_001, heartbeat: 4 });
-  const { output: saved } = advance(record, reported, 2);
+  const { output: saved } = transition(record, { kind: 'reported', progress: reported, at: 2 });
 
   assert.ok(new TextEncoder().encode(saved).length <= 8192);
   assert.match(saved, /^(?:😀)+$/u, 'whole characters only');
@@ -159,11 +158,46 @@ test('judge enforces production silence and stop limits with a synthetic clock',
   assert.deepEqual(judge(running, stale, WATCHING, base + 33_000, base + 18_000), { kind: 'silent' });
 
   // A newer heartbeat or exit always advances regardless of elapsed time.
-  assert.deepEqual(judge(running, moved, WATCHING, base + 60_000), { kind: 'advanced', progress: moved });
-  assert.deepEqual(judge(running, exited, WATCHING, base + 60_000), { kind: 'advanced', progress: exited });
+  assert.deepEqual(judge(running, moved, WATCHING, base + 60_000), {
+    kind: 'reported',
+    progress: moved,
+    at: base + 60_000,
+  });
+  assert.deepEqual(judge(running, exited, WATCHING, base + 60_000), {
+    kind: 'reported',
+    progress: exited,
+    at: base + 60_000,
+  });
 
   // Production STOPPING: missing file is silent at once (0 ms); frozen heartbeat waits 5_000 ms.
   assert.deepEqual(judge(running, null, STOPPING, base), { kind: 'silent' });
   assert.deepEqual(judge(running, stale, STOPPING, base + 4_999), { kind: 'waiting' });
   assert.deepEqual(judge(running, stale, STOPPING, base + 5_000), { kind: 'silent' });
+});
+
+test('a record moves on by one rule, and an end is final', () => {
+  const running = CommandRecord.parse({ ...open, kind: 'running' });
+  const starting = CommandRecord.parse({ ...open, kind: 'prepared' });
+  const exited = { ...output, kind: 'exited', exitCode: 0, termination: 'exit' };
+  const report = (told: object) => ({ kind: 'reported', progress: progress(told), at: 9 }) as const;
+  const causeOf = (record: CommandRecord) => (record.kind === 'lost' ? record.cause : record.kind);
+
+  assert.equal(causeOf(transition(running, { kind: 'silent' })), 'silent');
+  assert.equal(causeOf(transition(starting, { kind: 'silent' })), 'unconfirmed');
+  assert.equal(causeOf(transition(running, { kind: 'sandbox_deleted' })), 'sandbox_deleted');
+
+  // The first to ask for a stop is the one who stopped it, and what becomes of it doesn't change that.
+  const stopping = transition(transition(running, { kind: 'stop_asked', by: 'user' }), {
+    kind: 'stop_asked',
+    by: 'agent',
+  });
+  const uncertain = transition(stopping, { kind: 'unresolved' });
+  assert.deepEqual([uncertain.kind, uncertain.stoppedBy], ['uncertain', 'user']);
+  const ended = transition(uncertain, report(exited));
+  assert.deepEqual([ended.kind, ended.stoppedBy], ['exited', 'user']);
+
+  // An older look changes nothing, and nothing changes an ended command.
+  assert.equal(transition(running, report({ ...output, kind: 'running', heartbeat: 2 })), running);
+  for (const event of [{ kind: 'silent' }, { kind: 'sandbox_deleted' }, { kind: 'unresolved' }] as const)
+    assert.equal(transition(ended, event), ended);
 });

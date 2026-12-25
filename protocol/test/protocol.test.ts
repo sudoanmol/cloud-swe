@@ -221,19 +221,15 @@ test('pagination validates URL query strings and bounds', () => {
   for (const limit of ['0', '101', '1.5', 'nope', '']) assert.equal(PageQuery.safeParse({ limit }).success, false);
 });
 
-test('history preserves native entries without an app run identity', () => {
-  const entry = {
-    id: crypto.randomUUID(),
-    createdAt: new Date().toISOString(),
-    kind: 'native',
-    nativeKind: 'pi.compaction',
-    payload: { summary: 'context' },
-  };
+test('an entry never carries an app run identity or a notice its text', () => {
+  const entry = { id: '42', createdAt: new Date().toISOString() };
 
   assert.ok(EntryId.safeParse('42').success && EntryId.safeParse('live').success);
   assert.equal(EntryId.safeParse('').success, false);
-  assert.ok(Entry.safeParse(entry).success);
-  assert.equal(Entry.safeParse({ ...entry, runId: id }).success, false);
+  assert.ok(Entry.safeParse({ ...entry, kind: 'compaction' }).success);
+  assert.equal(Entry.safeParse({ ...entry, kind: 'compaction', runId: id }).success, false);
+  assert.ok(Entry.safeParse({ ...entry, kind: 'notice' }).success);
+  assert.equal(Entry.safeParse({ ...entry, kind: 'notice', text: 'Only for the model.' }).success, false);
 });
 
 test('keys are write-only, bounded and separate from credential metadata', () => {

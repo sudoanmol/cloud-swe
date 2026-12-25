@@ -28,7 +28,7 @@ async function stop() {
   await services.close();
   await stopTelemetry();
   await server.stop(true);
-  // A script stuck in a long built-in keeps its thread, which would keep the process (tools/scripts.ts).
+  // Anything still open would keep the process.
   process.exit();
 }
 

@@ -1,4 +1,4 @@
 {
   "kind": "unavailable",
-  "reason": "Native tool ended without a readable result"
+  "reason": "The call ended without a readable result"
 }

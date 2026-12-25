@@ -207,7 +207,7 @@ test(
     try {
       const session = await createSession(api, undefined, E2B_TEMPLATE);
       const path = '/v1/sessions/' + session.id;
-      registerRepo(server.store(session.id), 'https://github.com/octo/live', 'repo', 0);
+      registerRepo(server.store(session.id), 'https://github.com/octo/live', 'repo', '0');
 
       const message = async (text: string, mode = 'reject') => {
         const sent = await api(path + '/conversations/1/messages', 'POST', {
@@ -378,12 +378,12 @@ test(
         `curl -sS ${url} -H "Authorization: Bearer $KEY"`,
         `node -e "fetch('${url}').then((r) => r.text()).then(console.log)"`,
         `python3 -c "import urllib.request as u; print(u.urlopen(u.Request('${url}', headers={'User-Agent': 'curl'})).read())"`,
+        `agent-browser open ${url} && agent-browser snapshot && agent-browser close`,
       ];
 
-      const checks = [...requests, 'ls "$PLAYWRIGHT_BROWSERS_PATH"', 'grep -rl sk-made-up "$HOME" /tmp || echo clean'];
+      const checks = [...requests, 'grep -rl sk-made-up "$HOME" /tmp || echo clean'];
       const output = await run(checks.join('; echo; '));
       assert.equal(output.split(`Bearer ${value}`).length - 1, requests.length, output);
-      assert.match(output, /chromium-\d+/);
       assert.match(output, /clean/);
 
       const sandbox = await sandboxOf(workspaceId);

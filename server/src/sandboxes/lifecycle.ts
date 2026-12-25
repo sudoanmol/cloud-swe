@@ -1,9 +1,9 @@
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { singleFlight } from '../lib/concurrency.ts';
-import { failure, type Result, success } from '../lib/errors.ts';
+import { singleFlight, untilAborted } from '../lib/concurrency.ts';
+import { renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import { WorkspaceError } from './errors.ts';
 import {
   inspectWorkspace,
   openSandbox,
@@ -13,14 +13,17 @@ import {
   waitForWorkspace,
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
-import { admitReplacement, atCapacity, provision, type Provisioned } from './provision.ts';
+import { admitReplacement, atCapacity, type FirstSandbox, Provisioner } from './provision.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
+  holdsProvisioning,
   listWorkspaces,
   readWorkspace,
   type SessionCreation,
   sessionCreation,
+  unanswered,
+  unfinishedCreations,
   type WorkspaceEntry,
   writeWorkspace,
 } from './store.ts';
@@ -54,24 +57,91 @@ export class Workspaces {
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
   // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
   private readonly flights = new Map<string, { open: number; moves: number }>();
-  // E2B has no idempotency key on create, and its list takes up to about half a second to show a new sandbox (measured).
-  // So retries of one creation that arrive together must share one lookup and create, kept until the result is stored.
-  private readonly provisioning = singleFlight<Provisioned>();
+  private readonly provisioner: Provisioner;
   private readonly db: StateDb;
   private readonly env: Env;
 
-  constructor(db: StateDb, env: Env) {
+  constructor(db: StateDb, env: Env, first: FirstSandbox) {
     this.db = db;
     this.env = env;
+
+    this.provisioner = new Provisioner(db, env, {
+      ...first,
+      prepare: (creation, sandbox) => {
+        // It was made a moment ago, so whoever looks next needn't wait for the provider to say that it runs.
+        this.checked.set(sandbox.id, { state: 'running', at: Date.now() });
+
+        return first.prepare(creation, sandbox);
+      },
+    });
   }
 
-  private owned(sessionId: string, workspaceId: string): WorkspaceEntry {
-    if (!sessionCreation(this.db, sessionId)) throw new Error('The session was deleted');
+  /** The session's creation, and its sandbox's row: none while its first sandbox is being made, or could not be. */
+  private owned(sessionId: string, workspaceId: string): { creation: SessionCreation; entry?: WorkspaceEntry } {
+    const creation = sessionCreation(this.db, sessionId);
+
+    if (!creation) throw new Error('The session was deleted');
     const entry = readWorkspace(this.db, workspaceId);
 
-    if (entry?.sessionId !== sessionId) throw new Error('Workspace binding mismatch');
+    if (entry ? entry.sessionId !== sessionId : creation.workspaceId !== workspaceId)
+      throw new Error('Workspace binding mismatch');
 
-    return entry;
+    return { creation, entry };
+  }
+
+  /**
+   * Starts making a chat's first sandbox in the background, unless it was made or is being made. False when the cap has
+   * no room for it: an earlier attempt the provider refused gave its slot up, so this one must win one again.
+   */
+  async start(creation: SessionCreation): Promise<boolean> {
+    const { workspaceId } = creation;
+    const started = () => this.provisioner.isMaking(workspaceId) || readWorkspace(this.db, workspaceId) !== undefined;
+
+    if (started()) return true;
+
+    if (!holdsProvisioning(this.db, workspaceId)) {
+      await this.hasRoom();
+
+      if (started()) return true;
+
+      if (!this.provisioner.holdSlot(workspaceId)) return false;
+    }
+
+    void this.provisioner.make(creation);
+
+    return true;
+  }
+
+  /**
+   * Goes on with the first sandboxes a stop of the server cut short. A replacement waits for the next message, as ever.
+   * Either may have been asked for just before the stop.
+   */
+  recover() {
+    for (const workspaceId of unanswered(this.db)) this.provisioner.mayLand(workspaceId);
+
+    for (const creation of unfinishedCreations(this.db)) void this.provisioner.make(creation);
+  }
+
+  /** Once no chat's first sandbox is being made. */
+  idle(): Promise<void> {
+    return this.provisioner.idle();
+  }
+
+  /**
+   * The session's sandbox for work that can't do without it. A first one still being made is waited for, until `signal`
+   * aborts, and one that could not be made is tried again.
+   */
+  private async made(sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<Result<WorkspaceEntry>> {
+    const { creation, entry } = this.owned(sessionId, workspaceId);
+
+    if (entry && !this.provisioner.isMaking(workspaceId)) return success(entry);
+
+    // Without room for it, `make` answers so at once.
+    await this.start(creation);
+    const made = await untilAborted(this.provisioner.make(creation), signal);
+
+    // Read again: the session may have been deleted meanwhile.
+    return made.ok ? success(this.owned(sessionId, workspaceId).entry ?? made.value) : made;
   }
 
   private setState(id: string, state: WorkspaceEntry['state']) {
@@ -186,42 +256,26 @@ export class Workspaces {
     return admission();
   }
 
-  /** Makes sure an admitted creation's own sandbox exists and runs. Safe to repeat for the same creation. */
-  ensure(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
-    return tracedWake(
-      creation.sessionId,
-      'create',
-      () => this.create(creation),
-      (made) => (made.ok ? undefined : made.code),
-    );
-  }
-
-  private async create(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
-    const made = await this.provisioning.run(creation.workspaceId, () => provision(this.db, this.env, creation));
-
-    if (!made.ok) return made;
-    const { workspace, existed } = made.value;
-    const state = await waitForWorkspace(this.env, workspace.sandboxId);
-
-    if (state instanceof WorkspaceError) return failure(WORKSPACE_API_ERROR[state.reason]);
-
-    // A retried creation may find its sandbox stopped since; that is a session state, not a failure.
-    return state === 'running' || (existed && (state === 'stopped' || state === 'deleted'))
-      ? success(workspace)
-      : failure('sandbox_not_ready');
-  }
-
   /** The state clients see. `fresh` skips the short-lived cache. */
   async state(sessionId: string, workspaceId: string, fresh = false): Promise<State> {
-    return this.stateOf(this.owned(sessionId, workspaceId), fresh);
+    const { entry } = this.owned(sessionId, workspaceId);
+
+    if (this.provisioner.isMaking(workspaceId)) return 'starting';
+
+    // Without a row its first sandbox could not be made. The next message, tool call or read tries again.
+    return entry ? this.stateOf(entry, fresh) : 'unreachable';
   }
 
   /**
-   * The sandbox a tool works in. The provider may pause one mid-run between keep-alive ticks, so a stopped one is
-   * resumed, within the cap. Refuses one that can't run, so a tool says why instead of failing opaquely.
+   * The sandbox a tool works in, waited for while it is being made, until `signal` aborts. The provider may pause one
+   * mid-run between keep-alive ticks, so a stopped one is resumed, within the cap. Refuses one that can't run, so a tool
+   * says why instead of failing opaquely.
    */
-  async binding(sessionId: string, workspaceId: string): Promise<Sandbox> {
-    const entry = this.owned(sessionId, workspaceId);
+  async binding(sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<Sandbox> {
+    const made = await this.made(sessionId, workspaceId, signal);
+
+    if (!made.ok) throw new Error(`The sandbox could not be started. ${renderMessage(made.code, made.params)}`);
+    const entry = made.value;
 
     if (entry.state === 'deleted') throw new Error(RESUME_REFUSED.expired);
 
@@ -236,23 +290,27 @@ export class Workspaces {
 
   /** The sandbox only when the provider says it runs right now, for work that must never wake it. */
   async running(sessionId: string, workspaceId: string): Promise<{ state: State; sandbox?: Sandbox }> {
-    const entry = this.owned(sessionId, workspaceId);
-    const state = await this.stateOf(entry, true);
+    const state = await this.state(sessionId, workspaceId, true);
+    const { entry } = this.owned(sessionId, workspaceId);
 
-    return state === 'running' ? { state, sandbox: openSandbox(this.env, entry) } : { state };
+    return entry && state === 'running' ? { state, sandbox: openSandbox(this.env, entry) } : { state };
   }
 
   /**
-   * Client activity, the one path for anything the app opens that needs the sandbox: wakes a stopped one under the cap,
-   * runs `work` on it, then sets its deadline to the idle TTL from now. That comes after the work because the work's own
-   * E2B connect leaves a longer default deadline. Never starts a run or replaces a deleted sandbox.
+   * Client activity, the one path for anything the app opens that needs the sandbox: waits for one still being made,
+   * wakes a stopped one under the cap, runs `work` on it, then sets its deadline to the idle TTL from now. That comes
+   * after the work because the work's own E2B connect leaves a longer default deadline. Never starts a run or replaces a
+   * deleted sandbox.
    */
   async whileActive<T>(
     sessionId: string,
     workspaceId: string,
     work: (sandbox: Sandbox) => Promise<T>,
   ): Promise<{ ok: true; value: T } | { ok: false; refused: Refusal }> {
-    const entry = this.owned(sessionId, workspaceId);
+    const made = await this.made(sessionId, workspaceId);
+
+    if (!made.ok) return { ok: false, refused: made.code === 'sandbox_limit_reached' ? 'limit' : 'unavailable' };
+    const entry = made.value;
     const refused = await this.resumeEntry(entry);
 
     if (refused) return { ok: false, refused };
@@ -266,9 +324,17 @@ export class Workspaces {
     }
   }
 
-  /** Starts the session's sandbox if it is stopped, or says why it can't run. Concurrent callers share one resume. */
+  /**
+   * Starts the session's sandbox if it is stopped, or says why it can't run. Concurrent callers share one resume. A first
+   * sandbox that is still being made isn't waited for: a message needs only its slot, and whatever needs the sandbox
+   * waits by itself.
+   */
   async resume(sessionId: string, workspaceId: string): Promise<Refusal | undefined> {
-    return this.resumeEntry(this.owned(sessionId, workspaceId));
+    const { creation, entry } = this.owned(sessionId, workspaceId);
+
+    if (entry && !this.provisioner.isMaking(workspaceId)) return this.resumeEntry(entry);
+
+    return (await this.start(creation)) ? undefined : 'limit';
   }
 
   private resumeEntry(entry: WorkspaceEntry): Promise<Refusal | undefined> {
@@ -338,13 +404,13 @@ export class Workspaces {
 
   /** A new, empty sandbox for a session whose sandbox was deleted. Retried messages share one replacement. */
   async replace(sessionId: string, oldWorkspaceId: string): Promise<WorkspaceEntry | Refusal> {
-    if (this.owned(sessionId, oldWorkspaceId).state !== 'deleted') throw new Error('Workspace is not deleted');
+    if (this.owned(sessionId, oldWorkspaceId).entry?.state !== 'deleted') throw new Error('Workspace is not deleted');
 
     return this.replacing.run(oldWorkspaceId, async () => {
       const creation = await this.admit(() => admitReplacement(this.db, this.env, sessionId, oldWorkspaceId));
 
       if (typeof creation === 'string') return creation;
-      const made = await this.ensure(creation);
+      const made = await this.provisioner.ensure(creation);
 
       return made.ok ? made.value : 'unavailable';
     });
@@ -356,10 +422,13 @@ export class Workspaces {
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
    * of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
-   * is a failure, and the next tick tries again.
+   * is a failure, and the next tick tries again. A first sandbox without a row reads `starting`: it has its own deadline
+   * once it is made, and a tick never tries again to make one.
    */
   async keepAlive(sessionId: string, workspaceId: string, mode: 'active' | 'finished'): Promise<State> {
-    const entry = this.owned(sessionId, workspaceId);
+    const { entry } = this.owned(sessionId, workspaceId);
+
+    if (!entry || this.provisioner.isMaking(workspaceId)) return 'starting';
 
     if (entry.state === 'deleted') return 'deleted';
     const active = mode === 'active';

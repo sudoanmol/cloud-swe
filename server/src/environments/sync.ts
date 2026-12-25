@@ -1,10 +1,10 @@
-import type { ToolExecutionApi } from '@earendil-works/pi-durable';
 import { z } from 'zod';
 
 import { GITHUB_TOKEN_MARGIN_MS } from '../account/github.ts';
-import type { SessionStore } from '../core/session-store.ts';
-import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
 import { encode } from '../db/state.ts';
+import type { Diagnostic } from '../harness/entries.ts';
+import type { SessionStore } from '../harness/session-store.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { oneAtATime } from '../lib/concurrency.ts';
 import { sha256 } from '../lib/ids.ts';
 import { quote } from '../lib/text.ts';
@@ -12,13 +12,14 @@ import { platformPath, type Sandbox } from '../sandboxes/index.ts';
 import type { HostHeaders } from '../sandboxes/provider.ts';
 import { networkHeaders, sandboxView } from './environments.ts';
 
+type Warn = (diagnostic: Diagnostic) => void;
+
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 
 // What was last applied to which sandbox; a replaced one has another workspace ID, so it is synced afresh. `github` is
 // whose installation token the headers carry, never the token: null when the App is installed nowhere.
 const SandboxSync = z.strictObject({
   workspaceId: z.uuid(),
-  root: z.string(),
   envFile: Hash,
   secrets: Hash,
   github: z
@@ -50,15 +51,20 @@ const ownerOf = (url: string) => GITHUB_URL.exec(url)?.[1]?.toLowerCase() ?? nul
 const readSync = (store: SessionStore): SandboxSync | undefined =>
   SandboxSync.safeParse(JSON.parse(store.sandboxSync() ?? 'null')).data;
 
+/** Where `gh` and other programs use GitHub's API: `uploads` takes the files of a release. */
+const GITHUB_API_HOSTS = ['api.github.com', 'uploads.github.com'];
+
 /**
- * Git and the API take the same `Basic` credential, so two entries cover github.com and every host under it, gists and
- * uploads included. A sandbox can have headers for ten hosts, which leaves ENVIRONMENT_LIMITS.hosts.
+ * Git and the API take the same `Basic` credential, each host by its name. A sandbox can have headers for ten hosts,
+ * which leaves ENVIRONMENT_LIMITS.hosts.
  */
 function githubHeaders(token: string, api: boolean): HostHeaders {
   const headers = { Authorization: `Basic ${btoa(`x-access-token:${token}`)}` };
 
-  return api ? { 'github.com': headers, '*.github.com': headers } : { 'github.com': headers };
+  return Object.fromEntries(['github.com', ...(api ? GITHUB_API_HOSTS : [])].map((host) => [host, headers]));
 }
+
+const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
 async function writeEnvFile(sandbox: Sandbox, path: string, content: string) {
   // The content goes through the files API, which E2B doesn't log; the command's text holds only paths.
@@ -75,7 +81,7 @@ async function askGitHub(
   host: ToolHost,
   baseOwner: string | null,
   ownToken: boolean,
-  api: ToolExecutionApi | undefined,
+  warn: Warn | undefined,
 ): Promise<{ headers: HostHeaders; github: GitHubState } | undefined> {
   try {
     const access = await host.credentials.githubAccess(baseOwner);
@@ -87,7 +93,7 @@ async function askGitHub(
 
     return { headers: githubHeaders(token, !ownToken), github: { baseOwner, account, expiresAt, askAgainAt } };
   } catch {
-    api?.diagnostic({
+    warn?.({
       severity: 'warn',
       code: 'github_unavailable',
       message: "GitHub couldn't be reached to renew this session's access; git and gh may fail",
@@ -106,14 +112,14 @@ async function syncHeaders(
   sandbox: Sandbox,
   { environment, ownToken, secretsChanged }: { environment: string | null; ownToken: boolean; secretsChanged: boolean },
   github: GitHubState | undefined,
-  api: ToolExecutionApi | undefined,
+  warn: Warn | undefined,
 ): Promise<GitHubState | undefined> {
-  const baseOwner = ownerOf(host.store.repos().find((repo) => repo.base)?.url ?? '');
+  const baseOwner = ownerOf(host.store.repos().baseUrl ?? '');
   const due = github?.baseOwner !== baseOwner || Date.now() >= github.askAgainAt;
 
   if (!secretsChanged && !due) return github;
 
-  const asked = await askGitHub(host, baseOwner, ownToken, api);
+  const asked = await askGitHub(host, baseOwner, ownToken, warn);
 
   if (!secretsChanged && (!asked || sameToken(asked.github, github))) return asked?.github ?? github;
   const secretHeaders = environment ? networkHeaders(host.store.db, environment) : {};
@@ -127,7 +133,7 @@ async function apply(
   host: ToolHost,
   sandbox: Sandbox,
   known: SandboxSync | undefined,
-  api: ToolExecutionApi | undefined,
+  warn: Warn | undefined,
 ): Promise<SandboxSync> {
   const { environment } = host.store.requireSession();
 
@@ -139,53 +145,52 @@ async function apply(
   const ownToken = 'GH_TOKEN' in variables || 'GITHUB_TOKEN' in variables;
   const values = { ...(!ownToken && { GH_TOKEN: GITHUB_PLACEHOLDER }), ...variables, ...placeholders };
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
-  const root = known?.root ?? (await sandbox.root());
   const envFile = sha256(content);
   const secrets = sha256(JSON.stringify({ revision, ownToken }));
   const change = { environment, ownToken, secretsChanged: secrets !== known?.secrets };
 
-  const headers = syncHeaders(host, sandbox, change, known?.github, api);
-
-  const file =
-    envFile === known?.envFile ? Promise.resolve() : writeEnvFile(sandbox, platformPath(root, 'env.json'), content);
+  // Before the headers are on their way: nothing would catch their failure while this waits.
+  const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
+  const headers = syncHeaders(host, sandbox, change, known?.github, warn);
+  const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content);
 
   // Both end before the next sync starts, also when one fails: a slow one could otherwise put an older key back.
   await Promise.allSettled([headers, file]);
   await file;
 
-  return { workspaceId: sandbox.id, root, envFile, secrets, github: await headers };
+  return { workspaceId: sandbox.id, envFile, secrets, github: await headers };
 }
 
-async function syncOnce(host: ToolHost, sandbox: Sandbox, api: ToolExecutionApi | undefined) {
+async function syncOnce(host: ToolHost, sandbox: Sandbox, warn: Warn | undefined) {
   const stored = readSync(host.store);
   let applied = stored?.workspaceId === sandbox.id ? stored : undefined;
 
   try {
-    const next = await apply(host, sandbox, applied, api);
+    const next = await apply(host, sandbox, applied, warn);
 
     if (JSON.stringify(next) !== JSON.stringify(applied)) host.store.saveSandboxSync(encode(SandboxSync, next));
     applied = next;
   } catch {
     // Normal work never waits on this: the command runs anyway, and the next fresh command tries again.
-    api?.diagnostic({
+    warn?.({
       severity: 'warn',
       code: 'environment_stale',
       message: "The session's environment could not be applied; this command may see older values",
     });
   }
 
-  return applied && platformPath(applied.root, 'env.json');
+  return applied && envFilePath(sandbox);
 }
 
 // Parallel commands in one session apply one change once: each waits for the one before, then finds it applied.
 const syncInTurn = oneAtATime<SessionStore>();
 
 /**
- * Run just before a fresh command's dispatch, with its `api` for warnings. Returns the env file path for its supervisor,
+ * Run just before a fresh command's dispatch; `warn` gets what its result should say. Returns the env file path for its supervisor,
  * if the sandbox has one.
  */
-export const syncSandbox = (host: ToolHost, sandbox: Sandbox, api?: ToolExecutionApi) =>
-  syncInTurn(host.store, () => syncOnce(host, sandbox, api));
+export const syncSandbox = (host: ToolHost, sandbox: Sandbox, warn?: Warn) =>
+  syncInTurn(host.store, () => syncOnce(host, sandbox, warn));
 
 /**
  * From each keep-alive tick and after a client read wakes the sandbox: syncs a sandbox that was synced before, with no

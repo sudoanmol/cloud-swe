@@ -47,3 +47,10 @@ struct KeyboardDismissOnTap: UIViewRepresentable {
         ) -> Bool { true }
     }
 }
+
+extension UIApplication {
+    /// Lowers the keyboard, whichever field holds it.
+    func dismissKeyboard() {
+        sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}

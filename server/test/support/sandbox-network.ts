@@ -81,6 +81,8 @@ const inside = createServer((incoming, outgoing) => {
 const proxy = createServer((_request, response) => response.writeHead(405).end());
 
 proxy.on('connect', (request, socket) => {
+  // Node leaves this socket to us: a command killed with its sandbox resets it, which must not end the double.
+  socket.on('error', () => socket.destroy());
   const id = Buffer.from(request.headers['proxy-authorization']?.replace('Basic ', '') ?? '', 'base64').toString();
   const network = networks.get(id.split(':')[0] ?? '');
   const host = request.url?.replace(/:443$/, '');

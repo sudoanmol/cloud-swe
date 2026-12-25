@@ -133,9 +133,8 @@ test('a sandbox whose create is in flight is not taken for an orphan', async () 
     return created;
   });
 
-  // Creation checks that its sandbox runs, so it fails if the sweep took that sandbox for an orphan.
   const { workspace } = await rig.create();
-  assert.equal(workspace.state, 'running');
+  assert.equal(await rig.boxState(workspace.id), 'running');
   assert.equal(rig.requests('GET', /^\/workspaces$/).length, 1);
   assert.equal(deletes(rig, workspace.id), 0);
 });

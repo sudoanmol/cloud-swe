@@ -117,6 +117,11 @@ export async function checkSandboxAdapter(sandbox: Sandbox): Promise<void> {
   });
   await assert.rejects(sandbox.readText(home.path, signal()), { code: 'invalid' });
 
+  // The model names any path, also in a folder that isn't there yet.
+  const elsewhere = `/tmp/live-${crypto.randomUUID()}/new/a.txt`;
+  await sandbox.write(elsewhere, 'elsewhere', signal());
+  assert.equal(await sandbox.readText(elsewhere, signal()), 'elsewhere');
+
   // Cancel markers and agents write under /tmp, and a retry writes the same path again.
   const shared = tempPath(sandbox.id, 'live-' + crypto.randomUUID());
   await sandbox.write(shared, 'first', signal());

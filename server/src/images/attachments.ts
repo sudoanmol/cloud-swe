@@ -18,9 +18,8 @@ const StoredImageFile = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
-// An attachment: its files, each set when uploaded, and whether a message has named
-// it. A sent attachment stays for the session's life, since every later model request fetches it again. A tool's image
-// is one too, sent from the start. `withheld` is the note the model gets in place of an image it would refuse; an
+// An attachment: its files, each set when uploaded, and whether a message has named it. A sent attachment stays for the
+// session's life, since every later model request fetches it again. A tool's image is one too, sent from the start. `withheld` is the note the model gets in place of an image it would refuse; an
 // upload is checked before it is stored, so its note is always null.
 export const StoredAttachment = z.object({
   model: StoredImageFile.optional(),
@@ -70,6 +69,17 @@ export class Attachments {
       'SELECT record FROM attachments WHERE session_id = ? AND id = ?',
       this.sessionId,
       id,
+    );
+  }
+
+  /** How much the images take that the chat's model is shown. */
+  bytes(): number {
+    return (
+      this.db.sql
+        .query<{ bytes: number }, [string]>(
+          "SELECT coalesce(sum(record ->> '$.model.bytes'), 0) AS bytes FROM attachments WHERE session_id = ?",
+        )
+        .get(this.sessionId)?.bytes ?? 0
     );
   }
 
@@ -190,50 +200,27 @@ export class Attachments {
 
   /**
    * Marks the attachments a message names as sent, so they are never evicted: every later model request shows them
-   * again. `marked` lists the ones this call marked, for `unmarkSent`. Undefined, with nothing marked, when one is not
-   * this session's or has no model copy.
+   * again. Undefined, with nothing marked, when one is not this session's or has no model copy.
    */
-  markSent(ids: readonly string[]): { images: { id: string; mediaType: MediaType }[]; marked: string[] } | undefined {
+  markSent<Id extends string>(ids: readonly Id[]): { id: Id; mediaType: MediaType }[] | undefined {
     return this.db.transaction(() => {
-      const found = ids.map((id) => ({ id, saved: this.get(id) }));
-      const images: { id: string; mediaType: MediaType }[] = [];
+      const images: { id: Id; mediaType: MediaType }[] = [];
 
-      for (const { id, saved } of found) {
+      for (const id of ids) {
+        const saved = this.get(id);
+
         if (!saved?.model) return undefined;
         images.push({ id, mediaType: saved.model.mediaType });
       }
 
-      const marked: string[] = [];
-
-      for (const { id, saved } of found) {
-        if (!saved || saved.sent) continue;
-        this.put(id, { ...saved, sent: true }, false);
-        marked.push(id);
-      }
-
-      return { images, marked };
-    });
-  }
-
-  /**
-   * Undoes `markSent` for a message Pi refused: the attachments it marked go back to the unsent uploads, as the newest.
-   * No other message names them, since they were unsent until this one. Uploads that arrived meanwhile may push the
-   * oldest past the bound.
-   */
-  async unmarkSent(marked: readonly string[]): Promise<void> {
-    if (marked.length === 0) return;
-
-    const evicted = this.db.transaction(() => {
-      for (const id of marked) {
+      for (const { id } of images) {
         const saved = this.get(id);
 
-        if (saved?.sent) this.put(id, { ...saved, sent: false }, true);
+        if (saved && !saved.sent) this.put(id, { ...saved, sent: true }, false);
       }
 
-      return this.evict();
+      return images;
     });
-
-    await this.deleteFiles(evicted);
   }
 
   /** What the model gets for an attachment the transcript names. Its bytes are read for each request and never kept. */

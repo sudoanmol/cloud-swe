@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants } from 'node:fs';
-import { mkdir, open, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, resolve } from 'node:path';
 
@@ -47,9 +46,9 @@ export function answerJson(response: ServerResponse, value: unknown) {
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
 }
 
-/** The first `limit` bytes of a file at most; a larger one is refused, as is a link to one. */
+/** The first `limit` bytes of a file at most; a larger one is refused. */
 async function fileBytes(path: string, limit: number) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(path, 'r');
 
   try {
     const bytes = Buffer.alloc(limit + 1);
@@ -63,22 +62,11 @@ async function fileBytes(path: string, limit: number) {
   }
 }
 
-async function filePath(root: string, id: string, input: string, writing = false) {
-  if (input.startsWith('/tmp/cloud-swe-' + id + '-')) {
-    if (input.split('/').includes('..') || input.includes('\0')) throw new Error('Invalid temporary path');
-
-    return input;
-  }
-
+/** Any path in the machine, as on E2B, whose file calls run as root and follow links. */
+async function filePath(root: string, input: string, writing = false) {
   const path = resolve(root, input);
 
-  if (path !== root && !path.startsWith(root + '/')) throw new Error('Path outside workspace');
-
   if (writing) await mkdir(dirname(path), { recursive: true });
-
-  const parent = path === root ? root : await realpath(dirname(path));
-
-  if (parent !== root && !parent.startsWith(root + '/')) throw new Error('Symlink outside workspace');
 
   return path;
 }
@@ -148,14 +136,13 @@ export async function sandboxTools(
         break;
 
       case 'directory':
-        await mkdir(await filePath(root, id, DockerPath.parse(body).path, true), { recursive: true, mode: 0o700 });
+        await mkdir(await filePath(root, DockerPath.parse(body).path, true), { recursive: true, mode: 0o700 });
         break;
 
       case 'file': {
         const input = DockerFileWrite.parse(body);
-        const path = await filePath(root, id, input.path, true);
-        const flag = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
-        await writeFile(path, input.content, { flag });
+        const path = await filePath(root, input.path, true);
+        await writeFile(path, input.content);
         break;
       }
 
@@ -166,7 +153,7 @@ export async function sandboxTools(
     return void response.writeHead(204).end();
   }
 
-  const path = await filePath(root, id, search.get('path') ?? '.');
+  const path = await filePath(root, search.get('path') ?? '.');
 
   switch (route) {
     case 'info': {

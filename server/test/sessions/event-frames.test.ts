@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { Snapshot } from '@cloud-swe/protocol';
+
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { call } from '../support/rig.ts';
 
 const writes = 60;
 
@@ -23,26 +26,23 @@ test('a burst of publications is coalesced into fewer frames and the last frame 
   const stream = await rig.events(session.id);
   await stream.next();
 
-  const code = `for (let i = 0; i < ${writes}; i++) await tools.write({path: 'f' + i + '.txt', content: 'x'}); return 'done';`;
-  await rig.accepted(
-    await rig.send(session.id, 'burst', undefined, { id: 'burst', name: 'codemode', arguments: { code } }),
-  );
+  const calls = Array.from({ length: writes }, (_, index) => call('write', { path: `f${index}.txt`, content: 'x' }));
+  await rig.accepted(await rig.send(session.id, 'burst', undefined, calls));
 
   const from = stream.received.length;
 
   // Sixty sandbox writes take longer the busier the machine is, so the stream's bound for a missing push starts only
   // once the server says the run has ended.
+  const written = (state: Snapshot) => state.history.entries.filter((entry) => entry.kind === 'tool').length;
+
   const last = await stream.untilReached(
-    (state) =>
-      state.session.run.kind === 'completed' &&
-      state.history.entries.some((entry) => entry.kind === 'tool' && entry.name === 'codemode'),
+    (state) => state.session.run.kind === 'completed' && written(state) === writes,
     rig.settled(session.id),
   );
 
   const frames = frameCount(stream.received.slice(from).map(({ event }) => event.kind));
-  const codemode = last.history.entries.find((entry) => entry.kind === 'tool' && entry.name === 'codemode');
-  assert.equal(codemode?.kind === 'tool' ? codemode.nestedCalls.length : 0, writes);
-  // Every nested write commits at least once, so publications >= writes.
+  assert.equal(written(last), writes);
+  // Every write commits its result, so publications >= writes.
   assert.ok(frames < writes, `${frames} frames for at least ${writes} publications`);
   await stream.close();
 });

@@ -8,7 +8,7 @@ import { commandIdentity, commandProgress } from '../support/sandbox-reader.ts';
 
 const FAST = { COMMAND_SILENCE_MS: '2500', COMMAND_STOP_MS: '1500', COMMAND_RECONCILE_MS: '500' };
 
-/** A cancelled run whose interruption failed: Pi has dropped the command, but it is still open and unresolved. */
+/** A cancelled run whose interruption failed: the run has let go of the command, but it is still open and unresolved. */
 async function orphanedCommand() {
   let stopWrites = false;
   let identity: ReturnType<typeof CommandIdentity.parse> | undefined;
@@ -44,7 +44,7 @@ test('an orphaned command is stopped by its own schedule, with no client reading
   assert.equal(current?.kind === 'exited' ? current.termination : current?.kind, 'cancelled');
   assert.doesNotMatch(current?.output ?? '', /must-not-survive/);
 
-  // No Pi commit follows a command the reconciler closes, so it tells the list row itself.
+  // Nothing is added to the transcript when the reconciler closes a command, so it tells the list row itself.
   const run = await waitFor(session.run, (value) => value.kind !== 'uncertain');
   assert.deepEqual(await waitFor(session.listedRun, (value) => value?.kind === run.kind, 10_000), run);
 });

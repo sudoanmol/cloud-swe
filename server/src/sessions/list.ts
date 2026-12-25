@@ -1,20 +1,18 @@
 import { SessionSummary } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
 
-import { SessionStore, type StoredActivity, type StoredRepo, type StoredSession } from '../core/session-store.ts';
 import type { StateDb } from '../db/state.ts';
+import { SessionStore, type StoredActivity, type StoredRepos, type StoredSession } from '../harness/session-store.ts';
 import { logFault, refusal } from '../lib/errors.ts';
 
 /** A session's row in the list. */
-export function summaryView(session: StoredSession, repos: readonly StoredRepo[], activity: StoredActivity) {
-  const base = repos.find((repo) => repo.base);
-
+export function summaryView(session: StoredSession, { baseUrl }: StoredRepos, activity: StoredActivity) {
   return SessionSummary.parse({
     ...activity,
     id: session.id,
     title: session.title,
-    activeConversationId: session.runtime.conversationId,
-    baseRepo: base ? { url: base.url, name: repoName(base.url) } : null,
+    activeConversationId: String(session.conversationId),
+    baseRepo: baseUrl === null ? null : { url: baseUrl, name: repoName(baseUrl) },
     archivedAt: session.archivedAt,
     createdAt: session.createdAt,
   });

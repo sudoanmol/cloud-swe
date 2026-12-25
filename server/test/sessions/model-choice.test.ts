@@ -4,13 +4,12 @@ import test from 'node:test';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { effortOf } from '../../src/sessions/pi-models.ts';
 import { holdModel } from '../support/held-rig.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model } from '../support/rig.ts';
 
-// The request's model, and the effort Pi asks for: the last of its effort-only system messages.
+// The request's model, and the effort it asks for: the last of its effort-only system messages.
 const ModelRequest = z.object({
   model: z.string(),
   messages: z.array(z.looseObject({ role: z.string(), output_config: z.object({ effort: z.string() }).optional() })),
@@ -95,10 +94,4 @@ test('a model change reaches the next model request of a run already going', asy
   } finally {
     release();
   }
-});
-
-test('an effort outside the protocol is corruption, never read as another', () => {
-  assert.equal(effortOf('max'), 'max');
-  assert.throws(() => effortOf('off'));
-  assert.throws(() => effortOf(''));
 });

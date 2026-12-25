@@ -77,7 +77,7 @@ test('ended run reports the last placed message across withdrawals, failures, ca
       await t.call(0);
       const waiting = await t.send('waits behind the failure', 'followUp');
 
-      // A 401 is not retried, so the turn fails at once, and Pi keeps the follow-up queued until the next input.
+      // A 401 is not retried, so the turn fails at once, and the follow-up stays queued until the next input.
       (await t.call(0)).finish(providerError(401, 'authentication_error', 'invalid x-api-key'));
 
       const stranded = await waitFor(
@@ -98,7 +98,7 @@ test('ended run reports the last placed message across withdrawals, failures, ca
         (row) => row?.run.kind === 'failed',
       );
 
-      // Nothing runs, so a message that refuses a busy session is taken, and Pi runs the waiting one first.
+      // Nothing runs, so a message that refuses a busy session is taken, and the runner takes the waiting one first.
       const next = await t.send('the next message');
       const resumed = await t.call(1);
       assert.ok(resumed.body.includes('waits behind the failure'));

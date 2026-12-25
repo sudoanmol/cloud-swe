@@ -27,6 +27,10 @@ export class StateDb {
 
     if (applied > MIGRATIONS.length) throw new Error('The database was written by a newer server');
 
+    // A server that kept each chat in a file of its own wrote it. Its chats can't be read, so they are never touched.
+    if (applied > 0 && !this.sql.query("SELECT 1 FROM sqlite_schema WHERE name = 'entries'").get())
+      throw new Error('The database is from an older server. Start with a new data folder');
+
     for (const [index, change] of MIGRATIONS.entries()) {
       if (index < applied) continue;
 

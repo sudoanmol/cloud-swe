@@ -11,7 +11,7 @@ import {
 import { otherAccountNote, resyncSandbox, syncSandbox } from '../../src/environments/sync.ts';
 import { openSandbox } from '../../src/sandboxes/index.ts';
 import type { HostHeaders } from '../../src/sandboxes/provider.ts';
-import { storedSession } from '../support/fakes.ts';
+import { baseRepo, storedSession } from '../support/fakes.ts';
 
 const ROOT = '/workspace/00000000-0000-4000-8000-000000000000';
 const HOUR = 3_600_000;
@@ -39,7 +39,7 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const store = storedSession();
   const workspace = { id: store.requireSession().workspace.id, sessionId: store.id };
-  store.saveRepos([{ url: `https://github.com/${base}/hello`, path: 'hello', base: true }]);
+  store.saveRepos(baseRepo(`https://github.com/${base}/hello`, 'hello'));
 
   /** Edits the environment: its one variable and its one network secret. */
   const edit = (value: string, key = 'real') => {
@@ -138,8 +138,6 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
     return Response.json({ name: '.', path: ROOT, kind: 'directory', size: 0, mtimeMs: 0 });
   });
 
-  const api = { diagnostic: ({ code }: { code: string }) => void warnings.push(code) };
-
   return {
     world,
     edit,
@@ -149,8 +147,9 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
     warnings,
     calls: () => calls,
     wait: (ms: number) => t.mock.timers.tick(ms),
-    // SAFETY: the sync uses only the host, workspace and API members above.
-    sync: (id: string = workspace.id) => syncSandbox(host as never, { ...sandbox, id }, api as never),
+    // SAFETY: the sync uses only the host members above.
+    sync: (id: string = workspace.id) =>
+      syncSandbox(host as never, { ...sandbox, id }, ({ code }) => void warnings.push(code ?? '')),
     // SAFETY: as for sync.
     resync: () => resyncSandbox(host as never),
     note: (url: string) => otherAccountNote(store, url),
@@ -163,7 +162,12 @@ test('parallel syncs apply one change once, an unchanged one makes no call, and 
   assert.ok(paths.every((path) => path === `${ROOT}/.cloud-swe/env.json`));
   assert.deepEqual(rig.files, ['{"FOO":"first","GH_TOKEN":"cloudswe_ph_GH_TOKEN","KEY":"ph"}']);
   assert.deepEqual(rig.headers, [
-    { 'github.com': basic('token-1'), '*.github.com': basic('token-1'), ...SECRET_HEADERS },
+    {
+      'github.com': basic('token-1'),
+      'api.github.com': basic('token-1'),
+      'uploads.github.com': basic('token-1'),
+      ...SECRET_HEADERS,
+    },
   ]);
 
   const quiet = rig.calls();

@@ -206,21 +206,17 @@ test('unsent uploads past the bound go oldest first with their files, and a sent
   const kept = async (id: string) => (await download(server.url('/'), sessionId, id)).status === 200;
 
   for (const id of ids) await add(id);
-  const [sent = '', oldest = '', refused = ''] = ids;
+  const [sent = '', oldest = ''] = ids;
 
   const missing = attachments.markSent([sent, crypto.randomUUID()]);
   assert.equal(missing, undefined, 'one unknown image refuses the message');
-  assert.deepEqual(attachments.markSent([sent])?.marked, [sent]);
-  assert.deepEqual(attachments.markSent([sent])?.marked, [], 'a retry marks nothing of its own');
-  assert.deepEqual(attachments.markSent([refused])?.marked, [refused]);
+  assert.deepEqual(attachments.markSent([sent]), [{ id: sent, mediaType: 'image/png' }]);
 
-  // Two are sent, so two more fit. A refused message's image comes back as the newest and pushes the oldest out.
-  await add(crypto.randomUUID());
+  // One is sent, so one more fits. The next pushes the oldest out.
   await add(crypto.randomUUID());
   assert.equal(await kept(oldest), true);
-  await attachments.unmarkSent([refused]);
+  await add(crypto.randomUUID());
   assert.equal(await kept(oldest), false);
-  assert.equal(await kept(refused), true);
   assert.equal(await kept(sent), true);
 
   const image = png(10, 10);

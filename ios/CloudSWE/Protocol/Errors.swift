@@ -48,7 +48,6 @@ nonisolated enum ApiErrorCode: String, Hashable, Sendable, Decodable {
     case sandboxUnreachable = "sandbox_unreachable"
     case sandboxCreationUnconfirmed = "sandbox_creation_unconfirmed"
     case modelUnavailable = "model_unavailable"
-    case messageUnconfirmed = "message_unconfirmed"
     case cancelUnconfirmed = "cancel_unconfirmed"
     case internalError = "internal_error"
 }

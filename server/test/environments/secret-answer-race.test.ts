@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { FollowUpHost } from '../../src/core/follow-ups.ts';
 import { putEnvironment, sandboxView } from '../../src/environments/environments.ts';
 import { answerSecretRequest, secretRequests } from '../../src/environments/secret-requests.ts';
+import type { FollowUpHost } from '../../src/harness/follow-ups.ts';
 import { storedSession } from '../support/fakes.ts';
 
 test('two answers at once return the first decision, which reaches the agent once', async () => {

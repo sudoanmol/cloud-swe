@@ -1,6 +1,6 @@
-import type { SessionStore } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { resyncSandbox } from '../environments/sync.ts';
+import type { SessionStore } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result } from '../lib/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 
@@ -13,7 +13,8 @@ export async function inRepo<T>(
   path: string | undefined,
   read: (repo: string) => Promise<Result<T>>,
 ): Promise<Result<T>> {
-  const repo = store.repos().find((each) => (path === undefined ? each.base : each.path === path));
+  const { baseUrl, repos } = store.repos();
+  const repo = repos.find((each) => (path === undefined ? each.url === baseUrl : each.path === path));
 
   return repo ? read(repo.path) : failure('repo_not_found');
 }

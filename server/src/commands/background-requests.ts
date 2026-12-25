@@ -1,6 +1,6 @@
 import { type BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 
-import type { ToolHost } from '../core/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import {
   backgroundCommandView,
