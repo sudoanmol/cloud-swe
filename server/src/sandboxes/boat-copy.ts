@@ -56,18 +56,19 @@ for path, looks, *_ in walk():
  * Writes what the fork must lose and what it must get. Boat keeps no change times in a save, and has files of its own that
  * differ from machine to machine. So a file is taken when the fork has none, when it changed since three minutes before
  * the save was complete, or when it looks different and changed within the hour before that, should the save have taken so
- * long. The folders of all these go along, for their times. So does all that is in a folder that was moved since, as what
+ * long. What Boat put back itself when the sandbox last woke looks new and isn't, so it only counts when it looks
+ * different. The folders of all these go along, for their times. So does all that is in a folder that was moved since, as what
  * it took the place of may look the same.
  */
 const COMPARE = String.raw`${WALK}
-at, saved = sys.argv[1], float(sys.argv[2])
+at, saved, restored = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
 fields = open(at + '/had', 'rb').read().split(b'\0')
 had = dict(zip(fields[::2], fields[1::2]))
 now, new, gone = {b'': (os.stat('.').st_ctime, b'')}, set(), []
 
 for path, looks, changed, moved, placed in walk():
     now[path] = moved, looks
-    if max(changed, placed) > saved - 180 or path not in had or (moved > saved - 3600 and had[path] != looks):
+    if max(changed, placed) > max(saved - 180, restored) or path not in had or (moved > saved - 3600 and had[path] != looks):
         new.add(path)
 
 kind = lambda looks: int(looks.split()[0], 8) >> 12
@@ -118,12 +119,13 @@ async function carry(
 
 /**
  * Makes the home folder of `to`, a fork of `from`, the same as that of `from` is now. `saved` is when the save was
- * complete that the fork is made from, or one before it. `id` is for the names of the files that this needs on both.
+ * complete that the fork is made from, or one before it, and `restored` when `from` last had all its files back after it
+ * was started, 0 if that isn't known. `id` is for the names of the files that this needs on both.
  */
 export async function bringHome(
   from: SandboxApi,
   to: SandboxApi,
-  { id, saved }: { id: string; saved: number },
+  { id, saved, restored }: { id: string; saved: number; restored: number },
   signal: AbortSignal,
 ) {
   const [there, here] = [`/var/tmp/cswe-copy-${id}-from`, `/var/tmp/cswe-copy-${id}-to`];
@@ -147,7 +149,7 @@ export async function bringHome(
       there,
       [
         'cat $at/had.* | zstd -dq > $at/had',
-        python(COMPARE, '$at', String(saved / 1000)),
+        python(COMPARE, '$at', String(saved / 1000), String(restored / 1000)),
         // The format that keeps times exact, for the builds that go by them. 1 says that a file changed while it was read,
         // as one may that a program writes to.
         `{ sudo tar -c --format=posix --null --no-recursion --ignore-failed-read -T $at/new || [ $? = 1 ]; } | ${pieces('new')}`,
