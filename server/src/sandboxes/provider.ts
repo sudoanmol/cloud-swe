@@ -107,7 +107,8 @@ export interface Provider {
   sleep(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** Irreversible. An already-gone sandbox is a success. */
   delete(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
-  open(env: ProviderKeys, sandboxId: string): SandboxApi;
+  /** `chat` is only for logs. */
+  open(env: ProviderKeys, sandboxId: string, chat?: string): SandboxApi;
   /**
    * Waits until a sandbox that starts can be used, and returns the state it has then. Where it is missing, `inspect` is
    * asked every two seconds.

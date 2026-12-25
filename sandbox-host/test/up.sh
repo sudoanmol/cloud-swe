@@ -22,7 +22,7 @@ tunnel() {
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 tunnel 61101
 tunnel 61102
-up() { printf '{"port":%s,"hosts":[%s]}\n' "$1" "$2" | cswe-exec up; }
+up() { printf '{"port":%s,"hosts":[%s]}\n' "$1" "$2" | cswe-exec up >/dev/null; }
 # Nobody has this address, so an answer means that the connection was turned.
 in_slice() { systemd-run --quiet --pipe --wait --collect --slice="$1" timeout 8 curl -sk --connect-timeout 5 "${@:2}" || true; }
 key=(--resolve 'key.test:443:192.0.2.1' https://key.test/name)
@@ -66,6 +66,18 @@ fi
 
 up 61102 '"key.test"'
 check 'a new tunnel' 'tunnel 61102' "$(in_slice "$agents" "${key[@]}")"
+# One whose tunnel has broken says that it is ready, and gets no line before the next one runs.
+mkfifo late
+cswe-exec up <late >said &
+exec 3>late
+until grep -qx ready said; do sleep 0.01; done
+up 61102 '"key.test"' &
+sleep 0.5
+printf '{"port":61101,"hosts":["key.test"]}\n' >&3
+exec 3>&-
+wait $!
+check 'lines arrive in the order of the tunnels' 'tunnel 61102' "$(in_slice "$agents" "${key[@]}")"
+
 up 61102 ''
 check 'a host that lost its key' '' "$(in_slice "$agents" "${key[@]}")"
 

@@ -78,7 +78,8 @@ type guest func(ctx context.Context) (*guestConn, error)
 func (g guest) call(ctx context.Context, call guestCall, body io.Reader) (*guestConn, error) {
 	conn, err := g(ctx)
 	if err != nil {
-		return nil, errors.Join(errUnreachable, err)
+		// A tunnel that was replaced says `paused`, with which the app server opens it and asks again.
+		return nil, errors.Join(err, errUnreachable)
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	fail := func(err error) (*guestConn, error) {

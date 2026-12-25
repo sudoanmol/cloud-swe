@@ -11,7 +11,7 @@ deploy/deploy.sh my-server          # HEAD, which must be committed
 deploy/deploy.sh my-server 1a2b3c4  # any commit, such as the one before a bad deploy
 ```
 
-It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start. Run a [backup](#backups) before such a deploy. A server that can't read its database leaves it as it is and stops, and the deploy ends with its log and "does not answer".
+It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start. So does one that doesn't know the `WORKSPACE_BACKEND` in the settings, so change that first. Run a [backup](#backups) before such a deploy. A server that can't read its database leaves it as it is and stops, and the deploy ends with its log and "does not answer".
 
 The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
 

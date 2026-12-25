@@ -2,9 +2,10 @@
 //! host turns HTTPS connections to its proxy. Here, a program of ours in the sandbox does, for hosts with a secret header
 //! only, and sends them back to the app server through the SSH tunnel that came in from there. It holds no secret.
 //!
-//! - **`up`** runs as root, over the tunnel, each time there is a new one or its hosts change. It reads one line of JSON:
-//!   `{"port": 61100, "hosts": ["api.example.com"]}`. It starts `keep` when it isn't running, passes the line on, and ends
-//!   with 0 once the sandbox goes by it.
+//! - **`up`** runs as root, over the tunnel, each time there is a new one or its hosts change. It starts `keep` when it isn't
+//!   running, connects to it and prints the line `ready`. Then it reads one line of JSON:
+//!   `{"port": 61100, "hosts": ["api.example.com"]}`. It passes that on, and ends with 0 once the sandbox goes by it. `keep`
+//!   takes one connection after the other, so the lines arrive in the order of the tunnels, however slow an `up` is.
 //! - **`keep`** runs until the machine stops. The agent's commands only come through `serve`'s socket, which isn't there
 //!   before connections are turned.
 //!
@@ -55,12 +56,6 @@ struct Tunnel {
 }
 
 pub fn up() -> io::Result<()> {
-    let mut line = Vec::new();
-    io::stdin()
-        .lock()
-        .take(MAX_LINE)
-        .read_until(b'\n', &mut line)?;
-
     let until = Instant::now() + Duration::from_secs(15);
     let mut keeper: Option<Child> = None;
     let mut control = loop {
@@ -81,7 +76,18 @@ pub fn up() -> io::Result<()> {
         }
     };
 
-    control.set_read_timeout(Some(Duration::from_secs(5)))?;
+    // On a line of its own, whatever the login's shell printed before.
+    let mut out = io::stdout().lock();
+    out.write_all(b"\nready\n")?;
+    out.flush()?;
+    let mut line = Vec::new();
+    io::stdin()
+        .lock()
+        .take(MAX_LINE)
+        .read_until(b'\n', &mut line)?;
+
+    // One before it may take its time.
+    control.set_read_timeout(Some(Duration::from_secs(15)))?;
     control.write_all(&line)?;
     let mut answer = String::new();
     BufReader::new(control).read_line(&mut answer)?;

@@ -221,6 +221,8 @@ export function boatDouble() {
     },
   );
 
+  /** Closing a tunnel ends one that is being opened too. */
+  const opening = new Map<string, symbol>();
   const no = (status: number, error: string) => Response.json({ error }, { status });
 
   async function tunnel(request: Parameters<Intercept>[0]): Promise<Response> {
@@ -233,6 +235,7 @@ export function boatDouble() {
 
     if (method === 'DELETE') {
       tunnels.delete(id);
+      opening.delete(id);
 
       return Response.json({});
     }
@@ -241,10 +244,13 @@ export function boatDouble() {
 
     if (method === 'PUT' && !route) {
       const wanted = Opened.parse(JSON.parse(body));
+      const turn = Symbol('one that opens');
+      opening.set(id, turn);
       await Bun.sleep(double.connectMs);
       const reached = box?.state === 'ready' && box.sshKey && wanted.hostKey === `ssh-ed25519 of-${id}`;
 
-      if (!reached || !box.inboundAllow.includes(double.address)) return no(502, 'unreachable');
+      if (opening.get(id) !== turn || !reached || !box.inboundAllow.includes(double.address))
+        return no(502, 'unreachable');
       tunnels.set(id, wanted);
 
       return Response.json({});

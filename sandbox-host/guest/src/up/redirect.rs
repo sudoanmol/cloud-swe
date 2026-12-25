@@ -8,7 +8,7 @@ use std::net::{
     Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener, TcpStream,
     ToSocketAddrs,
 };
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
@@ -133,14 +133,7 @@ fn listen_v6(port: u16) -> io::Result<TcpListener> {
             (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
             (libc::SOL_SOCKET, libc::SO_REUSEADDR),
         ] {
-            let on: libc::c_int = 1;
-            check(libc::setsockopt(
-                fd,
-                level,
-                option,
-                (&raw const on).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
-            ))?;
+            set_option(fd, level, option, 1)?;
         }
         let mut address: libc::sockaddr_in6 = zeroed();
         address.sin6_family = libc::AF_INET6 as libc::sa_family_t;
@@ -231,6 +224,8 @@ fn connect_directly(to: SocketAddr, host: &str) -> io::Result<TcpStream> {
 fn join(near: &TcpStream, far: &TcpStream) -> io::Result<()> {
     let _ = near.set_nodelay(true);
     let _ = far.set_nodelay(true);
+    // What the program asked for ends here, at its own connection.
+    let _ = keep_alive(far);
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(128 * 1024)
@@ -238,6 +233,38 @@ fn join(near: &TcpStream, far: &TcpStream) -> io::Result<()> {
         pass(far, near);
         Ok(())
     })
+}
+
+/// As Go does for the proxy of our own VMs: a quiet connection isn't forgotten on the way, and one whose far end is gone
+/// ends.
+fn keep_alive(stream: &TcpStream) -> io::Result<()> {
+    for (level, name, value) in [
+        (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 15),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 15),
+        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+    ] {
+        set_option(stream.as_raw_fd(), level, name, value)?;
+    }
+    Ok(())
+}
+
+fn set_option(
+    fd: RawFd,
+    level: libc::c_int,
+    name: libc::c_int,
+    value: libc::c_int,
+) -> io::Result<()> {
+    // SAFETY: the kernel reads one number, which outlives the call.
+    check(unsafe {
+        libc::setsockopt(
+            fd,
+            level,
+            name,
+            (&raw const value).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    })
+    .map(drop)
 }
 
 fn pass(mut from: &TcpStream, mut to: &TcpStream) {
@@ -406,6 +433,22 @@ mod tests {
         assert!(!ended(&mut program));
         routes.set(1, vec!["key.test".into()]);
         assert!(ended(&mut program));
+    }
+
+    #[test]
+    fn the_far_end_is_asked_whether_it_is_there() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        keep_alive(&stream).unwrap();
+        for (level, name, wanted) in [
+            (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+            (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 15),
+            (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 15),
+        ] {
+            // SAFETY: any bytes are a valid number.
+            let value: libc::c_int = unsafe { option(&stream, level, name) }.unwrap();
+            assert_eq!(value, wanted);
+        }
     }
 
     #[test]

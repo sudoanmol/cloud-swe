@@ -39,7 +39,7 @@ if [[ ! -f /etc/cloud-swe.env ]]; then
 fi
 
 # Sandboxes at Boat: deploy.sh sends these programs when the settings have a key for it.
-if [[ -x $release/bin/cswe-host ]]; then
+if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[^"]' /etc/cloud-swe.env; then
   tunnels=cloud-swe-tunnels
   keys=/var/lib/$tunnels
   id $tunnels >/dev/null 2>&1 || useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $tunnels
