@@ -11,6 +11,9 @@ import { Clock, Effect } from 'effect';
 
 import { settled } from '../lib/concurrency.ts';
 
+// After an error, the cache lasts just long enough for one more try.
+const AGAIN_MS = 5000;
+
 /** A request as it was sent, and what it takes to repeat it. */
 export type SentRequest = {
   model: Model<Api>;
@@ -46,15 +49,19 @@ export function keepWarm(request: SentRequest, { send, isCurrent }: Host): Effec
   const late = delay + (lifetime - delay) / 2;
 
   return Effect.gen(function* () {
+    let hasFailed = false;
+
     while (request.usedAt + delay <= sentAt + CACHE_WARMING_MAX_AGE_MS) {
-      yield* Effect.sleep(Math.max(0, request.usedAt + delay - (yield* Clock.currentTimeMillis)));
+      const due = request.usedAt + delay - (yield* Clock.currentTimeMillis);
+      yield* Effect.sleep(Math.max(hasFailed ? AGAIN_MS : 0, due));
       const now = yield* Clock.currentTimeMillis;
 
       if (now > request.usedAt + late || !isCurrent()) return;
       const answer = yield* settled((signal) => send(request, getCacheWarmingRequestOptions(options, signal)));
 
-      if (answer.stopReason === 'error') return;
-      request.usedAt = now;
+      if (answer.stopReason !== 'error') request.usedAt = now;
+      else if (hasFailed) return;
+      hasFailed = answer.stopReason === 'error';
     }
   });
 }

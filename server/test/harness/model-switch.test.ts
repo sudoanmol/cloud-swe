@@ -126,7 +126,7 @@ test('a chat moves between Claude, Gemini and GPT and keeps its calls, results, 
 test('the model can change between a tool call and the next request, whoever made the call', async () => {
   await using rig = await chat([
     { thinking: 'Claude thinks', calls: [look('one', { next: 'google' }), look('two')] },
-    { thinking: 'Gemini thinks', calls: [look('three', { next: 'openai' }), look('four')] },
+    { thinking: 'Gemini thinks', calls: [look('three', { next: 'openai' }), call('default_api:look', { at: 'four' })] },
     { thinking: 'GPT thinks', calls: [look('five', { next: 'google' }), look('six')] },
     { calls: [look('seven', { next: 'anthropic' })] },
     { text: 'Done' },

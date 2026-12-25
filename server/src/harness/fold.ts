@@ -1,4 +1,4 @@
-import type { ToolCall } from '@earendil-works/pi-ai';
+import type { Api, Model, ToolCall } from '@earendil-works/pi-ai';
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 import { z } from 'zod';
 
@@ -11,8 +11,11 @@ import { callKey, type Entry, isAssistant, isResult, type ResultEntry, toolCalls
 const KEEP_NEWEST = 4;
 const MIN_BYTES = 1000;
 
-// The provider forgets a prompt after this long, and then all of it is written again anyway.
-export const CACHE_MS = 5 * 60_000;
+/**
+ * How long a provider keeps a prompt at least. After that, all of it is written again anyway. Google may keep one for a
+ * day, but promises no more than Anthropic does.
+ */
+export const cacheLifetime = (provider: string) => (provider === 'openai' ? 30 : 5) * 60_000;
 const MIN_SAVED = 2500;
 
 const HEAD_LINES = 2;
@@ -22,23 +25,12 @@ const NOTABLE_LENGTH = 260;
 const NOTABLE =
   /error|fail|fatal|panic|exception|traceback|warning|assert|undefined reference|segmentation fault|caused by|abort|passed|test result|tests ran|ran \d|--- pass/i;
 
-// How a long answer of an MCP server says to read the rest of it (mcp/tools.ts). Without it, only a second call would.
-const READ_ON = 'mcp_call with read:';
-
 // The tools whose answer can be had again without doing anything twice; `read` has a rule of its own below. What any other
-// tool said is only here, such as the number of a ticket that an MCP tool made, so it stays whole unless it says itself
-// where the rest is.
-const ASKED_AGAIN = new Set([
-  'grep',
-  'glob',
-  'web_search',
-  'web_fetch',
-  'mcp_search',
-  'bash_background',
-  'bash_output',
-]);
+// tool said is only here, such as the number of a ticket that an MCP tool made, so it stays whole unless its output is in
+// a file too. That holds for a long MCP answer as well: the server keeps only a chat's newest ones.
+const ASKED_AGAIN = new Set(['web_search', 'web_fetch', 'mcp_search', 'bash_background', 'bash_output']);
 
-// Where all of a command's output is (tools/bash.ts).
+// Where all of a command's output is (tools/bash.ts, commands/background-tools.ts).
 const Logged = z.object({ log: z.string() });
 const ReadArguments = z.object({ path: z.string(), offset: z.number().optional(), limit: z.number().optional() });
 
@@ -48,15 +40,22 @@ export type Fold = { id: number; text: string };
 const textOf = ({ content }: Pick<ToolResult, 'content'>) =>
   content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
 
+/** The lines that answer the question pages were fetched for (tools/web/web-tools.ts), by their places. */
+function answerLines(lines: readonly string[]): number[] {
+  let isAnswer = false;
+
+  return lines.flatMap((line, index) => {
+    isAnswer = line.startsWith('Answer: ') || (isAnswer && line.trim() !== '');
+
+    return isAnswer ? [index] : [];
+  });
+}
+
 /** The start and the end of an output, and the lines between that say how it went. Undefined when that saves too little. */
 export function foldedText(text: string, header: string): string | undefined {
   const lines = text.trimEnd().split('\n');
   const filled = lines.flatMap((line, index) => (line.trim() === '' ? [] : [index]));
-  const ends = [
-    ...filled.slice(0, HEAD_LINES),
-    ...filled.filter((index) => lines[index]?.includes(READ_ON)),
-    ...filled.slice(-TAIL_LINES),
-  ];
+  const ends = [...filled.slice(0, HEAD_LINES), ...answerLines(lines), ...filled.slice(-TAIL_LINES)];
   const notable = filled.filter((index) => {
     const line = lines[index] ?? '';
 
@@ -84,12 +83,11 @@ function foldOf(entry: ResultEntry, call: ToolCall | undefined): string | undefi
 
   if (toolName !== 'read') {
     const logged = Logged.safeParse(details);
-    const text = textOf(entry.result);
 
-    if (!logged.success && !ASKED_AGAIN.has(toolName) && !text.includes(READ_ON)) return undefined;
+    if (!logged.success && !ASKED_AGAIN.has(toolName)) return undefined;
     const all = logged.success ? `. All of it: ${logged.data.log}` : '';
 
-    return foldedText(text, `[Old ${toolName} output, folded${all}]`);
+    return foldedText(textOf(entry.result), `[Old ${toolName} output, folded${all}]`);
   }
 
   const args = ReadArguments.safeParse(call?.arguments);
@@ -117,7 +115,7 @@ const callsOf = (entries: readonly Entry[]) =>
 
 type State = {
   /** The model the next answer is asked of. */
-  model: string;
+  model: Pick<Model<Api>, 'provider' | 'id'>;
   now: number;
   /** When the cache was last kept alive for a command (warming.ts), or 0. */
   warmedAt: number;
@@ -127,14 +125,18 @@ type State = {
   replacedAfter: number;
 };
 
-/** Whether the provider still has the context in its cache, as far as one can tell. */
-function isCacheCold(entries: readonly Entry[], model: string, now: number, warmedAt: number): boolean {
+/**
+ * Whether the provider has lost the context from its cache, as far as one can tell. After a summary that is so too, but
+ * what the summary kept as it is stays so until the model has answered over it.
+ */
+function isCacheCold(entries: readonly Entry[], { model, now, warmedAt }: State): boolean {
   const newest = entries.findLast(isAssistant);
   const summary = entries[0]?.kind === 'compaction' ? entries[0].id : 0;
 
-  if (!newest || newest.id < summary || newest.message.model !== model) return true;
+  if (!newest || newest.id < summary) return false;
+  if (newest.message.provider !== model.provider || newest.message.model !== model.id) return true;
 
-  return now - Math.max(Date.parse(newest.createdAt), warmedAt) > CACHE_MS;
+  return now - Math.max(Date.parse(newest.createdAt), warmedAt) > cacheLifetime(model.provider);
 }
 
 /**
@@ -149,8 +151,8 @@ const mustStay = ({ id, call, result }: ResultEntry, newest: number | undefined,
   (result.instructions ?? []).some(({ text }) => text === undefined);
 
 /** The results to fold now: none while the provider has the context in its cache, or when that saves too little. */
-export function foldsDue(entries: readonly Entry[], { model, now, warmedAt, isCold, replacedAfter }: State): Fold[] {
-  if (!isCold && !isCacheCold(entries, model, now, warmedAt)) return [];
+export function foldsDue(entries: readonly Entry[], state: State): Fold[] {
+  if (!state.isCold && !isCacheCold(entries, state)) return [];
 
   const calls = callsOf(entries);
   const newest = entries.findLast(isAssistant)?.id;
@@ -159,7 +161,7 @@ export function foldsDue(entries: readonly Entry[], { model, now, warmedAt, isCo
     .filter(isResult)
     .slice(0, -KEEP_NEWEST)
     .flatMap((entry) => {
-      if (entry.folded !== undefined || mustStay(entry, newest, replacedAfter) || !isLong(entry)) return [];
+      if (entry.folded !== undefined || mustStay(entry, newest, state.replacedAfter) || !isLong(entry)) return [];
       const text = foldOf(entry, calls.get(callKey(entry.call)));
 
       if (text === undefined) return [];
