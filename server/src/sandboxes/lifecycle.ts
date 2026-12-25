@@ -5,7 +5,15 @@ import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { isShortage, madeNothing, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import {
+  isOwnTrouble,
+  isShortage,
+  madeNothing,
+  type Shortage,
+  shortageOf,
+  WORKSPACE_API_ERROR,
+  WorkspaceError,
+} from './errors.ts';
 import {
   canCopy,
   copyWorkspace,
@@ -41,14 +49,15 @@ import {
 } from './store.ts';
 
 /** Why a sandbox can't run: the cap is full, the provider has no room, it is gone for good, the provider won't start it,
- * or nobody answered. */
-export type Refusal = 'limit' | Shortage | 'expired' | 'refused' | 'unavailable';
+ * nobody answered, or it has its start and can't be used yet. */
+export type Refusal = 'limit' | Shortage | 'expired' | 'refused' | 'unavailable' | 'not_ready';
 
 const RESUME_REFUSED = {
   limit: 'The session workspace is stopped and the sandbox limit is reached; stop another session to resume it',
   expired: 'The session workspace was deleted or its saved disk expired',
   refused: 'The session workspace is stopped, and the sandbox service refused to resume it',
   unavailable: 'The session workspace is stopped and could not be resumed; try again',
+  not_ready: 'The session workspace was resumed but is not ready yet; try again',
 } as const;
 
 function resumeRefused(refused: Refusal): string {
@@ -62,6 +71,7 @@ function resumeRefused(refused: Refusal): string {
 function refusalOf(code: ApiErrorCode): Refusal {
   if (code === 'sandbox_limit_reached') return 'limit';
   if (code === 'sandbox_refused') return 'refused';
+  if (code === 'sandbox_not_ready') return 'not_ready';
 
   return shortageOf(code) ?? 'unavailable';
 }
@@ -70,17 +80,18 @@ type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
 type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal };
 
 /** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
-const notWoken = (refused: Refusal | undefined) =>
-  refused === 'unavailable' || isShortage(refused) ? refused : undefined;
+function notWoken(refused: Refusal | undefined) {
+  if (refused === 'not_ready') return 'uncertain';
+
+  return refused === 'unavailable' || isShortage(refused) ? refused : undefined;
+}
 
 function notMade(made: Result<WorkspaceEntry>) {
   if (made.ok) return undefined;
 
-  if (made.code === 'sandbox_creation_unconfirmed') return 'uncertain';
+  if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain';
 
-  return made.code === 'sandbox_unreachable' || made.code === 'sandbox_not_ready'
-    ? 'unavailable'
-    : shortageOf(made.code);
+  return made.code === 'sandbox_unreachable' ? 'unavailable' : shortageOf(made.code);
 }
 
 /** What a failed call to the provider means for a sandbox that was to run. */
@@ -574,7 +585,7 @@ export class Workspaces {
       return 'unavailable';
     }
 
-    const answer = await waitForWorkspace(this.env, entry);
+    const answer = await this.rooms[entry.provider].aside(entry.id, () => waitForWorkspace(this.env, entry));
     const after = stateOr(answer);
 
     this.checked.set(entry.id, { state: after, at: Date.now() });
@@ -587,7 +598,7 @@ export class Workspaces {
 
     if (after === 'running') return undefined;
 
-    return answer instanceof WorkspaceError ? refusedBy(answer) : 'unavailable';
+    return answer instanceof WorkspaceError && !isOwnTrouble(answer) ? refusedBy(answer) : 'not_ready';
   }
 
   /** A new, empty sandbox for a session whose sandbox was deleted. Retried messages share one replacement. */
