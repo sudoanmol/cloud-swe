@@ -229,11 +229,13 @@ test('a chat can read and stop what its subagent left running, and no other chat
 });
 
 test("a stop of a subagent's command that could not be sent is sent again", async () => {
-  await using rig = await family(undefined, FAST_COMMANDS);
-  const { id, child } = rig;
-  await rig.run(child, 'Serve it', background('exec sleep 60'));
+  await using rig = await family(undefined, { ...FAST_COMMANDS, KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const { id, child, workspace } = rig;
+  await rig.run(child, 'Serve it', background('echo $$ > pid; exec sleep 60'));
   const [command] = await commands(rig, child);
   assert.ok(command);
+  // The last look that the subagent's own run leads to.
+  await delay(2000);
 
   rig.setIntercept(({ path, body }) =>
     path.endsWith('/file') && body.includes('.cancel') ? new Response('unreachable', { status: 503 }) : undefined,
@@ -242,8 +244,8 @@ test("a stop of a subagent's command that could not be sent is sent again", asyn
   rig.setIntercept(() => undefined);
   await rig.run(id, 'Go on');
   await waitFor(
-    () => commands(rig, child),
-    ([one]) => one?.state === 'exited',
+    () => sandboxRun(workspace.id, 'kill -0 $(cat pid)'),
+    ({ code }) => code !== 0,
   );
 });
 
