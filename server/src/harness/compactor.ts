@@ -75,14 +75,17 @@ function spoken(message: Message): string[] {
   }
 }
 
-/** What was said as one text of at most about `most` tokens. The longest parts are cut first, and the short ones stay. */
-function fitted(parts: readonly string[], most: number): string {
+/**
+ * What was said after `earlier`, the summary before, as one text of at most about `most` tokens with it. The longest parts
+ * are cut first, and the short ones stay. The summary is never cut: it is all there is of what it stands for.
+ */
+function fitted(earlier: readonly string[], parts: readonly string[], most: number): string {
   let longest = parts.reduce((length, part) => Math.max(length, part.length), 0);
-  let text = parts.join('\n\n');
+  let text = [...earlier, ...parts].join('\n\n');
 
   while (estimateTextTokens(text) > most && longest > 1) {
     longest = Math.floor(longest / 2);
-    text = parts.map((part) => cut(part, longest)).join('\n\n');
+    text = [...earlier, ...parts.map((part) => cut(part, longest))].join('\n\n');
   }
 
   return text;
@@ -95,7 +98,9 @@ function fitted(parts: readonly string[], most: number): string {
  */
 export function summaryRequest(entries: readonly Entry[], instructions: string | null, most: number): Context {
   const told = entries.filter((entry) => !isRepeatable(entry));
-  const conversation = fitted(modelMessages(told).flatMap(spoken), most);
+  const isEarlier = (entry: Entry) => entry.kind === 'compaction';
+  const said = (some: readonly Entry[]) => modelMessages(some).flatMap(spoken);
+  const conversation = fitted(said(told.filter(isEarlier)), said(told.filter((entry) => !isEarlier(entry))), most);
   const focus = instructions === null ? '' : `\n\nAdditional focus: ${instructions}`;
 
   return {

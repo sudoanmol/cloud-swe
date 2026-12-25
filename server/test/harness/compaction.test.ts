@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { fauxAssistantMessage } from '@earendil-works/pi-ai/providers/faux';
+import { z } from 'zod';
+
+import { summaryRequest } from '../../src/harness/compactor.ts';
 import { worthCompacting } from '../../src/harness/context.ts';
-import { waitFor } from '../support/rig.ts';
+import { defineTool } from '../../src/harness/tools.ts';
+import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
 
 /** A chat with enough in it for a summary. */
@@ -84,4 +89,138 @@ test('a stop ends a summary too, and it is not paid for again', async () => {
   assert.equal(rig.inputs.compaction(rig.conversationId), undefined);
   assert.deepEqual([rig.asked(), rig.summary()], [1, undefined]);
   assert.ok(rig.transcript.usage().input > 20_000, 'the request is counted');
+});
+
+const tooLong = () => fauxAssistantMessage([], { stopReason: 'error', errorMessage: 'prompt is too long' });
+
+/** What the person said long ago, of about `chars` characters. */
+const old = (chars: number) => ({
+  kind: 'user' as const,
+  user: { text: 'words '.repeat(chars / 6), attachments: [], steered: false },
+});
+
+test('results that the model has not read yet stay whole, also when a message came in beside them', async () => {
+  const big = defineTool({
+    name: 'big',
+    description: 'Returns much',
+    parameters: z.object({ name: z.string() }),
+    execute: ({ name }) => {
+      if (name === 'one') rig.steer('And look at this');
+
+      return { output: `${name} ${'x'.repeat(48_000)} end of ${name}` };
+    },
+  });
+
+  await using rig = await runnerRig([big]);
+  rig.transcript.append(rig.conversationId, old(600_000));
+  let asked = '';
+  rig.answer(
+    says('Reading', ...['one', 'two', 'three'].map((name) => call('big', { name }))),
+    says('What was said'),
+    (context) => {
+      asked = JSON.stringify(context.messages);
+
+      return says('Done');
+    },
+  );
+  rig.send();
+  await rig.idle();
+
+  assert.equal(rig.asked(), 3);
+  assert.match(asked, /What was said.*end of one.*end of two.*end of three.*And look at this/);
+});
+
+test('a message after a summary that did not help enough gets another', async () => {
+  await using rig = await runnerRig();
+  const { transcript, conversationId } = rig;
+  transcript.append(conversationId, old(600));
+  const asked = says('Looking', call('look', {}));
+  const answer = transcript.append(conversationId, { kind: 'assistant', message: asked });
+  transcript.append(conversationId, {
+    kind: 'tool_result',
+    call: { entryId: answer.id, callId: asked.content.find((block) => block.type === 'toolCall')?.id ?? '' },
+    result: {
+      toolName: 'look',
+      content: [{ type: 'text', text: 'x'.repeat(90_000) }],
+      isError: false,
+      diagnostics: [],
+    },
+  });
+
+  rig.answer(tooLong(), says('First summary'), tooLong(), tooLong(), says('Second summary'), says('Done'));
+  const first = rig.send('Go');
+  await rig.idle();
+  const second = rig.send('Go on');
+  await rig.idle();
+  assert.deepEqual(
+    [first, second].map(({ operationId }) => rig.input(operationId)?.status),
+    ['failed', 'done'],
+  );
+  assert.equal(rig.asked(), 6);
+});
+
+test('a summary waits for the calls that a restart cut off, whose results it would lose', async () => {
+  const started: (() => void)[] = [];
+  const wait = defineTool({
+    name: 'wait',
+    description: 'Waits',
+    replay: 'safe',
+    parameters: z.object({}),
+    execute: (_args, { signal }) =>
+      new Promise((resolve, reject) => {
+        started.push(() => resolve({ output: 'It ended' }));
+        signal.addEventListener('abort', () => reject(new Error('Stopped')));
+      }),
+  });
+
+  await using rig = await runnerRig([wait]);
+  for (let said = 0; said < 2; said++) rig.transcript.append(rig.conversationId, old(90_000));
+  let last = '';
+  rig.answer(says('Waiting', call('wait', {})), says('What was said'), (context) => {
+    last = JSON.stringify(context.messages);
+
+    return says('Done');
+  });
+  rig.send();
+  await waitFor(() => started.length === 1, Boolean);
+  rig.inputs.startCompaction(rig.conversationId, 'manual');
+  await rig.restart();
+  await waitFor(() => started.length === 2, Boolean);
+  assert.equal(rig.asked(), 1);
+  started[1]?.();
+  await rig.idle();
+  assert.match(last, /What was said.*It ended/);
+});
+
+test('a summary that fails and the run that needs it end in one write', async () => {
+  await using rig = await longChat();
+  rig.store.db.sql.run(
+    "CREATE TRIGGER crash BEFORE UPDATE ON inputs WHEN NEW.status = 'failed' BEGIN SELECT RAISE(ABORT, 'crash'); END",
+  );
+  rig.answer(tooLong(), refuses('billing'), says('What was said'), says('Done'));
+  const { operationId } = rig.send();
+  await rig.idle();
+  assert.deepEqual(
+    [rig.input(operationId)?.status, rig.inputs.compaction(rig.conversationId)?.reason],
+    ['running', 'overflow'],
+  );
+
+  // So the next start goes on with the summary, and doesn't send the request that was too long again.
+  rig.store.db.sql.run('DROP TRIGGER crash');
+  await rig.restart();
+  await rig.idle();
+  assert.deepEqual([rig.input(operationId)?.status, rig.asked()], ['done', 4]);
+});
+
+test('an earlier summary is never cut to make the next one fit', () => {
+  const summary = `${'words '.repeat(1000)}the last next step`;
+  const said = { summary, firstKept: 1, reason: 'manual' } as const;
+  const { usage } = says('');
+  const entries = [
+    { id: 1, createdAt: '', kind: 'compaction' as const, compaction: said, usage },
+    { id: 2, createdAt: '', ...old(60_000) },
+  ];
+  const request = JSON.stringify(summaryRequest(entries, null, 2200).messages);
+  assert.match(request, /the last next step.*more characters truncated/);
+  assert.ok(request.length < 20_000);
 });
