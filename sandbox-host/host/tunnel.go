@@ -269,11 +269,26 @@ func (t *tunnel) tell(client *line) error {
 	if err != nil {
 		return err
 	}
+	client.in.use(3)
 	channel, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
+		client.in.use(-3)
 		return errLost
 	}
+	defer client.in.use(-1)
 	defer channel.Close()
+	ready := make(chan bool, 1)
+	go func() {
+		// The files that its shell reads first may print something too. All of it is read to the end.
+		said := client.in.reader(channel)
+		lines, found := bufio.NewScanner(said), false
+		for !found && lines.Scan() {
+			found = lines.Text() == "ready"
+		}
+		ready <- found
+		_, _ = io.Copy(io.Discard, said)
+		client.in.use(-1)
+	}()
 	well := make(chan bool, 1)
 	go func() {
 		status := []byte("none")
@@ -284,26 +299,19 @@ func (t *tunnel) tell(client *line) error {
 			}
 			_ = r.Reply(false, nil)
 		}
+		client.in.use(-1)
 		well <- bytes.Equal(status, make([]byte, 4))
 	}()
 	if started, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{upCommand})); err != nil || !started {
 		return errSetup
 	}
-	// The files that its shell reads first may print something too.
-	said := client.in.reader(channel)
-	for lines := bufio.NewScanner(said); ; {
-		if !lines.Scan() {
-			return errSetup
-		}
-		if lines.Text() == "ready" {
-			break
-		}
+	if !<-ready {
+		return errSetup
 	}
 	if _, err := channel.Write(append(line, '\n')); err != nil {
 		return errSetup
 	}
 	_ = channel.CloseWrite()
-	go func() { _, _ = io.Copy(io.Discard, said) }()
 	if !<-well {
 		return errSetup
 	}
@@ -367,6 +375,7 @@ func (s *tunnels) receive(id string, in *incoming, offered <-chan ssh.NewChannel
 			_ = one.Reject(ssh.ResourceShortage, "")
 			continue
 		}
+		in.use(3)
 		channel, requests, err := one.Accept()
 		if err != nil {
 			continue
@@ -374,11 +383,12 @@ func (s *tunnels) receive(id string, in *incoming, offered <-chan ssh.NewChannel
 		open.Add(1)
 		go func() {
 			ssh.DiscardRequests(requests)
+			in.use(-1)
 			open.Add(-1)
 		}()
 		go func() {
 			// For a host without a rule nobody answers. The sandbox connects to those itself.
-			if untouched := s.proxy.take(ctx, id, piped(channel, in.reader(channel))); untouched != nil {
+			if untouched := s.proxy.take(ctx, id, piped(channel, in)); untouched != nil {
 				untouched.Close()
 			}
 		}()
@@ -386,15 +396,18 @@ func (s *tunnels) receive(id string, in *incoming, offered <-chan ssh.NewChannel
 }
 
 // piped gives a channel what a connection has: deadlines, and a Close that ends every call at once.
-func piped(channel ssh.Channel, reader io.Reader) net.Conn {
+func piped(channel ssh.Channel, in *incoming) net.Conn {
 	ours, theirs := net.Pipe()
 	go func() {
+		defer in.use(-1)
+		reader := in.reader(channel)
 		_, _ = io.Copy(theirs, reader)
 		theirs.Close()
 		// What is left when the other side has closed first would count as unread for as long as the tunnel lives.
 		_, _ = io.Copy(io.Discard, reader)
 	}()
 	go func() {
+		defer in.use(-1)
 		_, _ = io.Copy(channel, theirs)
 		// The other side may have stopped reading because it has answered already.
 		_, _ = io.Copy(io.Discard, theirs)
@@ -413,47 +426,53 @@ func (t *tunnel) dialHelper(ctx context.Context) (*guestConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	channel, err := openSocket(soon, client)
+	conn, err := openSocket(soon, client)
 	var refused *ssh.OpenChannelError
 	if errors.As(err, &refused) {
 		t.telling.Lock()
 		err = t.tell(client)
 		t.telling.Unlock()
 		if err == nil {
-			channel, err = openSocket(soon, client)
+			conn, err = openSocket(soon, client)
 		}
 	}
 	if err != nil {
 		return nil, errLost
 	}
-	conn := piped(channel, client.in.reader(channel))
 	return &guestConn{Conn: conn, reader: bufio.NewReader(conn)}, nil
 }
 
-func openSocket(ctx context.Context, client *line) (ssh.Channel, error) {
+func openSocket(ctx context.Context, client *line) (net.Conn, error) {
 	type opened struct {
-		channel ssh.Channel
-		err     error
+		conn net.Conn
+		err  error
 	}
 	done := make(chan opened, 1)
 	go func() {
+		client.in.use(3)
 		// The message of `direct-streamlocal`: the path, and two fields that mean nothing.
 		channel, requests, err := client.OpenChannel("direct-streamlocal@openssh.com", ssh.Marshal(struct {
 			Path, Nothing string
 			Zero          uint32
 		}{Path: helperSocket}))
-		if err == nil {
-			go ssh.DiscardRequests(requests)
+		if err != nil {
+			client.in.use(-3)
+			done <- opened{err: err}
+			return
 		}
-		done <- opened{channel, err}
+		go func() {
+			ssh.DiscardRequests(requests)
+			client.in.use(-1)
+		}()
+		done <- opened{conn: piped(channel, client.in)}
 	}()
 	select {
 	case o := <-done:
-		return o.channel, o.err
+		return o.conn, o.err
 	case <-ctx.Done():
 		go func() {
 			if late := <-done; late.err == nil {
-				late.channel.Close()
+				late.conn.Close()
 			}
 		}()
 		return nil, ctx.Err()

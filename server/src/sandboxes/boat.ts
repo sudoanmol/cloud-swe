@@ -354,7 +354,7 @@ export async function untilReady(
  */
 async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
   const state = await untilReady(env, sandboxId, signal, (address) => {
-    // Only to save time, so what becomes of it doesn't matter. Without a sandbox it is given up after a while.
+    // Only to save time, so what becomes of it doesn't matter.
     void tunnels(env, 'PUT', `/sandboxes/${sandboxId}/early`, signal, { chat, address }).catch(() => undefined);
   });
 
@@ -384,12 +384,15 @@ async function started(env: ProviderKeys, sandboxId: string, chat: string | unde
     const stop = new AbortController();
     const mine = { stop, state: untilOpen(env, sandboxId, chat, within(stop.signal, START_MS)) };
 
-    const over = () => {
-      if (starting.get(sandboxId) === mine) starting.delete(sandboxId);
+    const over = (state?: WorkspaceState) => {
+      if (starting.get(sandboxId) !== mine) return;
+      starting.delete(sandboxId);
+      // What was made early for a start that came to nothing.
+      if (state !== 'running') void closeTunnel(env, sandboxId, AbortSignal.timeout(CALL_MS)).catch(() => undefined);
     };
 
     // It may fail when nobody waits any more.
-    mine.state.then(over, over);
+    mine.state.then(over, () => over());
     starting.set(sandboxId, mine);
     start = mine;
   }
@@ -448,7 +451,7 @@ async function remove(env: ProviderKeys, sandboxId: string, signal: AbortSignal)
 }
 
 /** Every sandbox with this label, all pages. */
-async function labelled(env: ProviderKeys, label: string, value: string, signal: AbortSignal) {
+export async function labelled(env: BoatKey, label: string, value: string, signal: AbortSignal) {
   const boxes: Box[] = [];
 
   for (let cursor: string | null | undefined; cursor !== null;) {

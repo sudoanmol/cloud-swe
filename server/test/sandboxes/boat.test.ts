@@ -497,6 +497,28 @@ test('nothing is asked of a sandbox before Boat calls it ready, though its conne
   assert.equal(await sandboxFile(workspace.id, 'made'), 'ready\n');
 });
 
+test('a connection that was made early ends with a start that fails', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.boots = true;
+  const { id, workspace } = await rig.begin();
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+  await waitFor(() => double.of(workspace.id));
+  double.boot('provisioned');
+  await waitFor(
+    () => rig.requests('PUT', /\/early$/),
+    ({ length }) => length > 0,
+  );
+
+  const box = double.of(workspace.id);
+  assert.ok(box);
+  const closed = () => rig.requests('DELETE', new RegExp(`^/v1/sandboxes/${box.id}$`));
+  assert.equal(closed().length, 0);
+  double.boots = false;
+  box.state = 'error';
+  await waitFor(closed, ({ length }) => length > 0);
+});
+
 test('a tunnel that is gone is opened again with its headers, and the command that found out runs once', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
