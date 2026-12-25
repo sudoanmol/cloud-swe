@@ -204,8 +204,17 @@ test(
 test('a command during which memory ran out says so', { skip: !live, timeout: 120_000 }, async () => {
   await using it = await chat([], []);
   const bash = async (command: string) => (await it.use('bash', { command })).output;
+  // Asked of the kernel, because systemd doesn't answer yet this soon after the boot.
+  const small = [
+    'cd /sys/fs/cgroup',
+    'echo +memory >cgroup.subtree_control',
+    'mkdir small',
+    'echo 50M >small/memory.max',
+    'echo 0 >small/memory.swap.max',
+    'echo $$ >small/cgroup.procs',
+  ].join(' && ');
   // The command itself ends well: only the kernel knows that its child was killed.
-  const eats = 'sudo systemd-run --quiet --wait -p MemoryMax=50M -p MemorySwapMax=0 tail /dev/zero; echo went on';
+  const eats = `sudo sh -c '${small} && exec tail /dev/zero'; echo went on`;
   assert.match(await bash(eats), /went on\n[^]*ran out of memory/);
   assert.doesNotMatch(await bash('echo fine'), /ran out of memory/);
 });
