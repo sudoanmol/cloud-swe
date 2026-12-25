@@ -135,7 +135,8 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 	defer s.unread.forget(in)
 
 	var seen ssh.PublicKey
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	// A login takes a few round trips. One that began while the sandbox started may never be answered.
+	_ = conn.SetDeadline(time.Now().Add(min(10*limit, 10*time.Second)))
 	secure, offered, requests, err := ssh.NewClientConn(in, t.address, &ssh.ClientConfig{
 		// The sandbox's end changes the session's keys. If this one began it and got no answer, the library would wait for
 		// ever, also after the connection has closed.
