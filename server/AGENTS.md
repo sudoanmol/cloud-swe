@@ -43,7 +43,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **No test waits on a production timer.** Each timer is a setting in `server/src/env.ts` with its real value as the default; a test passes a short one to its rig. Never set these in production.
 - **Keep shortened limits apart,** so the wrong path can't pass too. Keep a silence limit at 2.5 s or more: a loaded machine stalls.
 - **A rule about time gets a unit test with a made-up clock,** at the real values, as in `server/test/harness/retry.test.ts`. `support/runner-rig.ts` runs the loop with a scripted model and no server.
-- **Order events with a gate** (`hold()` in `server/test/sandboxes/sandbox-cap.test.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
+- **Order events with a gate** (`hold()` in `server/test/support/lifecycle-rig.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
 - **Assert the effect, not the number of calls.** Timers send their own.
 - **Tool calls in one answer run in parallel:** find a command by its text, not its place.
 - **A test that expects to find nothing first proves it can find something.** `printed()` returns what the server logged; give it a line that must be there.
