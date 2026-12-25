@@ -54,7 +54,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 - Put no `MemoryMax` on `cswe-host`: the memory images it reads for the next wake count as its own.
 - A large download through the proxy is as fast as its window allows: at 100 ms to the far server, 4 MB gave 32 MB/s, as without the proxy, and 256 KB gave 2.6. So the first 16 of a sandbox have 4 MB, and the rest 256 KB.
 - An SSH channel has no deadlines, and its `Close` waits for the other side. Go's HTTP code needs both, so channels go through a pipe (`piped` in `host/tunnel.go`). The library also holds up to 2 MB of each channel that nobody reads, whatever window we ask for, and 100 MB when it comes in single bytes.
-- Go's SSH library stands still for the whole connection, also after it closed, when nobody reads a channel's requests to the end, the connection's requests or the channels that the other side offers. `Session.Run` stops reading too early, so `tell` in `host/tunnel.go` does without it.
+- Go's SSH library stands still for the whole connection, also after it closed, when nobody reads a channel's requests to the end, the connection's requests or the channels that the other side offers. `Session.Run` stops reading too early, so `tell` in `host/tunnel.go` does without it. And `Accept` gives up a channel for good when its write fails, so a write on a tunnel never does (`host/unread.go`).
 - Over a tunnel, 25 ms away, uploads through HTTP/2 made 10 MB/s with a window of 256 KB, and 28 with 1 MB.
 - To test `up.sh` on a machine that has a tunnel, close the tunnel first: both tell the same program where to go.
 - The network card of a VM offers no checksum or segmentation offload, so its packets reach the server finished. Cloud Hypervisor refuses others then.

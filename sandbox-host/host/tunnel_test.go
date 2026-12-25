@@ -550,7 +550,13 @@ func TestAnEarlyTunnelTakesNothingAndEnds(t *testing.T) {
 }
 
 func TestWhatTunnelsLeaveUnread(t *testing.T) {
-	b := newTunnelBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	b := newTunnelBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/refused" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+	}))
 	b.tunnels.unread.most = 8 << 20
 	one, two := b.mustOpen("one", keyed("first")), b.mustOpen("two", keyed("second"))
 	count := func() int {
@@ -560,41 +566,68 @@ func TestWhatTunnelsLeaveUnread(t *testing.T) {
 	}
 
 	// What is read counts no more, however much it is.
-	response, err := b.from(two, true).Post("https://api.test/", "", io.LimitReader(readerFunc(func(p []byte) (int, error) { return len(p), nil }), 64<<20))
+	zeros := readerFunc(func(p []byte) (int, error) { return len(p), nil })
+	response, err := b.from(two, true).Post("https://api.test/", "", io.LimitReader(zeros, 64<<20))
 	must(t, err)
 	response.Body.Close()
 	if left := count(); left > 1<<20 {
 		t.Errorf("%d bytes count after an upload", left)
 	}
 
-	// Single bytes, which nobody reads: half a megabyte of them takes 24 MB.
-	one.mu.Lock()
-	server := one.conn
-	one.mu.Unlock()
-	cut := make(chan struct{})
-	go func() { _ = server.Wait(); close(cut) }()
-	channel, requests, err := server.OpenChannel("forwarded-tcpip", nil)
-	must(t, err)
-	go ssh.DiscardRequests(requests)
-	for range 1 << 19 {
-		if _, err := channel.Stderr().Write([]byte{0}); err != nil {
-			break
+	// What the sandbox still sends when this side has closed first is read too.
+	for range 5 {
+		if response, err := b.from(two, false).Post("https://api.test/refused", "", io.LimitReader(zeros, 1<<20)); err == nil {
+			response.Body.Close()
 		}
 	}
-	select {
-	case <-cut:
-	case <-time.After(5 * time.Second):
-		t.Errorf("the tunnel goes on, with %d bytes unread", count())
+	eventually(t, "nothing counts after uploads that were refused", func() bool { return count() < 1<<20 })
+
+	// The one that holds the most is cut, not the one that passes the limit.
+	fill := func(m *machine, times, size int) {
+		t.Helper()
+		m.mu.Lock()
+		server := m.conn
+		m.mu.Unlock()
+		channel, requests, err := server.OpenChannel("forwarded-tcpip", nil)
+		must(t, err)
+		go ssh.DiscardRequests(requests)
+		for range times {
+			if _, err := channel.Stderr().Write(make([]byte, size)); err != nil {
+				return
+			}
+		}
 	}
-	if response, err := b.from(two, true).Get("https://api.test/"); err != nil {
-		t.Errorf("the other sandbox: %v", err)
-	} else {
-		response.Body.Close()
+	told := func(m *machine) int { _, times := m.lastTold(); return times }
+	for range 3 {
+		fill(one, 16, 100<<10)
 	}
-	if _, times := two.lastTold(); times != 1 {
+	eventually(t, "one holds 5 MB", func() bool { return count() > 9<<19 })
+	for range 3 {
+		fill(two, 16, 100<<10)
+	}
+	eventually(t, "the first tunnel is cut and comes back", func() bool { return told(one) == 2 })
+	if told(two) != 1 {
 		t.Error("the other sandbox's tunnel was cut too")
 	}
-	eventually(t, "the tunnel comes back", func() bool { _, times := one.lastTold(); return times == 2 && count() < 1<<20 })
+	if !strings.Contains(b.log.String(), errUnread.Error()) {
+		t.Error("the log doesn't say why")
+	}
+
+	// Single bytes: half a megabyte of them takes 24 MB.
+	fill(two, 1<<19, 1)
+	eventually(t, "the second tunnel is cut and comes back", func() bool { return told(two) == 2 && count() < 1<<20 })
+}
+
+func TestAConnectionThatEndedTakesWrites(t *testing.T) {
+	ours, theirs := net.Pipe()
+	theirs.Close()
+	in := (&unread{most: 1, by: map[*incoming]int64{}}).from(ours)
+	if n, err := in.Write([]byte("four")); n != 4 || err != nil {
+		t.Errorf("wrote %d, %v", n, err)
+	}
+	if _, err := in.Read(make([]byte, 1)); err == nil {
+		t.Error("the connection goes on")
+	}
 }
 
 func TestRulesChangeWhileATunnelIsUp(t *testing.T) {

@@ -70,6 +70,7 @@ var (
 	errHostKey  = errors.New("another host key")
 	errSetup    = errors.New("not set up")
 	errLost     = errors.New("connection lost")
+	errUnread   = errors.New("sent too much that nobody read")
 	errStuck    = errors.New("connection doesn't end")
 )
 
@@ -94,7 +95,7 @@ func (s *tunnels) keep(t *tunnel) {
 	var said error
 	for began, lastUp := time.Now(), time.Now(); ; {
 		wasUp, err := s.connect(t, limit)
-		if t.ctx.Err() != nil {
+		if t.ctx.Err() != nil && err != errStuck {
 			return
 		}
 		if wasUp {
@@ -171,6 +172,9 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		conn.Close()
 		select {
 		case <-broken:
+			if in.tooMuch.Load() {
+				err = errUnread
+			}
 		case <-time.After(10 * time.Second):
 			// What it holds stays, so there is no next try before somebody asks for the sandbox.
 			err = errStuck
@@ -375,6 +379,8 @@ func piped(channel ssh.Channel, reader io.Reader) net.Conn {
 	go func() {
 		_, _ = io.Copy(theirs, reader)
 		theirs.Close()
+		// What is left when the other side has closed first would count as unread for as long as the tunnel lives.
+		_, _ = io.Copy(io.Discard, reader)
 	}()
 	go func() {
 		_, _ = io.Copy(channel, theirs)
