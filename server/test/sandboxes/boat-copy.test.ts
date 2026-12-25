@@ -35,14 +35,15 @@ async function forked(sandboxes: ReturnType<typeof sandboxLedger>, make: string)
     from,
     to,
     /** Brings the fork up to date, as if the save that it came from had been complete at `saved`. */
-    update: (saved: number) => bringHome(open(from), open(to), { id: to, saved }, AbortSignal.timeout(20_000)),
+    update: (saved: number, restored = 0) =>
+      bringHome(open(from), open(to), { id: to, saved, restored }, AbortSignal.timeout(20_000)),
   };
 }
 
 test('what comes along to a fork goes by when it changed before the save, and what looks the same only if it is new', async () => {
   await using sandboxes = sandboxLedger();
 
-  const update = async (secondsLater: number) => {
+  const update = async ([secondsLater, isRestored]: readonly [number, boolean?]) => {
     const {
       from,
       to,
@@ -57,14 +58,16 @@ test('what comes along to a fork goes by when it changed before the save, and wh
       `echo 'echo hello' > .bash_profile; echo mine > .ssh/key; echo theirs > .ssh/authorized_keys; echo x > .asciinemarc
       cd d && echo newer > edited && echo new > alike && touch -d 2020-01-01 alike && rm gone && echo new > added`,
     );
-    await bring(Date.now() + secondsLater * 1000);
+    await bring(Date.now() + secondsLater * 1000, isRestored ? Date.now() + 1000 : 0);
     assert.equal(await shell(to, 'cat .ssh/key .asciinemarc; ls .ssh'), 'mine\nx\nkey');
 
     return shell(to, 'cd d && cat edited alike added && ls gone 2>/dev/null || true');
   };
 
-  assert.deepEqual(await Promise.all([170, 181, 3590, 3601].map(update)), [
+  // Of what Boat put back only a moment ago, nothing that looks the same is new.
+  assert.deepEqual(await Promise.all(([[170], [0, true], [181], [3590], [3601]] as const).map(update)), [
     'newer\nnew\nnew',
+    'newer\nold\nnew',
     'newer\nold\nnew',
     'newer\nold\nnew',
     'old\nold\nnew\ngone',

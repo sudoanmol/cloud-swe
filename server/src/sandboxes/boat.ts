@@ -65,6 +65,8 @@ const Box = z.object({
   createdAt: z.string().nullish(),
   /** When its files were last saved. */
   snapshotCompletedAt: z.string().nullish(),
+  /** When all its files were back after it was last started. They come one by one, also while it already works. */
+  hydratedAt: z.string().nullish(),
   labels: z.record(z.string(), z.string()).default({}),
 });
 
@@ -583,7 +585,10 @@ async function copy(env: ProviderKeys, { from, to, chat, installationId }: CopyR
 
   try {
     if ((await started(env, fork.id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
-    await bringHome(open(env, from), open(env, fork.id, chat), { id: to, saved }, signal);
+    // Asked only now: its parent may have been woken a moment ago.
+    const { hydratedAt } = await look(env, from, signal);
+    const restored = hydratedAt ? Date.parse(hydratedAt) : 0;
+    await bringHome(open(env, from), open(env, fork.id, chat), { id: to, saved, restored }, signal);
 
     return fork.id;
   } catch (error) {
