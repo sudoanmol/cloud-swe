@@ -56,13 +56,23 @@ jobs:
           fetch-depth: 2
       - id: can
         run: |
-          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template .github/workflows/ci.yml; then
+          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template .github/workflows/ci.yml .github/sandbox-image.sh; then
             echo 'Nothing of the sandbox server changed.'
           elif [[ ! -e /dev/kvm ]]; then
             echo '::warning title=No VM was tested::This runner has no /dev/kvm. Run sandbox-host/test/torture.py on a test server.'
           else
             echo run=yes >>"$GITHUB_OUTPUT"
+            # In the image's key: it also takes packages that no hash covers, so a broken one shows up within a week.
+            echo "week=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
           fi
+      # The key names everything that goes into the image, and only an exact match counts. A pull request reads what it
+      # saved itself, what its base branch saved and what main saved.
+      - if: steps.can.outputs.run
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cswe-image.tar.zst
+          key: sandbox-image-${{ steps.can.outputs.week }}-${{ hashFiles('sandbox-host/image/**', 'sandbox-host/guest/**', 'sandbox-host/deploy/deploy.sh', 'sandbox-host/deploy/install.sh', 'server/scripts/e2b-template/runc', '.github/sandbox-image.sh', '.github/workflows/ci.yml') }}
       - if: steps.can.outputs.run
         name: Install a sandbox server
         run: |
@@ -71,6 +81,7 @@ jobs:
           sudo iptables -P FORWARD ACCEPT
           truncate -s 60G "$RUNNER_TEMP/disk"
           disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
+          if [[ -e $RUNNER_TEMP/cswe-image.tar.zst ]]; then .github/sandbox-image.sh restore "$disk" "$RUNNER_TEMP/cswe-image.tar.zst"; fi
           sudo install -d -m 700 /etc/cswe
           echo 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' | sudo tee /etc/cswe/host.env
           # The installer goes to another machine over SSH. Here that machine is this one.
@@ -80,6 +91,14 @@ jobs:
           openssl rand -hex 32 | PATH="$RUNNER_TEMP/bin:$PATH" sandbox-host/deploy/deploy.sh here "$disk"
       - if: steps.can.outputs.run
         run: sudo python3 sandbox-host/test/torture.py smoke
+      # Only an image that a sandbox ran from is kept.
+      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
+        run: .github/sandbox-image.sh pack "$RUNNER_TEMP/cswe-image.tar.zst"
+      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cswe-image.tar.zst
+          key: ${{ steps.image.outputs.cache-primary-key }}
       - if: steps.can.outputs.run
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -113,6 +132,7 @@ jobs:
           rm gitleaks_8.30.1_linux_x64.tar.gz gitleaks_8.30.1_checksums.txt
       - run: ./gitleaks git --redact --no-banner --log-level warn
 
+  # The test files are split over two runners, which together run them all.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
