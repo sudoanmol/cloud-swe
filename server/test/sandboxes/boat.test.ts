@@ -3,13 +3,16 @@ import test from 'node:test';
 
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { boat } from '../../src/sandboxes/boat.ts';
+import { WorkspaceError } from '../../src/sandboxes/errors.ts';
+import { RoomLine } from '../../src/sandboxes/room.ts';
 import { installationId, readWorkspace, sessionCreation } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { printed, waitFor } from '../support/rig.ts';
+import { call, printed, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile } from '../support/sandbox-reader.ts';
+import { vmDouble } from '../support/vm-double.ts';
 
-const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100' };
+const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', BOAT_REST_MS: '200' };
 
 const NO_KEYS = {
   E2B_API_KEY: undefined,
@@ -36,6 +39,24 @@ async function atBoat(settings: Record<string, string> = {}) {
   };
 }
 
+const waits = (rig: Rig, id: string) =>
+  waitFor(
+    () => rig.session(id),
+    ({ workspace }) => workspace.state === 'waiting',
+  );
+
+/** A chat whose sandbox the server knows to sleep. */
+async function asleep(rig: Rig, double: ReturnType<typeof boatDouble>) {
+  const chat = await rig.create();
+  double.sleep(chat.workspace.id);
+  await waitFor(
+    () => rig.session(chat.id),
+    ({ workspace }) => workspace.state === 'stopped',
+  );
+
+  return chat;
+}
+
 /** Saves a network secret in a new environment, and returns the environment's name. */
 async function withKey(rig: Rig) {
   await rig.api('/v1/environments/dev', {}, 'PUT');
@@ -55,7 +76,7 @@ test('a sandbox at Boat is made and woken without logins of the account, for thi
   assert.deepEqual(box?.inboundAllow, ['192.0.2.40']);
 
   const [made] = double.starts;
-  assert.equal(made?.once, workspace.id);
+  assert.ok(made?.once?.startsWith(workspace.id));
   const { network, ...wanted } = Object(made?.body);
   assert.equal(network.inbound, 'boat-only');
   assert.deepEqual(wanted, {
@@ -229,35 +250,747 @@ test('a create whose answer got lost is found again, and never makes a second sa
   assert.equal(double.starts.length, 1, 'its label found it');
 });
 
-test('a chat waits while Boat has no machine, and asks with the same key', async () => {
+test('a chat waits while Boat has no machine, and asks with a new key after each refusal', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
 
-  for (const code of ['no_ready_machine', 'member_limit_reached', 'IP_RATE_LIMIT_EXCEEDED', 'sandbox_resuming']) {
+  for (const code of ['no_ready_machine', 'member_limit_reached', 'IP_RATE_LIMIT_EXCEEDED']) {
     double.starts.length = 0;
     double.refuses = code;
     const { id, workspace } = await rig.begin();
     await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
-    await waitFor(
-      () => rig.session(id),
-      (session) => session.workspace.state === 'waiting',
-    );
+    await waits(rig, id);
     double.refuses = '';
     assert.equal((await rig.settled(id)).run.kind, 'completed');
     assert.equal(await sandboxFile(workspace.id, 'made'), 'done\n');
-    assert.deepEqual(new Set(double.starts.map(({ once }) => once)), new Set([workspace.id]));
+    assert.equal(new Set(double.starts.map(({ once }) => once)).size, double.starts.length);
 
     double.sleep(workspace.id);
     double.refuses = code;
     await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo again > made')));
-    await waitFor(
-      () => rig.session(id),
-      (session) => session.workspace.state === 'waiting',
-    );
+    await waits(rig, id);
     double.refuses = '';
     await rig.settled(id);
     assert.equal(await sandboxFile(workspace.id, 'made'), 'again\n');
   }
+});
+
+test('while Boat gives no answer the chats keep their places, and go on when it does', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const [slept, other] = [await asleep(rig, double), await asleep(rig, double)];
+  double.away = true;
+  const fresh = await rig.begin();
+
+  for (const { id } of [slept, fresh, other]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done >> made')));
+    assert.equal((await waits(rig, id)).workspace.wait?.for, 'answer');
+  }
+
+  await Bun.sleep(500);
+  double.away = false;
+
+  for (const { id, workspace } of [slept, fresh, other]) {
+    assert.equal((await rig.settled(id)).run.kind, 'completed');
+    assert.equal(await sandboxFile(workspace.id, 'made'), 'done\n');
+  }
+});
+
+test('a chat gives up on a Boat that does not answer, and the time of the next begins when it is first', async () => {
+  await using server = await atBoat({ BOAT_SILENT_MS: '1000' });
+  const { rig, double } = server;
+  const chats = [await asleep(rig, double), await asleep(rig, double)];
+  double.away = true;
+
+  const ended = await Promise.all(
+    chats.map(async ({ id }) => {
+      await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+      await rig.settled(id);
+
+      return Date.now();
+    }),
+  );
+  const [first = 0, second = 0] = ended.toSorted();
+  assert.ok(second - first >= 900, `${second - first} ms`);
+  assert.match(JSON.stringify(rig.bodies), /could not be resumed; try again/);
+});
+
+test('a chat whose sandbox Boat refuses to start ends its wait at once, and the next gets its turn', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const [broken, next] = [await rig.create(), await rig.create()];
+  double.refuses = 'no_ready_machine';
+
+  for (const { id, workspace } of [broken, next]) {
+    double.sleep(workspace.id);
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here > made')));
+    await waits(rig, id);
+  }
+
+  rig.setIntercept((request) =>
+    request.path.endsWith(`/${double.of(broken.workspace.id)?.id}/resume`)
+      ? Response.json({ code: 'resume_failed' }, { status: 409 })
+      : double.intercept(request),
+  );
+  double.refuses = '';
+  await rig.settled(next.id);
+  assert.equal(await sandboxFile(next.workspace.id, 'made'), 'here\n');
+  await rig.settled(broken.id);
+  assert.match(JSON.stringify(rig.bodies), /refused to resume it/);
+});
+
+test('a create that Boat still counts as going on holds up only its own chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.drops = true;
+  double.keyMs = 2000;
+  const { id, workspace } = await rig.begin();
+  await waitFor(() => double.starts.length > 0, Boolean);
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo late > made')));
+  await waitFor(() => double.starts.length > 1, Boolean);
+
+  const other = await rig.begin();
+  await rig.run(other.id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(double.of(workspace.id), undefined);
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.equal(await sandboxFile(workspace.id, 'made'), 'late\n');
+  assert.equal(new Set(double.starts.map(({ once }) => once)).size, 2, 'one key for each chat');
+});
+
+test('a chat whose create got no clear answer finds its sandbox while others wait in line', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.loses = true;
+  const { id } = await rig.begin();
+  await waitFor(() => double.boxes.size === 1, Boolean);
+  double.refuses = 'rate_limited';
+  double.retryAfter = 1200;
+  const other = await rig.begin();
+  await rig.accepted(await rig.send(other.id, 'go', undefined, rig.bash('true')));
+  await waits(rig, other.id);
+
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(double.starts.length, 2);
+  assert.equal((await rig.session(other.id)).workspace.state, 'waiting');
+});
+
+test('chats that wait say for what and until when, nobody asks before, and those awake stay awake', async () => {
+  await using server = await atBoat({ ROOM_WAIT_MS: '100' });
+  const { rig, double } = server;
+  const awake = await rig.create();
+  assert.equal(double.of(awake.workspace.id)?.ttlSeconds, 900);
+  double.refuses = 'no_ready_machine';
+  double.retryAfter = 1;
+  const [first, second] = [await rig.begin(), await rig.begin()];
+
+  for (const { id } of [first, second]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
+    const { wait } = (await waits(rig, id)).workspace;
+    assert.equal(wait?.for, 'machine');
+    assert.ok(Date.parse(wait.since) <= Date.now());
+  }
+
+  await waitFor(
+    () => double.of(awake.workspace.id)?.ttlSeconds,
+    (seconds) => seconds === 7200,
+  );
+
+  // Its run is over, and it stays awake all the same.
+  await rig.run(awake.id, 'go', rig.bash('true'));
+  assert.equal(double.of(awake.workspace.id)?.ttlSeconds, 7200);
+
+  const asked = () => double.starts.length - 1;
+  await waitFor(asked, (count) => count > 1);
+  const before = asked();
+  double.refuses = 'rate_limited';
+  double.retryAfter = 1200;
+  await waitFor(asked, (count) => count > before);
+  const { wait } = (await rig.session(second.id)).workspace;
+  assert.equal(wait?.for, 'starts');
+  assert.ok(Date.parse(wait.nextTryAt ?? '') > Date.now() + 1_000_000);
+  await Bun.sleep(300);
+  assert.equal(asked(), before + 1);
+
+  // The one that heard it goes, and the others still know.
+  const run = (await rig.session(first.id)).run;
+  assert.ok('runId' in run);
+  await rig.cancel(first.id, run.runId);
+  await waitFor(
+    () => rig.session(first.id),
+    ({ workspace }) => workspace.state !== 'waiting',
+  );
+  assert.deepEqual((await rig.session(second.id)).workspace.wait, wait);
+  const late = await rig.begin();
+  await waitFor(
+    () => rig.session(late.id),
+    ({ workspace }) => workspace.state === 'stopped',
+  );
+  assert.equal(asked(), before + 1);
+});
+
+for (const [status, code] of [
+  [500, 'http_500'],
+  [503, 'service_unavailable'],
+] as const)
+  test(`a sandbox that Boat alone refuses with ${status} holds up no other chat, and is no outage`, async () => {
+    await using server = await atBoat();
+    const { rig, double } = server;
+    const awake = await rig.create();
+    const [broken, next] = [await asleep(rig, double), await asleep(rig, double)];
+    double.refusesOne.set(broken.workspace.id, { status, code });
+    const of = ({ workspace }: typeof broken) => new RegExp(`/${double.of(workspace.id)?.id}/resume$`);
+    const asked = () => rig.requests('POST', of(broken)).length;
+
+    for (const { id } of [broken, next]) {
+      await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here > made')));
+      await waits(rig, id);
+    }
+
+    assert.equal((await rig.settled(next.id)).run.kind, 'completed');
+    assert.equal(await sandboxFile(next.workspace.id, 'made'), 'here\n');
+    const starts = () => rig.requests('POST', /\/resume$/).map(({ path }) => (of(next).test(path) ? 'next' : 'broken'));
+    assert.equal(starts().indexOf('next'), 6, 'after six refusals of the other');
+
+    // From now on it asks by itself, and nobody is kept from a start by it, also who never waits in line.
+    double.sleep(next.workspace.id);
+    await waitFor(asked, (count) => count > 7);
+    await waitFor(
+      () => rig.api(`/v1/sessions/${next.id}/files`),
+      (response) => response.status === 200,
+    );
+    await waitFor(
+      () => rig.services().workspaces.shortage() ?? 'none',
+      (why) => why === 'none',
+    );
+    assert.equal((await rig.session(broken.id)).workspace.state, 'waiting');
+    assert.equal(double.of(awake.workspace.id)?.ttlSeconds, 900);
+  });
+
+test('while a limit of the account is reached, the chats keep their order', async () => {
+  await using server = await atBoat({ ROOM_RETRY_MS: '20' });
+  const { rig, double } = server;
+  const [first, second] = [await asleep(rig, double), await asleep(rig, double)];
+  double.refuses = 'rate_limited';
+
+  for (const { id } of [first, second]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+    await waits(rig, id);
+  }
+
+  const asked = () => rig.requests('POST', /\/resume$/);
+  await waitFor(asked, ({ length }) => length > 7);
+  double.refuses = '';
+  for (const { id } of [first, second]) await rig.settled(id);
+  const mine = asked().filter(({ path }) => path.includes(`/${double.of(first.workspace.id)?.id}/`));
+  assert.equal(asked().length - mine.length, 1);
+});
+
+test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, until it does', async () => {
+  const restMs = 1000;
+  await using server = await atBoat({ BOAT_REST_MS: String(restMs) });
+  const { rig, double } = server;
+  const { id, workspace } = await asleep(rig, double);
+  const other = await asleep(rig, double);
+  double.fails = workspace.id;
+  const starts: number[] = [];
+  rig.setIntercept((request) => {
+    if (request.path.endsWith(`/${double.of(workspace.id)?.id}/resume`)) starts.push(Date.now());
+
+    return double.intercept(request);
+  });
+  const { workspaces } = rig.services();
+  const { signal } = new AbortController();
+
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.equal(starts.length, 2);
+
+  // The app is told at once, and a tool call, the keep-alive and what goes on after a restart wait.
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_unreachable');
+  const failed = Promise.allSettled([
+    workspaces.binding(id, workspace.id, signal),
+    workspaces.keepAlive(id, workspace.id, 'active', () => true, signal),
+  ]);
+  const { wait } = (await waits(rig, id)).workspace;
+  assert.equal(wait?.for, 'sandbox');
+  const next = Date.parse(wait.nextTryAt ?? '');
+  assert.ok(next > Date.now() && next <= Date.now() + restMs);
+
+  await rig.run(other.id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.ok(Date.now() < next, 'it waited for the other one');
+  assert.equal(starts.length, 2);
+  assert.ok((await failed).every(({ status }) => status === 'rejected'));
+  // As the call of a command that was found again asks.
+  while (starts.length < 4) await workspaces.binding(id, workspace.id, signal).catch(() => undefined);
+  const [, second = 0, third = 0, fourth = 0] = starts;
+  assert.ok(third - second >= restMs && fourth - third >= 2 * restMs, `${third - second} and ${fourth - third} ms`);
+
+  double.fails = false;
+  await rig.run(id, 'go', rig.bash('echo up'));
+  assert.match(rig.lastOutput(), /up/);
+  assert.equal(starts.length, 5);
+
+  // It is forgotten: two at once again.
+  double.sleep(workspace.id);
+  double.fails = workspace.id;
+  const again = Date.now();
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(starts.length, 7);
+  assert.ok(Date.now() - again < restMs);
+});
+
+test('a first sandbox that never comes up gets fewer starts too, and is made once it can be', async () => {
+  const restMs = 1000;
+  await using server = await atBoat({ BOAT_REST_MS: String(restMs) });
+  const { rig, double } = server;
+  double.fails = true;
+  const at: number[] = [];
+  rig.setIntercept((request) => {
+    if (request.method === 'POST' && /sandboxes$|resume$/.test(request.path)) at.push(Date.now());
+
+    return double.intercept(request);
+  });
+  const { id } = await rig.begin();
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(rig.lastResult()?.isError, true);
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here')));
+  assert.equal((await waits(rig, id)).workspace.wait?.for, 'sandbox');
+  await rig.settled(id);
+  // It got two at once, before any call needed it.
+  assert.equal(at.length, 4);
+  const [, second = 0, third = 0, fourth = 0] = at;
+  assert.ok(third - second >= restMs && fourth - third >= 2 * restMs, `${third - second} and ${fourth - third} ms`);
+
+  double.fails = false;
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(at.length, 5);
+});
+
+test('a sandbox that may still come up from its last start does not rest', async () => {
+  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  const { rig, double } = server;
+  const { id, workspace } = await asleep(rig, double);
+  double.fails = true;
+  let isStuck = true;
+  let logins = 0;
+  rig.setIntercept(async (request) => {
+    // The first start fails, and at the second one nobody can log in at first.
+    if (request.path.endsWith('/resume') && double.starts.length === 2) double.fails = false;
+    if (!isStuck || !request.path.endsWith('/sshkey')) return double.intercept(request);
+    logins += 1;
+    await Bun.sleep(200);
+
+    return new Response('from a proxy', { status: 502 });
+  });
+  const { signal } = new AbortController();
+  const ask = () => rig.services().workspaces.binding(id, workspace.id, signal);
+  const first = assert.rejects(ask(), /not ready yet/);
+  await waitFor(
+    () => logins,
+    (count) => count > 0,
+  );
+  const second = ask();
+  await first;
+  isStuck = false;
+  await Promise.race([second, Bun.sleep(5000).then(() => assert.fail('it still waits'))]);
+  assert.equal(double.starts.length, 3);
+});
+
+test('a start that is found to have failed only after its wait counts too', async () => {
+  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  const { rig, double } = server;
+  const { id, workspace } = await asleep(rig, double);
+  double.fails = true;
+  rig.setIntercept((request) => {
+    if (request.path.endsWith('/resume') && double.starts.length === 2) double.fails = false;
+    if (!request.path.endsWith('/sshkey')) return double.intercept(request);
+
+    return new Response('from a proxy', { status: 502 });
+  });
+  const { signal } = new AbortController();
+  await assert.rejects(rig.services().workspaces.binding(id, workspace.id, signal), /not ready yet/);
+  const box = double.of(workspace.id);
+  assert.ok(box);
+  box.state = 'error';
+  await waitFor(
+    () => rig.session(id),
+    (chat) => chat.workspace.state === 'stopped',
+  );
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here')));
+  await waits(rig, id);
+  assert.equal((await rig.session(id)).workspace.wait?.for, 'sandbox');
+  assert.equal(double.starts.length, 3);
+});
+
+/** The line for Boat by itself, with a pause of up to 800 ms. */
+const roomLine = (outage: () => void = () => undefined) =>
+  new RoomLine({
+    retryMs: 40,
+    waitMs: 60_000,
+    silentMs: 60_000,
+    pauses: true,
+    restMs: 200,
+    changed: () => undefined,
+    outage,
+  });
+
+/** Has Boat refuse a sandbox so often that it asks by its own clock. */
+async function refusedAlone(room: RoomLine, workspaceId: string) {
+  for (let times = 1; times <= 6; times++) {
+    while (room.blocked(workspaceId)) await Bun.sleep(5);
+    room.heard(workspaceId, new WorkspaceError('no_machine'));
+  }
+}
+
+test('a sandbox that is refused alone holds up nobody while it asks, and leaves the pause of the others alone', async () => {
+  const room = roomLine();
+  const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<undefined>()];
+  let times = 0;
+
+  const attempt = async () => {
+    times += 1;
+    if (times === 1) return 'no_machine' as const;
+    asked.resolve();
+
+    return answered.promise;
+  };
+  await refusedAlone(room, 'alone');
+  const { signal } = new AbortController();
+  const waiting = room.ask({ sessionId: 'chat', workspaceId: 'alone' }, attempt, (why) => why, { signal });
+  await asked.promise;
+  assert.equal(room.waitOf('alone')?.for, 'machine');
+  assert.equal(room.blocked(), undefined);
+  assert.equal(room.blocked('other'), undefined);
+
+  // Boat tells another chat to wait, and then refuses this one again.
+  room.heard('other', new WorkspaceError('too_many', 429, 60_000));
+  room.heard('alone', new WorkspaceError('no_machine'));
+  assert.equal(room.blocked('other'), 'too_many');
+  answered.resolve(undefined);
+  await waiting;
+});
+
+test('one more sandbox that is refused once makes no outage, and two that are refused for long do', async () => {
+  let outages = 0;
+  const room = roomLine(() => {
+    outages += 1;
+  });
+  const refuse = (workspaceId: string) => {
+    room.heard(workspaceId, new WorkspaceError('no_machine'));
+  };
+  refuse('second');
+  await refusedAlone(room, 'first');
+  await Bun.sleep(850);
+  refuse('first');
+  assert.equal(outages, 0);
+  refuse('second');
+  assert.equal(outages, 1);
+  assert.ok(room.isOutage());
+});
+
+test('a call that waits on after the start of another call failed still says so', async () => {
+  const room = roomLine();
+  const start = async () => {
+    room.heard('sandbox', undefined);
+    await room.untilUp('sandbox', async () => 'stopped');
+  };
+  await start();
+  await start();
+  const attempt = async () => {
+    if (!room.rests('sandbox')) await start();
+
+    return 'uncertain' as const;
+  };
+  const stop = new AbortController();
+  const ask = () =>
+    room.ask({ sessionId: 'chat', workspaceId: 'sandbox' }, attempt, (why) => why, { signal: stop.signal });
+  const first = ask();
+  await Bun.sleep(20);
+  const second = assert.rejects(ask(), { name: 'AbortError' });
+  await first;
+  await Bun.sleep(100);
+  assert.equal(room.waitOf('sandbox')?.for, 'sandbox');
+  stop.abort();
+  await second;
+});
+
+test('a look that Boat gives no answer to starts no sandbox that rests', async () => {
+  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id);
+  let isSilent = true;
+  rig.setIntercept((request) => {
+    if (!isSilent || request.method !== 'GET' || !request.path.includes('/bx_')) return double.intercept(request);
+    isSilent = false;
+
+    return new Response('', { status: 502 });
+  });
+  const { signal } = new AbortController();
+  const tick = rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => true, signal);
+  await assert.rejects(tick, /Keep-alive failed/);
+  assert.equal(double.starts.length, 1, 'only the create');
+});
+
+test('a sandbox that Boat still saves holds up no other chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const [first, second] = [await asleep(rig, double), await asleep(rig, double)];
+  double.refuses = 'no_ready_machine';
+
+  for (const { id } of [first, second]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
+    await waits(rig, id);
+  }
+
+  double.sleep(first.workspace.id, 'archiving');
+  double.refuses = '';
+  assert.equal((await rig.settled(second.id)).run.kind, 'completed');
+  assert.equal(await sandboxFile(second.workspace.id, 'made'), 'done\n');
+  double.sleep(first.workspace.id);
+  assert.equal((await rig.settled(first.id)).run.kind, 'completed');
+});
+
+test('a start that takes long holds up nobody behind it', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.refuses = 'no_ready_machine';
+  const [first, second] = [await rig.begin(), await rig.begin()];
+
+  for (const { id } of [first, second]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
+    await waits(rig, id);
+  }
+
+  double.boots = true;
+  double.refuses = '';
+  await waitFor(() => double.of(second.workspace.id));
+  assert.equal((await rig.session(first.id)).workspace.state, 'starting');
+  double.boot();
+  for (const { id } of [first, second]) assert.equal((await rig.settled(id)).run.kind, 'completed');
+});
+
+test('a sandbox that has its start and that nobody can log in to holds up no other chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const asleep = await rig.create();
+  double.sleep(asleep.workspace.id);
+  // As when Boat has reached a limit of its own, and when it says nothing of use.
+  const answers = [
+    () => Response.json({ code: 'limit_reached' }, { status: 429 }),
+    () => new Response('from a proxy', { status: 502 }),
+  ];
+  const stuck = [await rig.begin(), asleep];
+  let isStuck = true;
+
+  rig.setIntercept((request) => {
+    const at = stuck.findIndex(({ workspace }) => request.path.includes(`/${double.of(workspace.id)?.id}/`));
+
+    return isStuck && request.path.endsWith('/sshkey') && answers[at] ? answers[at]() : double.intercept(request);
+  });
+
+  for (const { id } of stuck) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
+    assert.equal((await waits(rig, id)).workspace.wait?.for, 'answer');
+  }
+
+  // Each has been found again without a start, and still can't be used.
+  await Bun.sleep(1000);
+  const starts = double.starts.length;
+  const { id } = await rig.create();
+  await rig.run(id, 'go', rig.bash('true'));
+  assert.equal(double.starts.length, starts + 1);
+  isStuck = false;
+  for (const one of stuck) assert.equal((await rig.settled(one.id)).run.kind, 'completed');
+  assert.equal(double.starts.length, starts + 1, 'and they needed no other start');
+});
+
+test('a second call for a sandbox that got its start waits for no other chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const [mine, other] = [await rig.create(), await rig.create()];
+  for (const { workspace } of [mine, other]) double.sleep(workspace.id);
+  double.refuses = 'no_ready_machine';
+  const stop = new AbortController();
+  const { workspaces } = rig.services();
+  const ask = ({ id, workspace }: typeof mine) => workspaces.binding(id, workspace.id, stop.signal);
+  const first = ask(mine);
+  await waits(rig, mine.id);
+  const others = assert.rejects(ask(other), { name: 'AbortError' });
+  await waits(rig, other.id);
+  const second = ask(mine);
+  await Bun.sleep(100);
+
+  // Boat has one machine, and then none again.
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+    if (request.path.endsWith('/resume') && answer?.ok) double.refuses = 'no_ready_machine';
+
+    return answer;
+  });
+  double.refuses = '';
+  await first;
+  await Promise.race([second, Bun.sleep(3000).then(() => assert.fail('it still waits'))]);
+  assert.equal((await rig.session(other.id)).workspace.state, 'waiting');
+  stop.abort();
+  await others;
+});
+
+test('a sandbox that was made and failed is no sign that Boat has machines again', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const awake = await rig.create();
+  double.fails = true;
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+    if (request.path === '/api/v1/sandboxes' && request.method === 'POST') double.refuses = 'no_ready_machine';
+
+    return answer;
+  });
+
+  for (const { id } of [await rig.begin(), await rig.begin()]) {
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+    await waits(rig, id);
+  }
+
+  await Bun.sleep(4000);
+  const renewed = rig.requests('PATCH', new RegExp(`/${double.of(awake.workspace.id)?.id}$`)).length;
+  assert.equal(renewed, 1, 'it is one outage');
+  assert.ok(double.starts.length < 20, `${double.starts.length} starts were asked for`);
+});
+
+test('a sandbox that Boat still saves is asked for again only when it is saved', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id, 'archiving');
+  setTimeout(() => double.sleep(workspace.id), 1500);
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(double.starts.filter(({ call: how }) => how === 'resume').length, 2);
+});
+
+test('a wake that Boat already works on is waited for', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id);
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+
+    return request.path.endsWith('/resume') ? Response.json({ code: 'sandbox_resuming' }, { status: 409 }) : answer;
+  });
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(double.starts.filter(({ call: how }) => how === 'resume').length, 1);
+});
+
+test('a chat that waits for Boat holds up none on our own server', async () => {
+  const vm = vmDouble();
+  await using server = await atBoat({ ...vm.settings, WORKSPACE_BACKEND: 'vm' });
+  const { rig, double } = server;
+  rig.setIntercept(async (request) => (await vm.intercept(request)) ?? double.intercept(request));
+  const own = await rig.create();
+  await rig.restart(undefined, { WORKSPACE_BACKEND: 'boat' });
+
+  double.refuses = 'no_ready_machine';
+  const waiting = await rig.begin();
+  await rig.accepted(await rig.send(waiting.id, 'go', undefined, rig.bash('true')));
+  await waits(rig, waiting.id);
+  vm.sleep(own.workspace.id);
+  await rig.run(own.id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal((await rig.session(waiting.id)).workspace.state, 'waiting');
+  await vm[Symbol.asyncDispose]();
+});
+
+test('keeping a chat awake takes a place in line, for as long as its run needs it', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const chats = [await rig.create(), await rig.create()];
+  for (const { workspace } of chats) double.sleep(workspace.id);
+  double.refuses = 'rate_limited';
+  double.retryAfter = 1200;
+  const before = double.starts.length;
+  let isNeeded = true;
+  const { signal } = new AbortController();
+  const kept = [];
+
+  for (const { id, workspace } of chats) {
+    kept.push(rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => isNeeded, signal));
+    await waits(rig, id);
+  }
+
+  assert.equal(double.starts.length, before + 1);
+  isNeeded = false;
+  assert.deepEqual(await Promise.all(kept), ['stopped', 'stopped']);
+  assert.equal(double.starts.length, before + 1);
+});
+
+test('the last starts are kept for messages', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.left = '"ip";r=599;t=60, "starts-hour";r=10;t=3600';
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id);
+
+  const refused = await refusal(await rig.api(`/v1/sessions/${id}/files`));
+  assert.equal(refused.code, 'sandbox_no_starts');
+  assert.equal(double.starts.length, 1, 'only the create');
+
+  // One of a chat that has none yet is as much a start.
+  double.refuses = 'no_ready_machine';
+  const without = await rig.begin();
+  await waitFor(() => double.starts.length === 2, Boolean);
+  await waitFor(
+    () => rig.session(without.id),
+    ({ workspace: { state } }) => state === 'stopped',
+  );
+  double.refuses = '';
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${without.id}/files`))).code, 'sandbox_no_starts');
+  assert.equal(double.starts.length, 2);
+
+  // A subagent works in its parent's.
+  double.left = '"ip";r=599;t=60, "starts-minute";r=9;t=60';
+  await rig.run(
+    id,
+    'go',
+    rig.bash(
+      'git init -q -b main hello && cd hello && git -c user.name=A -c user.email=a@b.test commit -q --allow-empty -m one',
+    ),
+  );
+  const url = 'https://github.com/octo/hello';
+  rig.store(id).saveRepos({ baseUrl: url, repos: [{ url, path: 'hello' }] });
+  await rig.run(id, 'go', call('delegate_task', { title: 'Help', task: 'Work', isolation: 'sandbox', wait: true }));
+  assert.match(rig.lastOutput(), /too few sandbox starts are left/);
+  double.sleep(workspace.id);
+  // So few of the minute say nothing of the hour.
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_no_starts');
+
+  double.left = '"ip";r=599;t=60, "starts-minute";r=11;t=60';
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  double.sleep(workspace.id);
+  assert.equal((await rig.api(`/v1/sessions/${id}/files`)).status, 200);
+});
+
+test('a chat gives up on Boat after a time of its own, and the agent is told why', async () => {
+  await using server = await atBoat({ BOAT_WAIT_MS: '1000', ROOM_WAIT_MS: '60000' });
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id);
+  double.refuses = 'service_unavailable';
+  double.retryAfter = 600;
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+  await waits(rig, id);
+
+  await rig.settled(id);
+  assert.match(rig.lastOutput(), /can't start any sandboxes/);
+  assert.equal(rig.lastResult()?.isError, true);
 });
 
 test('nothing is asked of a sandbox before Boat calls it ready, though its connection is made before', async () => {

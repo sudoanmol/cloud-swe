@@ -91,10 +91,14 @@ nonisolated enum Sample {
                 input: cost * 0.1, output: cost * 0.5, cacheRead: cost * 0.2, cacheWrite: cost * 0.2, total: cost))
     }
 
+    static let waitForStarts = Workspace.Wait(
+        for: Open(.starts), since: Sample.now, nextTryAt: Sample.now.addingTimeInterval(20 * 60))
+
     static func session(
         id: SessionID? = nil, title: String? = "Retry Git proxy pushes on 429",
         activeConversationId: ConversationID = "1", model: SessionModel = Sample.model(),
-        workspace: Workspace.State = .running, environment: String? = "staging", run: RunState = .idle,
+        workspace: Workspace.State = .running, wait: Workspace.Wait? = nil,
+        environment: String? = "staging", run: RunState = .idle,
         compaction: CompactionState? = nil, compactionFailure: CompactionFailure? = nil, pending: [PendingInput] = [],
         repos: [Repo] = [Sample.repo()], questions: [Question] = [], secretRequests: [SecretRequest] = [],
         todos: [Todo] = [], backgroundCommands: [BackgroundCommand] = [], usage: SessionUsage = Sample.usage(),
@@ -103,7 +107,7 @@ nonisolated enum Sample {
         let id = id ?? SessionID(uuid(for: title ?? "untitled"))
         return Session(
             id: id, title: title, activeConversationId: activeConversationId, model: model,
-            workspace: Workspace(id: WorkspaceID(uuid(for: "workspace \(id)")), state: Open(workspace)),
+            workspace: Workspace(id: WorkspaceID(uuid(for: "workspace \(id)")), state: Open(workspace), wait: wait),
             environment: environment, run: run, compaction: compaction, compactionFailure: compactionFailure,
             pending: pending, repos: repos, questions: questions, secretRequests: secretRequests, todos: todos,
             backgroundCommands: backgroundCommands, usage: usage, archivedAt: archivedAt,

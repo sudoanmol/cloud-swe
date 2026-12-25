@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectWorkspace, openSandbox, provisionWorkspace, waitForWorkspace } from '../../src/sandboxes/index.ts';
+import { inspectWorkspace, openSandbox, waitForWorkspace } from '../../src/sandboxes/index.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import {
@@ -9,6 +9,7 @@ import {
   checkDeletePaused,
   checkSandboxAdapter,
   checkSandboxListing,
+  provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
 import { sandboxFetch, sandboxLedger } from '../support/sandbox-reader.ts';
@@ -73,9 +74,9 @@ test('the Docker double provisions idempotently, passes the checks every provide
   sandboxes.add(input.workspaceId);
 
   assert.equal(await run(inspectWorkspace(config, made)), 'deleted', 'not provisioned');
-  assert.equal(await run(provisionWorkspace(config, 'docker', input, installationId)), input.workspaceId);
+  assert.equal((await run(provisionWorkspace(config, 'docker', input, installationId))).sandboxId, input.workspaceId);
   assert.equal(
-    await run(provisionWorkspace(config, 'docker', input, installationId)),
+    (await run(provisionWorkspace(config, 'docker', input, installationId))).sandboxId,
     input.workspaceId,
     'provisioning is idempotent',
   );

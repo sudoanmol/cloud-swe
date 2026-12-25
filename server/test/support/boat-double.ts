@@ -19,6 +19,8 @@ type Box = {
   /** The only addresses that can log in. */
   inboundAllow: string[];
   sshKey?: string;
+  /** The last deadline that was asked for. */
+  ttlSeconds?: number;
   /** Whether Boat has saved its files. */
   isSaved?: boolean;
 };
@@ -30,6 +32,7 @@ const Create = z.looseObject({
   network: z.looseObject({ inboundAllow: z.array(z.string()) }),
 });
 
+const Ttl = z.looseObject({ ttlSeconds: z.number() });
 const Login = z.object({ key: z.string() });
 const Network = z.looseObject({ inboundAllow: z.array(z.string()) });
 
@@ -44,7 +47,10 @@ export function boatDouble() {
   const boxes = new Map<string, Box>();
   const tunnels = new Map<string, z.infer<typeof Opened>>();
   const made = new Map<string, { body: string; id: string }>();
-  const refuse = (status: number, code: string) => Response.json({ code, error: code }, { status });
+  /** Until when Boat takes the key of a create that made nothing for one that still goes on. */
+  const keys = new Map<string, number>();
+  const refuse = (status: number, code: string, retryAfterSeconds?: number) =>
+    Response.json({ code, error: code, retryAfterSeconds }, { status });
 
   const shown = ({ id, state, labels, holdsCreatorLogins, isSaved }: Box) => ({
     id,
@@ -57,15 +63,19 @@ export function boatDouble() {
   });
 
   /** Starts one, or says why not. */
-  const start = (box: Box) => {
+  const start = (box: Box, body: string) => {
     if (box.state === 'archiving') return refuse(409, 'sandbox_stopping');
 
-    if (double.refuses) return refuse(503, double.refuses);
-    box.state = double.boots ? 'provisioning' : double.fails ? 'error' : 'ready';
+    const alone = double.refusesOne.get(box.workspaceId);
+    if (alone) return refuse(alone.status, alone.code, double.retryAfter);
+
+    if (double.refuses) return refuse(double.status, double.refuses, double.retryAfter);
+    box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
+    box.state = double.boots ? 'provisioning' : [true, box.workspaceId].includes(double.fails) ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
     tunnels.delete(box.id);
 
-    return Response.json({ sandbox: shown(box) }, { status: 202 });
+    return Response.json({ sandbox: shown(box) }, { status: 202, headers: { RateLimit: double.left } });
   };
 
   const double = {
@@ -77,14 +87,27 @@ export function boatDouble() {
     address: '192.0.2.1',
     /** What Boat says of the logins of the account's owner, in a sandbox that starts. */
     logins: false as boolean | undefined,
-    /** The code that every start is refused with. */
+    /** The code that every start is refused with, and the status with it. */
     refuses: '',
+    status: 503,
+    /** What it refuses only the sandboxes of these workspaces with. */
+    refusesOne: new Map<string, { status: number; code: string }>(),
+    /** Whether nothing gets an answer that says anything. */
+    away: false,
+    /** The seconds it then says to wait. */
+    retryAfter: 0.05,
+    /** What it says of the starts that are left, after a start. */
+    left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
+    /** Whether the next create makes nothing, and doesn't say so. */
+    drops: false,
+    /** How long the key of a create that made nothing stays taken. */
+    keyMs: 120_000,
     /** Whether a start takes until `boot`. */
     boots: false,
-    /** Whether what starts fails while Boat sets it up. */
-    fails: false,
+    /** Whether what starts fails while Boat sets it up, or for which workspace only. */
+    fails: false as boolean | string,
     /** How long it takes to connect to a sandbox, or to give up. */
     connectMs: 0,
     /** How many sandboxes a page of the list holds. */
@@ -107,6 +130,7 @@ export function boatDouble() {
     intercept: (async (request): Promise<Response | undefined> => {
       if (request.host === 'tunnels') return tunnel(request);
       if (request.host !== 'boat.dev') return undefined;
+      if (double.away) return new Response('from a proxy', { status: 502 });
       if (request.authorization !== 'Bearer boat-test-key') return refuse(401, 'unauthorized');
       const { method, body } = request;
       const [, , , , id = '', action = ''] = request.path.split('/');
@@ -138,6 +162,20 @@ export function boatDouble() {
             ? Response.json({ sandbox: shown(known) }, { status: 202 })
             : refuse(409, 'idempotency_key_reused');
 
+        if (once && (keys.get(once) ?? 0) > Date.now()) return refuse(409, 'idempotency_in_progress');
+
+        const nothing = (answer: Response) => {
+          if (once) keys.set(once, Date.now() + double.keyMs);
+
+          return answer;
+        };
+
+        if (double.drops) {
+          double.drops = false;
+
+          return nothing(new Response('from a proxy', { status: 502 }));
+        }
+
         const workspaceId = wanted.labels['cloud-swe-workspace'] ?? '';
 
         const box: Box = {
@@ -149,9 +187,9 @@ export function boatDouble() {
           inboundAllow: wanted.network.inboundAllow,
         };
 
-        const answer = start(box);
+        const answer = start(box, body);
 
-        if (!answer.ok) return answer;
+        if (!answer.ok) return nothing(answer);
         await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
         boxes.set(box.id, box);
         if (once) made.set(once, { body, id: box.id });
@@ -167,8 +205,11 @@ export function boatDouble() {
       if (!box) return refuse(404, 'not_found');
 
       switch (`${method} ${action}`) {
-        case 'GET ':
         case 'PATCH ':
+          box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
+
+          return Response.json({ sandbox: shown(box) });
+        case 'GET ':
           return Response.json({ sandbox: shown(box) });
         case 'DELETE ':
           if (request.headers.get('x-ascii-confirm-delete') !== id) return refuse(409, 'delete_confirmation_required');
@@ -179,7 +220,7 @@ export function boatDouble() {
         case 'POST resume':
           double.starts.push({ call: 'resume', once: null, body: JSON.parse(body) });
 
-          return start(box);
+          return start(box, body);
         case 'POST stop':
           Object.assign(box, { state: 'archived', isSaved: true });
 

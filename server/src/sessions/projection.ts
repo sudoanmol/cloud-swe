@@ -5,6 +5,7 @@ import { backgroundProjection } from '../commands/background.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
 import type { StoredActivity } from '../harness/session-store.ts';
 import { cutText } from '../lib/text.ts';
+import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
 import { readTodos } from '../tools/todo.ts';
@@ -30,17 +31,22 @@ function sessionCore(host: RunHost) {
 }
 
 /** The session as clients see it. `workspace` is looked up before, since that may ask the sandbox's provider. */
-export function sessionProjection(host: RunHost, workspace: WorkspaceState): Session {
+export function sessionProjection(
+  host: RunHost & { workspaces: Pick<Workspaces, 'waitOf'> },
+  workspace: WorkspaceState,
+): Session {
   const { store, transcript } = host;
   const saved = store.requireSession();
   const { conversationId } = saved;
   const { baseUrl } = store.repos();
+  const workspaceId = store.place()?.workspaceId ?? saved.workspace.id;
+  const wait = workspace === 'waiting' ? host.workspaces.waitOf(workspaceId) : undefined;
 
   return Session.parse({
     id: saved.id,
     title: saved.title,
     activeConversationId: String(conversationId),
-    workspace: { id: store.place()?.workspaceId ?? saved.workspace.id, state: workspace },
+    workspace: { id: workspaceId, state: workspace, ...(wait && { wait }) },
     environment: saved.environment,
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,

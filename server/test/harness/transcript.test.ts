@@ -113,7 +113,13 @@ test('nothing a model writes can keep a chat from being shown', () => {
     [`call|${'x'.repeat(400)}`, 'read'],
   ] as const)
     live.setCall({ ref: { entryId: 1, callId }, name, arguments: {} });
-  const host = { store, transcript, inputs: new Inputs(store.db, store.id, transcript), live };
+  const host = {
+    store,
+    transcript,
+    inputs: new Inputs(store.db, store.id, transcript),
+    live,
+    workspaces: { waitOf: () => undefined },
+  };
   const { tools } = conversationState(host, sessionProjection(host, 'running'), conversationId, []).snapshot().live;
   assert.deepEqual(
     tools.map(({ name, toolCallId }) => [name, toolCallId.length]),

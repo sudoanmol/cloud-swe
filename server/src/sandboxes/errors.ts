@@ -1,16 +1,24 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
+/**
+ * Why a sandbox can't start now: our own server has no memory for it, or Boat has no machine, allows no more starts for
+ * now, or has too many at once. Nothing was made or woken, so asking again is safe.
+ */
+const SHORTAGES = ['no_memory', 'no_machine', 'no_starts', 'too_many'] as const;
+
+export type Shortage = (typeof SHORTAGES)[number];
+
 type Reason =
   | 'configuration'
   | 'unavailable'
   | 'invalid_response'
+  /** There may be a sandbox now, or more than one. */
   | 'uncertain'
   | 'expired'
   | 'refused'
   /** The sandbox may hold logins of the account's owner, so it is not used. */
   | 'has_logins'
-  /** Our own server has no memory for the sandbox now. Nothing was made or woken, so asking again is safe. */
-  | 'no_room';
+  | Shortage;
 
 /** Why a call to the sandboxes' provider failed. */
 export class WorkspaceError extends Error {
@@ -18,11 +26,14 @@ export class WorkspaceError extends Error {
   readonly reason: Reason;
   /** The provider's HTTP answer, for the log. */
   readonly status: number | undefined;
+  /** With a shortage, how long the provider says to wait before it is asked again, if it says so. */
+  readonly retryAfterMs: number | undefined;
 
-  constructor(reason: Reason, status?: number) {
+  constructor(reason: Reason, status?: number, retryAfterMs?: number) {
     super(`Sandbox call failed: ${reason}`);
     this.reason = reason;
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -32,9 +43,15 @@ export class WorkspaceError extends Error {
  */
 export const isRefusal = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 409;
 
+export const isShortage = (reason: unknown): reason is Shortage => SHORTAGES.some((shortage) => shortage === reason);
+
 /** Whether a failed create certainly made nothing. After any other failure there may be a sandbox. */
-export const madeNothing = (error: unknown) =>
-  error instanceof WorkspaceError && ['refused', 'configuration', 'no_room'].includes(error.reason);
+export const madeNothing = ({ reason }: WorkspaceError) =>
+  reason === 'refused' || reason === 'configuration' || isShortage(reason);
+
+/** Whether a sandbox that has its start may still come up, though the wait for it ended with this. */
+export const isOwnTrouble = ({ reason }: WorkspaceError) =>
+  reason === 'unavailable' || reason === 'invalid_response' || isShortage(reason);
 
 export const WORKSPACE_API_ERROR = {
   configuration: 'sandbox_not_configured',
@@ -44,5 +61,11 @@ export const WORKSPACE_API_ERROR = {
   expired: 'sandbox_creation_unconfirmed',
   refused: 'sandbox_refused',
   has_logins: 'sandbox_refused',
-  no_room: 'sandbox_no_room',
+  no_memory: 'sandbox_no_memory',
+  no_machine: 'sandbox_no_machine',
+  no_starts: 'sandbox_no_starts',
+  too_many: 'sandbox_too_many',
 } satisfies Record<Reason, ApiErrorCode>;
+
+/** The shortage that an error code tells of, if it does. */
+export const shortageOf = (code: ApiErrorCode) => SHORTAGES.find((shortage) => WORKSPACE_API_ERROR[shortage] === code);

@@ -17,7 +17,7 @@ const CHANGING: ReadonlySet<WorkspaceState> = new Set(['starting', 'waiting', 'u
 export type EventSource = {
   read: (workspace: WorkspaceState) => ConversationState;
   workspace: () => Promise<WorkspaceState>;
-  /** Whether something waits until the sandbox server has room for the sandbox. */
+  /** Whether something waits until the sandbox can start. */
   waitsForRoom: () => boolean;
   /** Calls the listener on every change, until the function it returns is called. */
   subscribe: (listener: () => void) => () => void;

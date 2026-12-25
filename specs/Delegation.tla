@@ -50,8 +50,9 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. Once a subagent is made, its call looks at what its parent has not
-  committed, which writes nothing, and only then waits for the report. A script can stop waiting for a report before it ends (disown in
+  Last confirmed against the code on 2026-12-25. What the controller says of a sandbox that is waited for, and why there
+  can be no copy, changes no step. Once a subagent is made, its call looks at what its parent has not committed, which
+  writes nothing, and only then waits for the report. A script can stop waiting for a report before it ends (disown in
   threads.ts). The report then comes as a message, as it does when a crash ends the call that waits.
 *)
 EXTENDS Naturals, Sequences, FiniteSets

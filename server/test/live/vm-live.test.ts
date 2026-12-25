@@ -9,7 +9,6 @@ import {
   deleteWorkspace,
   inspectWorkspace,
   openSandbox,
-  provisionWorkspace,
   renewWorkspace,
   resumeWorkspace,
   type Sandbox,
@@ -25,6 +24,7 @@ import {
   checkSandboxListing,
   commandExited,
   newCommand,
+  provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
 import { env, host, live, pause, stateOf, takeTurns } from '../support/vm-live.ts';
@@ -48,7 +48,7 @@ const made: string[] = [];
 async function create(installationId: string = crypto.randomUUID()) {
   const creation = newCreation();
   made.push(creation.workspaceId);
-  const sandboxId = await run(provisionWorkspace(env, 'vm', creation, installationId));
+  const { sandboxId } = await run(provisionWorkspace(env, 'vm', creation, installationId));
   assert.equal(await run(waitForWorkspace(env, { provider: 'vm', sandboxId })), 'running');
 
   return { creation, sandboxId, sandbox: openSandbox(env, { id: creation.workspaceId, provider: 'vm', sandboxId }) };
@@ -81,7 +81,7 @@ test('the VM adapter passes the shared checks', { skip: !live, timeout: 300_000 
   const { creation, sandboxId, sandbox: own } = await create(installationId);
 
   assert.equal(
-    await run(provisionWorkspace(env, 'vm', creation, installationId)),
+    (await run(provisionWorkspace(env, 'vm', creation, installationId))).sandboxId,
     sandboxId,
     'a lost create is recovered',
   );

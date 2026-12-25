@@ -30,9 +30,10 @@ import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced, wor
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
+import { isShortage } from '../sandboxes/errors.ts';
 import { configuredProviders } from '../sandboxes/index.ts';
 import { atCapacity, newCreation } from '../sandboxes/provision.ts';
-import type { Place } from '../sandboxes/room.ts';
+import type { Blocked, Place } from '../sandboxes/room.ts';
 import {
   adoptWorkspace,
   readCreation,
@@ -167,6 +168,14 @@ class NoSandbox extends Error {
   override readonly name = 'NoSandbox';
 }
 
+const NO_ROOM = {
+  no_memory: 'the sandbox server has no memory for one now',
+  no_machine: 'the sandbox service can start none now',
+  no_starts: 'too few sandbox starts are left for now',
+  too_many: 'the sandbox service allows no more at once',
+  unavailable: 'the sandbox service does not answer',
+} satisfies Record<Blocked, string>;
+
 const noMore = (env: Env) => new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
 
 const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
@@ -207,7 +216,7 @@ async function copyFor(
   if (copy === 'unknown')
     throw new Error("Nobody knows whether the subagent's sandbox was made, so it was not started. Try again later");
 
-  throw new NoSandbox(copy === 'no_room' ? 'the sandbox server has no memory for one now' : why);
+  throw new NoSandbox(isShortage(copy) ? NO_ROOM[copy] : why);
 }
 
 /** Throws when the agent may not make this subagent now. */
@@ -310,6 +319,10 @@ async function ownGround(
 
   // Before the parent's sandbox is woken for it. The admission looks again.
   if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND))) throw noMore(env);
+
+  const shortage = workspaces.shortage();
+
+  if (shortage) throw new NoSandbox(NO_ROOM[shortage]);
 
   return { base: await packBase() };
 }
