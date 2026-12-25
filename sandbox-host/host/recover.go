@@ -32,11 +32,11 @@ func (h *host) settle(b *box, r record) error {
 	p := h.config.place(r.slot)
 	switch r.state {
 	case deleting:
-		return h.erase(r)
+		return h.erase(b, r)
 	case creating:
 		// Nobody was told that it was ready, so it starts over. What a copy was made from may have changed since.
 		if r.copied {
-			return h.undo(p, r)
+			return h.undo(b, r)
 		}
 		return h.build(b, r, nil)
 	case stopped:

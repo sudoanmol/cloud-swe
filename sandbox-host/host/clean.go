@@ -4,7 +4,8 @@ import "time"
 
 const (
 	keepAsleep = 30 * 24 * time.Hour
-	// With less than this part of the disk free, sleeping sandboxes lose their memory images, and then themselves.
+	// With less than this part of the disk free, sleeping sandboxes lose their memory images, and then themselves. On a small
+	// disk that begins earlier: while there is still room for a sandbox to fall asleep (checkDisk).
 	keepFree = 0.15
 )
 
@@ -20,7 +21,7 @@ func (h *host) clean(now time.Time) error {
 		if err != nil {
 			return err
 		}
-		r, drop := nextToClean(records, now, float64(disk.free) < keepFree*float64(disk.total))
+		r, drop := nextToClean(records, now, h.config.nearlyFull(disk))
 		switch drop {
 		case nothing:
 			return nil
@@ -34,6 +35,10 @@ func (h *host) clean(now time.Time) error {
 			return err
 		}
 	}
+}
+
+func (c config) nearlyFull(disk space) bool {
+	return disk.free < max(int64(keepFree*float64(disk.total)), 2*c.memoryMB<<20+diskReserve)
 }
 
 // checkDisk says whether there is room for this much, beside what the sandboxes that are awake may still write. A disk that
@@ -104,5 +109,5 @@ func (h *host) deleteUnused(r record) error {
 	if gone, err := h.store.deleteUnused(r.id, r.activeAt, time.Now()); err != nil || !gone {
 		return err
 	}
-	return h.erase(r)
+	return h.erase(b, r)
 }

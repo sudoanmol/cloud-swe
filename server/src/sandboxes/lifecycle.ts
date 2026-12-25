@@ -340,9 +340,9 @@ export class Workspaces {
     if (entry.state === 'stopped' || this.waking.has(entry.id)) return true;
 
     // E2B wakes one by itself on any call. Our own server refuses the call, and it may have put the sandbox to sleep
-    // while nobody here looked, as over a restart.
+    // since anybody here looked: a command sent to it then would end as lost.
     if (entry.provider !== 'vm') return false;
-    const live = await this.stateOf(entry, false);
+    const live = await this.inspect(entry);
 
     return live !== 'running' && live !== 'unreachable';
   }

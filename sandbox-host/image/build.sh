@@ -40,12 +40,14 @@ mkdir "$root/setup"
 cp "$recipe"/files/* "$release"/bin/cswe-exec* "$recipe/setup.sh" "$data/ca/ca.crt" "$root/setup/"
 
 # What setup.sh installs comes from many places and runs as root, so that is root of a container: it has users, processes
-# and devices of its own, and none of this server's. It shares the network, but reaches nothing that listens on the
-# loopback device, except the DNS server. The files belong to the right users of the image all the same.
+# and devices of its own, and none of this server's. It shares the network, but reaches nothing on the loopback device
+# except the DNS server, and nothing in a private network, the sandboxes' and the tailnet included. The files belong to the
+# right users of the image all the same.
+closed='127.0.0.0/8 ::1/128 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10'
 inside() {
   SYSTEMD_NSPAWN_TMPFS_TMP=0 systemd-nspawn --quiet --directory="$root" --private-users=pick --private-users-ownership=map \
     --register=no --as-pid2 --console=pipe --timezone=off --link-journal=no --setenv=LANG=C.UTF-8 --setenv=MIRROR="$mirror" \
-    --property=IPAddressDeny=127.0.0.0/8 --property=IPAddressAllow=127.0.0.53/32 "$@" </dev/null
+    "--property=IPAddressDeny=$closed" --property=IPAddressAllow=127.0.0.53/32 "$@" </dev/null
 }
 inside --resolv-conf=replace-host /bin/bash /setup/setup.sh >>"$work/log" 2>&1 || {
   tail -n 40 "$work/log" >&2

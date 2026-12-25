@@ -153,6 +153,10 @@ func (h *host) logged(what, id string, err error) {
 	default:
 		slog.Error(what+" failed", "sandbox", id, "error", err)
 	}
+	// Not before that line, which names the chat too.
+	if _, err := h.store.get(id); errors.Is(err, errDeleted) {
+		chats.Delete(id)
+	}
 }
 
 func (h *host) box(id string) *box {
@@ -303,16 +307,16 @@ func (h *host) build(b *box, r record, from *source) error {
 	if err == nil {
 		return nil
 	}
-	return errors.Join(err, h.undo(p, r))
+	return errors.Join(err, h.undo(b, r))
 }
 
 // undo takes back a sandbox that nobody was told is ready.
-func (h *host) undo(p place, r record) error {
-	if undo := h.discard(p); undo != nil {
+func (h *host) undo(b *box, r record) error {
+	if undo := h.takeAway(b, r); undo != nil {
 		// The record stays, so its slot isn't given to another sandbox while something of this one is left.
 		return errors.Join(undo, h.store.setState(r.id, deleting))
 	}
-	return h.store.remove(r.id)
+	return nil
 }
 
 func (h *host) makeFiles(p place, from *source) error {
@@ -450,13 +454,28 @@ func (h *host) launch(ctx context.Context, p place) error {
 	return p.waitForVMM(ctx)
 }
 
-// discard removes everything a sandbox has on this server.
-func (h *host) discard(p place) error {
-	ctx := context.Background()
+// takeAway removes everything a sandbox has on this server, and then its record. The caller holds the box.
+func (h *host) takeAway(b *box, r record) error {
+	ctx, p := context.Background(), h.config.place(r.slot)
 	if err := p.stopUnit(ctx); err != nil {
 		return err
 	}
-	return errors.Join(p.removeTap(ctx), remove(p.dir))
+	if err := errors.Join(p.removeTap(ctx), remove(p.dir)); err != nil {
+		return err
+	}
+	// Without a record its slot is free, and what watched its VM must not find the next one there.
+	b.mu.Lock()
+	b.vms++
+	b.mu.Unlock()
+	if err := h.store.remove(r.id); err != nil {
+		return err
+	}
+	b.console.clear()
+	// Now, because rules can be set for as long as there is a record.
+	b.rules.Lock()
+	defer b.rules.Unlock()
+	h.book.drop(r.id, true)
+	return nil
 }
 
 // resume makes sure the sandbox runs, and marks it working for a while.
@@ -526,11 +545,17 @@ func (h *host) restart(b *box, r record) error {
 		return nil
 	}
 	// When the whole server ends, systemd ends the VM after us, and asking it to would never return.
+	p, gone := h.config.place(r.slot), false
 	if !h.closing.Load() {
-		err = errors.Join(err, h.config.place(r.slot).stopUnit(context.Background()))
+		stop := p.stopUnit(context.Background())
+		err, gone = errors.Join(err, stop), stop == nil
 	}
 	if unknown := h.store.setState(r.id, stopped); unknown != nil && !errors.Is(unknown, errDeleted) {
 		h.lost(r.id, errors.Join(err, unknown))
+	}
+	if gone {
+		// The image it started from is used, and a VM that may still be there reads it.
+		err = errors.Join(err, p.tidy())
 	}
 	return err
 }
@@ -548,14 +573,16 @@ func (h *host) renew(id string, idle time.Duration) (state, error) {
 
 // delete removes a sandbox for good, and remembers its ID. It goes on when the caller goes away.
 func (h *host) delete(ctx context.Context, id string) error {
-	r, err := h.store.get(id)
-	if errors.Is(err, errGone) || errors.Is(err, errDeleted) {
-		return h.store.markDeleted(id, time.Now())
-	}
-	if err != nil {
+	// First, so a create that waits for room is either refused or already has a record here.
+	if err := h.store.markDeleted(id, time.Now()); err != nil {
 		return err
 	}
-	if err := h.store.markDeleted(id, time.Now()); err != nil {
+	r, err := h.store.get(id)
+	if errors.Is(err, errDeleted) {
+		h.forget(id)
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	if err := h.store.setState(id, deleting); err != nil {
@@ -587,19 +614,35 @@ func (h *host) finishDelete(b *box, r record) error {
 	b.changing <- struct{}{}
 	defer b.release()
 	// Another delete, or a create that was cut short, may have finished it.
-	if now, err := h.store.get(r.id); err != nil || now.state != deleting {
-		return nil
-	}
-	return h.erase(r)
-}
-
-// erase removes what a deleted sandbox has, and then its record.
-func (h *host) erase(r record) error {
-	h.book.drop(r.id, true)
-	if err := h.discard(h.config.place(r.slot)); err != nil {
+	if _, err := h.store.get(r.id); err != nil {
+		if errors.Is(err, errDeleted) {
+			h.forget(r.id)
+			return nil
+		}
 		return err
 	}
-	return h.store.remove(r.id)
+	return h.erase(b, r)
+}
+
+// erase removes what a deleted sandbox has, and what this process keeps for it. The caller holds the box.
+func (h *host) erase(b *box, r record) error {
+	h.book.drop(r.id, true)
+	if err := h.takeAway(b, r); err != nil {
+		return err
+	}
+	h.forget(r.id)
+	return nil
+}
+
+// forget lets go of the box of an ID that was deleted and has no record. Whoever still waits for that box, or gets a new
+// one, finds the ID deleted. Any other ID may be made again, by somebody who waits for this box already.
+func (h *host) forget(id string) {
+	if _, err := h.store.get(id); !errors.Is(err, errDeleted) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.boxes, id)
 }
 
 // setRules makes these the sandbox's rules, awake or not. They are on disk before they count.

@@ -309,6 +309,33 @@ def confined(box):
     expect(len(limits) > 3 and int(limits[3]) > 0, "its share of the disk has no limit:", limits)
 
 
+HOLD = b"""import ctypes, mmap, os, time
+with open("locked", "w+b") as file:
+    file.write(os.urandom(300 << 20))
+    file.flush()
+    os.fsync(file.fileno())
+    files = mmap.mmap(file.fileno(), 0)
+assert ctypes.CDLL(None).mlockall(1) == 0
+memory = os.urandom(500 << 20)
+open("held", "w").close()
+time.sleep(3600)
+"""
+
+
+def swapping(box):
+    """The swapfile is on, and a clear leaves the memory of programs alone when files in memory can't be freed."""
+    total = int(box.sh("awk '/SwapTotal/{print $2}' /proc/meminfo"))
+    expect(total > 4_000_000, f"it has {total} kB of swap")
+    api("PUT", f"{box.path}/file?path=hold.py", HOLD)
+    box.begin("exec sudo python3 hold.py")
+    wait_for("a program with locked files", lambda: box.sh("ls held", code=None) == "held")
+    used = "awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print t-f}' /proc/meminfo"
+    before = int(box.sh(used))
+    box.clear(30)
+    after = int(box.sh(used))
+    expect(after - before < 20_000, f"a clear swapped out {after - before} kB")
+
+
 def smoke():
     # It names what systemd would leave out of a boot, because it waits for itself.
     order = subprocess.run(["systemd-analyze", "verify", "multi-user.target"], capture_output=True, text=True).stderr
@@ -339,6 +366,8 @@ def smoke():
     child.check(ended=True)
     box.check()
     child.delete()
+    swapping(box)
+    box.check()
     box.delete()
 
 

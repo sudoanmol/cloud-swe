@@ -23,6 +23,10 @@ export class WorkspaceError extends Error {
  */
 export const isRefusal = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 409;
 
+/** Whether a failed create certainly made nothing. After any other failure there may be a sandbox. */
+export const madeNothing = (error: unknown) =>
+  error instanceof WorkspaceError && ['refused', 'configuration', 'no_room'].includes(error.reason);
+
 export const WORKSPACE_API_ERROR = {
   configuration: 'sandbox_not_configured',
   unavailable: 'sandbox_unreachable',
