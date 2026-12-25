@@ -241,9 +241,10 @@ def check(ended, least=0):
     print(json.dumps(wrong))
 
 
-def longest_gap():
-    """The longest time between two lines of the counter, in seconds."""
+def longest_gap(last):
+    """The longest time between two lines of the counter in the last seconds."""
     times = [float(line.split()[1]) for line in (folders()[-1] / "counter").read_text().splitlines() if len(line.split()) == 2]
+    times = [t for t in times if t > times[-1] - last]
     print(json.dumps(max((b - a for a, b in zip(times, times[1:])), default=0)))
 
 
@@ -276,8 +277,8 @@ match sys.argv[1:]:
         check(True, *map(int, least))
     case ["flushed"]:
         flushed()
-    case ["gap"]:
-        longest_gap()
+    case ["gap", last]:
+        longest_gap(float(last))
     case ["damage", what]:
         damage(what)
     case _:
