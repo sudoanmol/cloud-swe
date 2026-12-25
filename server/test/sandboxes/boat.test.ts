@@ -5,6 +5,7 @@ import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
 
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { boat } from '../../src/sandboxes/boat.ts';
+import { listSandboxes } from '../../src/sandboxes/index.ts';
 import { installationId, readWorkspace, sessionCreation } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
@@ -814,11 +815,33 @@ test('sandboxes are listed from every page, and one that is gone is replaced', a
   double.pageSize = 1;
   const chats = [await rig.create(), await rig.create(), await rig.create()];
   const env = { ...double.settings, ...NO_KEYS };
-  const listed = await boat.list(env, installationId(rig.services().db), AbortSignal.timeout(5000));
+  const installation = installationId(rig.services().db);
+  const listed = await boat.list(env, installation, AbortSignal.timeout(5000));
   assert.deepEqual(
     listed.map(({ sandboxId }) => sandboxId).toSorted(),
     chats.map(({ workspace }) => double.of(workspace.id)?.id).toSorted(),
   );
+  // The sweep sees none whose age nobody knows, and none of another installation, whatever Boat lists.
+  const [undated, foreign, own] = chats.map(({ workspace }) => double.of(workspace.id));
+  assert.ok(undated && foreign && own);
+  const mark = `${foreign.workspaceId}","cloud-swe-installation":"`;
+  const { createdAt } = undated;
+  undated.createdAt = '';
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+
+    return answer && request.search.includes('label=')
+      ? new Response((await answer.text()).replace(mark + installation, `${mark}another`))
+      : answer;
+  });
+  const swept = await listSandboxes(env, 'boat', installation);
+  assert.ok(!(swept instanceof Error));
+  assert.deepEqual(
+    swept.map(({ sandboxId }) => sandboxId),
+    [own.id],
+  );
+  undated.createdAt = createdAt;
+  rig.setIntercept(double.intercept);
 
   const [gone] = chats;
   assert.ok(gone);
