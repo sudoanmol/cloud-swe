@@ -2,15 +2,12 @@ package main
 
 import "time"
 
-const (
-	keepAsleep = 30 * 24 * time.Hour
-	// With less than this part of the disk free, sleeping sandboxes lose their memory images, and then themselves. On a small
-	// disk that begins earlier: while there is still room for a sandbox to fall asleep (checkDisk).
-	keepFree = 0.15
-)
+// With less than this part of the disk free, sleeping sandboxes lose their memory images, and then themselves. On a small
+// disk that begins earlier: while there is still room for a sandbox to fall asleep (checkDisk).
+const keepFree = 0.15
 
-// clean deletes what nobody has used for long, and more while the disk is nearly full. It never touches a sandbox that is
-// awake.
+// clean makes room while the disk is nearly full. It never touches a sandbox that is awake. The app server deletes the ones
+// that nobody has used for long (server/src/sandboxes/sweep.ts).
 func (h *host) clean(now time.Time) error {
 	for {
 		records, err := h.store.all()
@@ -75,8 +72,6 @@ func nextToClean(records []record, now time.Time, nearlyFull bool) (record, left
 		}
 	}
 	switch {
-	case oldest != nil && now.Sub(oldest.activeAt) > keepAsleep:
-		return *oldest, itself
 	case !nearlyFull:
 		return record{}, nothing
 	case oldestWithImage != nil:

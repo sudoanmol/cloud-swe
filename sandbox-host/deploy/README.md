@@ -73,6 +73,7 @@ Two files beside it are read by the installer: `/etc/cswe/mirror` names an Ubunt
 ## Known limits
 
 - If the machine dies, no chat can run commands, and work that wasn't pushed is gone.
+- Only the app server that made a sandbox deletes it once nobody has used it for long. If that app server's database is lost, its sandboxes stay until the disk is nearly full, or you delete them.
 - What a deleted sandbox held stays on the disk, encrypted, until the disk is erased, once a week. Pieces under 1 MB stay until something is written over them. The key is never stored on the machine, but whoever is root on it while it runs can read them.
 - After an update of the machine's kernel, sleeping sandboxes keep their files and lose the programs that ran.
 - A key that belongs in an address or a body, a signed request, and a program that accepts only one fixed certificate can't use a network secret.

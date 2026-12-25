@@ -837,8 +837,7 @@ func TestCleaning(t *testing.T) {
 		id         string
 		drop       leftover
 	}{
-		{"nothing is old", []record{awake, asleep("a", 29, 1)}, false, "", nothing},
-		{"unused for a month", []record{awake, asleep("a", 1, 1), asleep("b", 31, 1)}, false, "b", itself},
+		{"there is room", []record{awake, asleep("a", 90, 1)}, false, "", nothing},
 		{"nearly full, so the oldest image goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 4), asleep("c", 2, 7)}, true, "c", itsImage},
 		{"no image is left, so the oldest sandbox goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 0)}, true, "a", itself},
 		{"what is awake stays", []record{awake}, true, "", nothing},
