@@ -96,7 +96,8 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
     ['read', 'write', 'edit', 'bash', 'git_clone', 'thread_send'].filter((name) => !own.includes(name)),
     [],
   );
-  assert.ok(!own.includes('delegate_task'));
+  // One level, and the account the sandbox acts for on GitHub is its parent's to change.
+  assert.ok(!own.includes('delegate_task') && !own.includes('git_set_base_repo'));
 
   await rig.use(child, 'write', { path: 'repo/draft', content: 'changed by the subagent\n' });
   assert.equal(await rig.sh(id, 'cat repo/draft'), 'changed by the subagent\n');
@@ -195,24 +196,55 @@ test('a chat can read and stop what its subagent left running, and no other chat
     return modelAnswer(model.id, isFirst && first ? [first] : []);
   });
   await rig.run(id, 'Have it served');
-  const command = /left these running in your sandbox[^]*\n([0-9a-f-]{36}): "echo up; exec sleep 60"/.exec(
+  const command = /left these running in your sandbox[^]*<quoted>\n([0-9a-f-]{36}): "echo up; exec sleep 60"/.exec(
     rig.lastOutput(),
   )?.[1];
   assert.ok(command, rig.lastOutput());
   rig.setAnswer(undefined);
 
-  const other = await rig.create();
-  const use = async (chat: string, name: string) => {
-    await rig.run(chat, 'Go', call(name, { id: command }));
+  const use = async (chat: string, name: string, asked = command) => {
+    await rig.run(chat, 'Go', call(name, { id: asked }));
 
     return rig.lastOutput();
   };
 
-  for (const name of ['bash_output', 'bash_stop']) assert.match(await use(other.id, name), /No background command/);
+  const other = await rig.create();
+  await rig.run(id, 'Get help', call('delegate_task', { title: 'Beside', task: 'Look', wait: true }));
+  const [child, beside] = [await titled(rig, 'Serve'), await titled(rig, 'Beside')];
+  await rig.run(id, 'Go', background('sleep 60'));
+  const [parents] = await commands(rig, id);
+  assert.ok(parents);
+
+  for (const name of ['bash_output', 'bash_stop']) {
+    for (const chat of [other.id, beside]) assert.match(await use(chat, name), /No background command/);
+    assert.match(await use(child, name, parents.id), /No background command/);
+  }
+
+  await rig.run(id, 'Go', call('task_cancel', { session: child }));
+  assert.match(rig.lastOutput(), new RegExp(`is stopped[^]*${command}: "echo up`));
   assert.match(await use(id, 'bash_output'), /: running\.[^]*\nup\n/);
   assert.match(await use(id, 'bash_stop'), /stopped by the agent/);
-  const [left] = await commands(rig, await titled(rig, 'Serve'));
+  const [left] = await commands(rig, child);
   assert.equal(left?.state, 'exited');
+});
+
+test("a stop of a subagent's command that could not be sent is sent again", async () => {
+  await using rig = await family(undefined, FAST_COMMANDS);
+  const { id, child } = rig;
+  await rig.run(child, 'Serve it', background('exec sleep 60'));
+  const [command] = await commands(rig, child);
+  assert.ok(command);
+
+  rig.setIntercept(({ path, body }) =>
+    path.endsWith('/file') && body.includes('.cancel') ? new Response('unreachable', { status: 503 }) : undefined,
+  );
+  assert.match(await rig.use(id, 'bash_stop', { id: command.id }), /stop requested/);
+  rig.setIntercept(() => undefined);
+  await rig.run(id, 'Go on');
+  await waitFor(
+    () => commands(rig, child),
+    ([one]) => one?.state === 'exited',
+  );
 });
 
 test('a subagent whose command its parent stops is told of the end, and still reports', async () => {
@@ -285,7 +317,10 @@ test('when the sandbox is replaced for one chat, another that waits for a comman
   const [one, two] = rig.children;
   assert.ok(one && two);
 
-  for (const chat of [rig.id, two]) {
+  // The one that brings the new sandbox is woken as well: its message could still be refused.
+  const chats = [rig.id, one, two];
+
+  for (const chat of chats) {
     await rig.accepted(await rig.send(chat, 'Build', undefined, call('bash', { command: 'sleep 60', wait: 1 })));
     await waitFor(
       () => rig.session(chat),
@@ -294,9 +329,9 @@ test('when the sandbox is replaced for one chat, another that waits for a comman
   }
 
   await rig.expire(rig.workspace.id);
-  await rig.run(one, 'Look again');
+  await rig.accepted(await rig.submit(one, { text: 'Look again' }));
 
-  for (const chat of [rig.id, two]) {
+  for (const chat of chats) {
     assert.equal((await rig.settled(chat)).run.kind, 'completed');
     assert.equal((await commands(rig, chat))[0]?.state, 'lost');
     const { entries } = await rig.history(chat);
@@ -305,17 +340,28 @@ test('when the sandbox is replaced for one chat, another that waits for a comman
 });
 
 test('a chat is not deleted while its subagent is in use, which then can still answer without a sandbox', async () => {
-  await using rig = await family();
-  await rig.retire(rig.id);
-  await rig.services().sweep();
-  // Not while the subagent is in use: the sandbox would go, with what is only there.
-  assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 200);
-  await rig.archive(rig.child);
-  await rig.services().sweep();
-  assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
-  assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
-  assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
-  assert.equal(rig.creates().length, 1);
+  const old = new Date(0).toISOString();
+  const rests = (rig: Rig, chat: string) =>
+    rig
+      .services()
+      .db.sql.query("UPDATE sessions SET activity = json_set(activity, '$.updatedAt', ?) WHERE id = ?")
+      .run(old, chat);
+
+  for (const leaves of [(rig: Rig, chat: string) => rig.archive(chat), rests]) {
+    await using rig = await family();
+    await rig.retire(rig.id);
+    await rig.services().sweep();
+    // Not while the subagent is in use: the sandbox would go, with what is only there.
+    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 200);
+    // Nor when it came into use after the sweep had made its list.
+    assert.equal(await rig.services().sessions.get(rig.id)?.remove(old), false);
+    await leaves(rig, rig.child);
+    await rig.services().sweep();
+    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
+    assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
+    assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
+    assert.equal(rig.creates().length, 1);
+  }
 });
 
 /** Has a chat work until `letGo`, without a command. */

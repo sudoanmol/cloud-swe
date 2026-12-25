@@ -173,7 +173,7 @@ const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_cancel',
     description:
-      'Stop a subagent and the commands it waits for. It keeps its session and its work, sends no report, and goes on if you send it a message.',
+      'Stop a subagent, and its commands that went on after bash returned. What it started with bash_background goes on. It keeps its session and its work, sends no report, and goes on if you send it a message.',
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     execute({ session }) {

@@ -7,7 +7,7 @@ import type { Result } from '../lib/errors.ts';
 import { cutText } from '../lib/text.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
-import { type Delivered, type Ending, reportOf, type Said, Sender } from './said.ts';
+import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
 import { type SessionStore, SUBAGENT, WORKER } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
 
@@ -111,6 +111,21 @@ export const sharing = (db: StateDb, id: string): string[] => [
   id,
   ...subagents(db, id).flatMap((child) => (child.role === SUBAGENT ? [child.id] : [])),
 ];
+
+/**
+ * The chats to delete for good: archived at `cutoff` or before, and with no subagent in their sandbox that was used since
+ * and isn't archived.
+ */
+export const expired = (db: StateDb, cutoff: string): string[] =>
+  db.sql
+    .query<{ id: string }, [string]>(
+      `SELECT id FROM sessions WHERE archived_at <= ?1 AND NOT EXISTS
+         (SELECT 1 FROM sessions AS child WHERE child.parent_session_id = sessions.id AND child.role = '${SUBAGENT}'
+            AND child.archived_at IS NULL AND child.updated_at > ?1)
+       ORDER BY archived_at`,
+    )
+    .all(cutoff)
+    .map(({ id }) => id);
 
 /**
  * The chats an agent may see: its parent, its subagents, and every chat on the repository its person picked. This is the
@@ -336,7 +351,7 @@ function awaitingCall(db: StateDb, child: string): CallRef | null {
 export function leftRunning(db: StateDb, { id, role }: Thread): string {
   if (role !== SUBAGENT) return '';
 
-  const left = db.sql
+  const commands = db.sql
     .query<{ id: string; command: string }, [string]>(
       `SELECT id, record ->> 'command' AS command FROM background_commands
        WHERE session_id = ? AND record ->> '$.record.kind' NOT IN ('exited', 'lost')
@@ -344,10 +359,10 @@ export function leftRunning(db: StateDb, { id, role }: Thread): string {
        ORDER BY record ->> 'startedAt'`,
     )
     .all(id)
-    .map((row) => `\n${row.id}: ${JSON.stringify(cutText(row.command, COMMAND_CHARS))}`);
+    .map((row) => `${row.id}: ${JSON.stringify(cutText(row.command, COMMAND_CHARS))}`);
 
-  return left.length > 0
-    ? `\n\nIt left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:${left.join('')}`
+  return commands.length > 0
+    ? `\n\nIt may have left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:\n${quoted(commands.join('\n'))}`
     : '';
 }
 

@@ -2,6 +2,8 @@ import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
 import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
+import { SessionStore } from '../harness/session-store.ts';
+import { sharing } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
@@ -44,8 +46,15 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
 
   // Every step, the final one included, while the sandbox runs anyway: background commands are refreshed only when
   // something reads the sandbox, and after the run nothing does. A failed refresh waits for the next look.
+  // Those of its subagents too, which it may have asked to stop: they have no run left that would look.
   const refreshed = await toolWorkspace(host).then(
-    (sandbox) => refreshBackgrounds(host, sandbox),
+    async (sandbox) => {
+      const { db, id } = host.store;
+      const stores = sharing(db, id).map((chat) => new SessionStore(db, chat));
+      const changes = await Promise.all(stores.map((store) => refreshBackgrounds({ ...host, store }, sandbox)));
+
+      return changes.includes(true);
+    },
     () => false,
   );
 

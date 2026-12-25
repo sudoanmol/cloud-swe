@@ -393,9 +393,9 @@ export async function stopBackground(
  * The sandbox `workspaceId` was deleted or replaced, so the process of every open command in it is gone, a tool call's
  * included. They end now, truthfully. Another chat may have replaced the sandbox meanwhile, and what runs in the new one
  * goes on. Without an ID, the chat has no sandbox any more. Returns whether a background command ended, which nothing
- * else reports. `isTold` when the agent already learns of it, and need not be woken.
+ * else reports.
  */
-export function endCommandsOfDeletedSandbox(host: ToolHost, workspaceId: string | undefined, isTold = false): boolean {
+export function endCommandsOfDeletedSandbox(host: ToolHost, workspaceId: string | undefined): boolean {
   const wasThere = ({ record }: Pick<Row, 'record'>) =>
     workspaceId === undefined || record.identity.workspaceId === workspaceId;
 
@@ -404,10 +404,7 @@ export function endCommandsOfDeletedSandbox(host: ToolHost, workspaceId: string 
   const open = listOpenBackground(host.store).filter(wasThere);
 
   host.store.transaction(() => {
-    for (const { id } of open) {
-      if (isTold) forget(host, id);
-      move(host, id, { kind: 'sandbox_deleted' });
-    }
+    for (const { id } of open) move(host, id, { kind: 'sandbox_deleted' });
   });
 
   return open.length > 0;

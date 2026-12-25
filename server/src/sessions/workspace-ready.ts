@@ -65,7 +65,9 @@ async function replaceWorkspace(host: ToolHost, { sessionId, workspaceId }: Plac
       if (workspace.id === replaced.id) continue;
 
       const repos = store.repos().repos.map((repo) => {
-        const branches = repo.start?.branch ?? `cloud-swe/*-${branchSuffix(id)}`;
+        // A subagent leaves pushing to its parent, unless its task says otherwise.
+        const own = [...new Set([sessionId, id])].map((chat) => `cloud-swe/*-${branchSuffix(chat)}`).join(' and ');
+        const branches = repo.start?.branch ?? own;
 
         return `${repo.url} at ${repo.path}, session branches ${branches}`;
       });
@@ -75,9 +77,9 @@ async function replaceWorkspace(host: ToolHost, { sessionId, workspaceId }: Plac
       );
 
       store.rebindWorkspace(replaced.id, sandboxReplacedNotice(repos, background));
-      // The new sandbox has none of the old one's processes, background commands included. The notice says so, but only
-      // the chat whose message brought the new one has a run that reads it. Another that waits for a command is woken.
-      endCommandsOfDeletedSandbox({ ...host, store }, workspace.id, id === host.store.id);
+      // The new sandbox has none of the old one's processes, background commands included. The notice says so, but
+      // nothing is sure to start a run that reads it, so a chat that waits for a command is woken as well.
+      endCommandsOfDeletedSandbox({ ...host, store }, workspace.id);
     }
   });
 

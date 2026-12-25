@@ -61,7 +61,7 @@ A job looks every 5 seconds while a command nobody waits for is open. `specs/Com
 - **The end is told once.** What the agent has read with `bash_output`, or stopped with `bash_stop`, sends no message, and one that is on its way or waits in the queue is taken back. A wake that was promised is kept, also at the last step without a person.
 - **While a wake is owed** the sandbox is kept awake as during a run, the job above looks at the command, and the chat reads `waiting`.
 - **A message sent into the run ends a wait** of `bash` or `bash_output` after 3 seconds, so the agent reads it at once and the command goes on. So does an answer to a question or a secret request. A queued message doesn't.
-- **The person's stop** stops what a call handed over, also while the chat only waits, or its run has failed and a command would start it again, and takes every wake back. A command from `bash_background` goes on. A stop that a restart cuts off is carried out after it. Archiving does the same, and a rewind takes back the wakes of the part it cuts.
+- **The person's stop** stops what a call handed over, also while the chat only waits, or its run has failed and a command would start it again, and takes every wake back. A command from `bash_background` goes on. A stop that a restart cuts off is carried out after it. A rewind takes back the wakes of the part it cuts.
 
 `specs/Wakes.tla` checks the order of these steps.
 

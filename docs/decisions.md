@@ -100,7 +100,7 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## The conversation
 
 - **Going back is a rewind, final for the app, and never touches files** (2026-11-17). The transcript only grows, so the server forks above the cut. The old part stays stored but no route lists it, because the owner won't undo a rewind.
-- **Archiving is the only way to remove a chat** (2026-11-28), and an archived one is deleted 30 days later, or once its subagents, which work in its sandbox, weren't used for that long. A new message of the person's brings it back, and another agent's doesn't.
+- **Archiving is the only way to remove a chat** (2026-11-28), and an archived one is deleted 30 days later, or once the subagents in its sandbox weren't used for that long. One that is archived itself doesn't count. A new message of the person's brings it back, and another agent's doesn't.
 - **A chat that works can't be archived** (2026-12-24), also while it only waits for a command or a subagent: "i think it should not be allowed. if i want to archive it i will just stop the run and archive/delete it". An archived chat then never does anything.
 - **A stop hands queued text back to the person** (2026-10-29). Nothing is silently dropped.
 - **A user message says how it reached the agent, `sent`** (2026-12-12), so the app matches a waiting bubble by ID, never by text.

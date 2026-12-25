@@ -28,7 +28,7 @@ import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, dropMessages, thread } from '../harness/threads.ts';
+import { arriving, closeTask, type Delivery, dropMessages, expired, thread } from '../harness/threads.ts';
 import { sandboxState } from '../harness/tool-host.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
@@ -143,16 +143,14 @@ export class SessionController {
   }
 
   /**
-   * Deletes the session for good if it is still archived since `cutoff` or before; returns whether it did. Its row goes
+   * Deletes the session for good if it is still to be deleted for `cutoff`; returns whether it did. Its row goes
    * first, so every request answers 404 from then on, and its sandboxes pass to the sweep.
    */
   async remove(cutoff: string): Promise<boolean> {
     const { store } = this;
 
     const claimed = store.transaction(() => {
-      const archivedAt = store.session()?.archivedAt;
-
-      if (!archivedAt || archivedAt > cutoff) return false;
+      if (!expired(store.db, cutoff).includes(store.id)) return false;
       releaseSession(store.db, store.id);
       store.deleteSession();
 

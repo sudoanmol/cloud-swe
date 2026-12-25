@@ -280,14 +280,15 @@ export const Session = z.strictObject({
   // handed over counts towards no limit.
   backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
-  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later.
+  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later,
+  // or later still while a subagent that works in its sandbox is in use.
   // Sending it a message unarchives it.
   archivedAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
 
-// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`.
+// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
 export const ARCHIVE_RETENTION_DAYS = 30;
 
 // Without a template the server uses its first one, without a model its configured one, and DEFAULT_EFFORT.
