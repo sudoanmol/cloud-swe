@@ -119,6 +119,10 @@ export interface Provider {
     signal: AbortSignal,
   ) => Promise<WorkspaceState>;
   /**
+   * Whether it has starts left for what no person asked for. Missing where starts have no limit.
+   */
+  hasSpareStart?: () => boolean;
+  /**
    * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
    * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service
    * can't copy.

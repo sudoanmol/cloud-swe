@@ -341,7 +341,7 @@ export class SessionController {
       const source = {
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
-        waitsForRoom: () => this.host.workspaces.waitsForRoom(this.store.place()?.workspaceId ?? ''),
+        waitsForRoom: () => this.host.workspaces.waitOf(this.store.place()?.workspaceId ?? '') !== undefined,
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
       };

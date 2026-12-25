@@ -129,7 +129,7 @@ test('without room for long enough the agent is told, and an app read is refused
   vm.room = 0;
 
   const refused = await refusal(await rig.api(`/v1/sessions/${id}/files`));
-  assert.equal(refused.code, 'sandbox_no_room');
+  assert.equal(refused.code, 'sandbox_no_memory');
   assert.equal(vm.asked.length, 2, 'the create, and one ask');
 
   await rig.run(id, 'go', rig.bash('true'));

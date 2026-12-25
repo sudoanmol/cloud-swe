@@ -2,6 +2,7 @@ import { resyncSandbox } from '../environments/sync.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result } from '../lib/errors.ts';
+import { isShortage, WORKSPACE_API_ERROR } from '../sandboxes/errors.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 
 /** Something the app reads from a running sandbox. */
@@ -48,7 +49,7 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
 
   if (done.ok) return done.value;
   if (done.refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
-  if (done.refused === 'no_room') return failure('sandbox_no_room');
+  if (isShortage(done.refused)) return failure(WORKSPACE_API_ERROR[done.refused]);
 
   return failure(done.refused === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');
 }

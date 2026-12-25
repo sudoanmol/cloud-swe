@@ -241,7 +241,7 @@ test('our own server has refused only when it says so itself, because a proxy in
   ownServer(t, () => answer);
   const make = () => run(provisionWorkspace(ownEnv, 'vm', creation, installation));
 
-  await assert.rejects(make(), { reason: 'no_room' });
+  await assert.rejects(make(), { reason: 'no_memory' });
 
   for (const [status, error] of [
     [409, 'busy'],
@@ -284,7 +284,7 @@ test('a copy that was refused can be asked for again, and the first failure is t
   const asked = `POST ${request.from}/copies`;
 
   answers = { [asked]: () => refuses(503, 'no_memory') };
-  await assert.rejects(copy(), { reason: 'no_room' });
+  await assert.rejects(copy(), { reason: 'no_memory' });
   answers = { [asked]: () => refuses(410, 'deleted') };
   await assert.rejects(copy(), { reason: 'expired' });
   assert.deepEqual(calls, [asked, asked], 'a delete would use up the ID');

@@ -19,6 +19,8 @@ type Box = {
   /** The only addresses that can log in. */
   inboundAllow: string[];
   sshKey?: string;
+  /** The last deadline that was asked for. */
+  ttlSeconds?: number;
 };
 
 const Headers = z.record(z.string(), z.record(z.string(), z.string()));
@@ -28,6 +30,7 @@ const Create = z.looseObject({
   network: z.looseObject({ inboundAllow: z.array(z.string()) }),
 });
 
+const Ttl = z.looseObject({ ttlSeconds: z.number() });
 const Login = z.object({ key: z.string() });
 const Network = z.looseObject({ inboundAllow: z.array(z.string()) });
 
@@ -42,7 +45,8 @@ export function boatDouble() {
   const boxes = new Map<string, Box>();
   const tunnels = new Map<string, z.infer<typeof Opened>>();
   const made = new Map<string, { body: string; id: string }>();
-  const refuse = (status: number, code: string) => Response.json({ code, error: code }, { status });
+  const refuse = (status: number, code: string, retryAfterSeconds?: number) =>
+    Response.json({ code, error: code, retryAfterSeconds }, { status });
 
   const shown = ({ id, state, labels, holdsCreatorLogins }: Box) => ({
     id,
@@ -54,13 +58,14 @@ export function boatDouble() {
   });
 
   /** Starts one, or says why not. */
-  const start = (box: Box) => {
-    if (double.refuses) return refuse(503, double.refuses);
+  const start = (box: Box, body: string) => {
+    if (double.refuses) return refuse(503, double.refuses, double.retryAfter);
+    box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
     box.state = double.boots ? 'provisioning' : 'ready';
     box.holdsCreatorLogins = double.logins;
     tunnels.delete(box.id);
 
-    return Response.json({ sandbox: shown(box) }, { status: 202 });
+    return Response.json({ sandbox: shown(box) }, { status: 202, headers: { RateLimit: double.left } });
   };
 
   const double = {
@@ -74,6 +79,10 @@ export function boatDouble() {
     logins: false as boolean | undefined,
     /** The code that every start is refused with. */
     refuses: '',
+    /** The seconds it then says to wait. */
+    retryAfter: 0.05,
+    /** What it says of the starts that are left, after a start. */
+    left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
     /** Whether a start takes until `boot`. */
@@ -139,7 +148,7 @@ export function boatDouble() {
           inboundAllow: wanted.network.inboundAllow,
         };
 
-        const answer = start(box);
+        const answer = start(box, body);
 
         if (!answer.ok) return answer;
         await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
@@ -157,8 +166,11 @@ export function boatDouble() {
       if (!box) return refuse(404, 'not_found');
 
       switch (`${method} ${action}`) {
-        case 'GET ':
         case 'PATCH ':
+          box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
+
+          return Response.json({ sandbox: shown(box) });
+        case 'GET ':
           return Response.json({ sandbox: shown(box) });
         case 'DELETE ':
           if (request.headers.get('x-ascii-confirm-delete') !== id) return refuse(409, 'delete_confirmation_required');
@@ -169,7 +181,7 @@ export function boatDouble() {
         case 'POST resume':
           double.starts.push({ call: 'resume', once: null, body: JSON.parse(body) });
 
-          return start(box);
+          return start(box, body);
         case 'POST stop':
           box.state = 'archived';
 

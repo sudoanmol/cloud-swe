@@ -5,7 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { madeNothing, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import { madeNothing, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import { openSandbox, provisionWorkspace, resumeWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
 import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
@@ -92,18 +92,18 @@ export class Provisioner {
   private readonly db: StateDb;
   private readonly env: Env;
   private readonly first: FirstSandbox;
-  private readonly room: RoomLine;
+  private readonly rooms: Record<WorkspaceProvider, RoomLine>;
   // E2B has no idempotency key on create, and its list takes up to about half a second to show a new sandbox (measured).
   // So everyone who needs a chat's first sandbox shares one lookup and create, kept until the sandbox is set up.
   private readonly making = singleFlight<Result<WorkspaceEntry>>();
   // By workspace ID, until when a create that got no clear answer may still turn up at the provider.
   private readonly landing = new Map<string, number>();
 
-  constructor(db: StateDb, env: Env, first: FirstSandbox, room: RoomLine) {
+  constructor(db: StateDb, env: Env, first: FirstSandbox, rooms: Record<WorkspaceProvider, RoomLine>) {
     this.db = db;
     this.env = env;
     this.first = first;
-    this.room = room;
+    this.rooms = rooms;
   }
 
   /** Whether a chat's first sandbox is being made or set up now. */
@@ -144,7 +144,7 @@ export class Provisioner {
 
       if (!provisioned.ok) {
         // The chat shows it only once something needs the sandbox. The line for room logs its own waits.
-        if (provisioned.code !== 'sandbox_no_room')
+        if (!shortageOf(provisioned.code))
           logEvent('Sandbox not made', { ...idsOf(creation), reason: provisioned.code }, 'warn');
 
         return provisioned;
@@ -220,15 +220,21 @@ export class Provisioner {
 
     if (!provider) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
 
+    const room = this.rooms[provider];
+    const blocked = room.blocked(workspaceId);
+
     // An earlier create may still have made it, and then it keeps its hold.
-    if (hasOwnLimits(provider) && !this.room.mayAsk(workspaceId))
-      return this.landing.has(workspaceId) ? failure('sandbox_no_room') : this.noneMade(workspaceId, 'no_room');
+    if (blocked)
+      return this.landing.has(workspaceId)
+        ? failure(WORKSPACE_API_ERROR[blocked])
+        : this.noneMade(workspaceId, blocked);
     const wait = (this.landing.get(workspaceId) ?? 0) - Date.now();
 
     if (wait > 0) await Bun.sleep(wait);
     this.landing.delete(workspaceId);
     const since = Date.now();
     const sandboxId = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
+    room.heard(workspaceId, sandboxId instanceof WorkspaceError ? sandboxId : undefined);
 
     if (sandboxId instanceof WorkspaceError) {
       const { reason } = sandboxId;
@@ -273,7 +279,9 @@ export class Provisioner {
 
     if (state === 'stopped') {
       const { active } = sandboxTtls(this.env, made.provider);
-      state = (await resumeWorkspace(this.env, made, active)) ?? (await waitForWorkspace(this.env, made));
+      const failed = await resumeWorkspace(this.env, made, active);
+      this.rooms[made.provider].heard(made.id, failed ?? undefined);
+      state = failed ?? (await waitForWorkspace(this.env, made));
     }
 
     if (state === 'running') return undefined;

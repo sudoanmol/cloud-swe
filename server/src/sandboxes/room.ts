@@ -1,91 +1,169 @@
 import { setTimeout } from 'node:timers/promises';
 
-import type { Env } from '../env.ts';
+import type { WorkspaceWait } from '@cloud-swe/protocol';
+
 import { logEvent } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
+import { isShortage, type Shortage, type WorkspaceError } from './errors.ts';
 
 /** A sandbox and the chat it belongs to. */
 export type Place = { sessionId: string; workspaceId: string };
 
+type Settings = {
+  /** How often the first in line looks whether it may ask. */
+  retryMs: number;
+  /** How long any chat waits. */
+  waitMs: number;
+  /** Tells a chat's clients that it began or ended to wait, or waits for something else. */
+  changed: (sessionId: string) => void;
+  /** Called once when the provider stops having machines. */
+  outage: () => void;
+};
+
+const WAITS_FOR = {
+  no_memory: 'memory',
+  no_machine: 'machine',
+  no_starts: 'starts',
+} satisfies Record<Shortage, WorkspaceWait['for']>;
+
+// The pause after a refusal doubles up to this many times `retryMs`, which is a minute.
+const LONGEST_PAUSE = 20;
+// A shortage that nobody has heard of for this long says nothing about the present.
+const STALE_MS = 10 * 60_000;
+
 /**
- * The chats whose sandbox our own server has no memory for, first come, first served. Its `no_memory` means that nothing
- * was made or woken, so asking again is safe. Nothing is stored: after a restart, the runs that go on ask again.
+ * The chats that wait until one provider can start their sandbox, first come, first served. Nothing was made or woken for
+ * them, so asking again is safe. Nothing is stored: after a restart, the runs that go on ask again.
  */
 export class RoomLine {
-  private readonly line: Place[] = [];
-  private readonly env: Pick<Env, 'ROOM_RETRY_MS' | 'ROOM_WAIT_MS'>;
-  private readonly changed: (sessionId: string) => void;
+  private readonly line: (Place & { why: Shortage; since: number })[] = [];
+  /** The refusals since the last start: why, how many, and until when nobody asks. */
+  private refused: { why: Shortage; times: number; until: number } | undefined;
+  private readonly settings: Settings;
 
-  /** `changed` tells a chat's clients that it began or ended to wait. */
-  constructor(env: Pick<Env, 'ROOM_RETRY_MS' | 'ROOM_WAIT_MS'>, changed: (sessionId: string) => void) {
-    this.env = env;
-    this.changed = changed;
+  constructor(settings: Settings) {
+    this.settings = settings;
   }
 
-  /** Whether the chat's sandbox is waited for. */
-  waits(workspaceId: string): boolean {
-    return this.line.some((place) => place.workspaceId === workspaceId);
+  /** What the chat's sandbox is waited for, if it is. */
+  waitOf(workspaceId: string): WorkspaceWait | undefined {
+    const [first] = this.line;
+    const place = this.line.find((one) => one.workspaceId === workspaceId);
+
+    if (!first || !place) return undefined;
+    const until = this.refused?.until ?? 0;
+
+    return {
+      for: WAITS_FOR[first.why],
+      since: new Date(place.since).toISOString(),
+      ...(until > Date.now() && { nextTryAt: new Date(until).toISOString() }),
+    };
   }
 
-  /** Whether this sandbox may be asked for now: nobody else is ahead of it. */
-  mayAsk(workspaceId: string): boolean {
+  /** Why this sandbox may not be asked for now: another is ahead of it, or the provider wants to be left alone. */
+  blocked(workspaceId: string): Shortage | undefined {
     const [first] = this.line;
 
-    return !first || first.workspaceId === workspaceId;
+    if (first && first.workspaceId !== workspaceId) return first.why;
+
+    return this.refused && Date.now() < this.refused.until ? this.refused.why : undefined;
+  }
+
+  /** Whether the provider has no machines, as far as anybody here knows. */
+  isOutage(): boolean {
+    return this.refused?.why === 'no_machine' && Date.now() < this.refused.until + STALE_MS;
   }
 
   /**
-   * Asks for a sandbox, and while there is no room for it, again and again: until there is, `signal` aborts or
-   * `ROOM_WAIT_MS` pass. `attempt` must refuse when it may not ask (`mayAsk`).
+   * What the provider answered to a start. Once it starts one, the next in line may ask: a sandbox that takes long to
+   * come up holds up nobody else.
+   */
+  heard(workspaceId: string, failed: WorkspaceError | undefined) {
+    const why = failed?.reason;
+
+    if (isShortage(why)) {
+      const { retryMs, outage, changed } = this.settings;
+      const wasOutage = this.isOutage();
+      const isRecent = this.refused && Date.now() < this.refused.until + STALE_MS;
+      const times = (isRecent ? (this.refused?.times ?? 0) : 0) + 1;
+      const pause = Math.max(failed?.retryAfterMs ?? 0, retryMs * Math.min(2 ** (times - 1), LONGEST_PAUSE));
+      // Our own server never says how long: it may have memory again at any moment.
+      this.refused = { why, times, until: failed?.retryAfterMs === undefined ? 0 : Date.now() + pause };
+      const [first] = this.line;
+      if (first) first.why = why;
+      for (const { sessionId } of this.line) changed(sessionId);
+      if (!wasOutage && this.isOutage()) outage();
+    } else if (!failed) {
+      this.refused = undefined;
+      for (const place of this.line.filter((one) => one.workspaceId === workspaceId)) this.leave(place);
+    }
+  }
+
+  private leave(place: Place) {
+    const at = this.line.findIndex((one) => one === place);
+
+    if (at < 0) return;
+    this.line.splice(at, 1);
+    this.settings.changed(place.sessionId);
+  }
+
+  /**
+   * Asks for a sandbox, and while it can't start, again and again: until it can, `signal` aborts or `waitMs` pass.
+   * `attempt` must refuse when it may not ask (`blocked`).
    */
   async ask<T>(
     place: Place,
     attempt: () => Promise<T>,
-    noRoom: (answer: T) => boolean,
+    shortage: (answer: T) => Shortage | undefined,
     signal?: AbortSignal,
   ): Promise<T> {
     const first = await attempt();
+    const why = shortage(first);
 
-    if (!noRoom(first)) return first;
+    if (!why) return first;
 
-    return tracedWake(
-      place.sessionId,
-      'wait',
-      () => this.wait(place, attempt, noRoom, signal),
-      (answer) => (noRoom(answer) ? 'no_room' : undefined),
-    );
+    return tracedWake(place.sessionId, 'wait', () => this.wait(place, why, attempt, shortage, signal), shortage);
   }
 
   private async wait<T>(
     { sessionId, workspaceId }: Place,
+    why: Shortage,
     attempt: () => Promise<T>,
-    noRoom: (answer: T) => boolean,
+    shortage: (answer: T) => Shortage | undefined,
     signal: AbortSignal | undefined,
   ): Promise<T> {
+    const { retryMs, waitMs, changed } = this.settings;
     // Each call of a chat has a place of its own, so one that stops waiting takes nothing from the others.
-    const place = { sessionId, workspaceId };
-    const since = Date.now();
+    const place = { sessionId, workspaceId, why, since: Date.now() };
+    const about = { chat: sessionId, sandbox: workspaceId };
     let outcome = 'stopped';
     this.line.push(place);
-    this.changed(sessionId);
-    logEvent('Waiting for room', { chat: sessionId, sandbox: workspaceId, ahead: this.line.length - 1 });
+    changed(sessionId);
+    logEvent('Waiting for room', { ...about, reason: why, ahead: this.line.length - 1 });
 
     try {
       for (;;) {
-        await setTimeout(this.env.ROOM_RETRY_MS, undefined, { signal });
+        await setTimeout(retryMs, undefined, { signal });
+        const isLast = Date.now() - place.since >= waitMs;
+
+        if (!isLast && this.blocked(workspaceId)) continue;
         const answer = await attempt();
-        const refused = noRoom(answer);
+        const refused = shortage(answer);
 
-        if (refused && Date.now() - since < this.env.ROOM_WAIT_MS) continue;
-        outcome = refused ? 'no_room' : 'room';
+        if (!refused || isLast) {
+          outcome = refused ?? 'room';
 
-        return answer;
+          return answer;
+        }
+
+        place.why = refused;
+        // It had left the line when the provider began to start it, and that came to nothing.
+        if (!this.line.includes(place)) this.line.push(place);
       }
     } finally {
-      this.line.splice(this.line.indexOf(place), 1);
-      this.changed(sessionId);
-      const waited = { chat: sessionId, sandbox: workspaceId, outcome, ms: Date.now() - since };
-      logEvent('Waited for room', waited, outcome === 'no_room' ? 'warn' : 'info');
+      this.leave(place);
+      const waited = { ...about, outcome, ms: Date.now() - place.since };
+      logEvent('Waited for room', waited, isShortage(outcome) ? 'warn' : 'info');
     }
   }
 }

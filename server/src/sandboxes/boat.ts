@@ -54,26 +54,23 @@ const Login = z.object({
 });
 const Address = z.object({ address: z.ipv4() });
 const Identity = z.object({ sshKey: z.string().min(1), certificate: z.string().min(1) });
-const Refused = z.object({ code: z.string() });
+const Refused = z.object({ code: z.string(), retryAfterSeconds: z.number().positive().optional() });
 
 /** Boat's own word for why it didn't do something. */
 class BoatError extends WorkspaceError {
   readonly code: string | undefined;
 
-  constructor(reason: WorkspaceError['reason'], status: number, code: string | undefined) {
-    super(reason, status);
+  constructor(reason: WorkspaceError['reason'], status: number, code: string | undefined, retryAfterMs?: number) {
+    super(reason, status, retryAfterMs);
     this.code = code;
   }
 }
 
-/** Boat did nothing, and asking again later may work: it is out of machines, or a limit is reached for now. */
-const TRY_LATER = [
+/** Boat did nothing, and asking again later may work. */
+const NO_STARTS = ['rate_limited', 'limit_reached'];
+const NO_MACHINE = [
   'no_ready_machine',
   'service_unavailable',
-  'rate_limited',
-  'limit_reached',
-  // It is still being put to sleep.
-  'sandbox_stopping',
   // For two minutes after a create that came to nothing, Boat takes a repeated one for the same. If it did make a
   // sandbox, the next try finds it by its label.
   'idempotency_in_progress',
@@ -83,10 +80,33 @@ const TRY_LATER = [
 function reasonFor(status: number, code: string | undefined): WorkspaceError['reason'] {
   if (code === undefined) return 'unavailable';
   if (code === 'not_found' || code === 'snapshot_data_expired') return 'expired';
-  if (TRY_LATER.includes(code)) return 'no_room';
+  if (NO_STARTS.includes(code)) return 'no_starts';
+  if (NO_MACHINE.includes(code)) return 'no_machine';
   if (status === 401 || code === 'snapshot_not_found') return 'configuration';
 
   return isRefusal(status) ? 'refused' : 'unavailable';
+}
+
+/** How long to leave Boat alone when it has no room and doesn't say. */
+const RETRY_AFTER_SECONDS = 5;
+
+/**
+ * The last starts of an hour or a day are kept for what a person asks for. Boat says how many are left only of the window
+ * with the fewest. After a start that is mostly the minute, with 11, so the others are named from about here on down.
+ */
+const RESERVED_STARTS = 10;
+
+/** Until when no more than those are left, as far as Boat has said. */
+let scarceUntil = 0;
+
+/** Reads what Boat says of the starts that are left, which only the answer to a start does. */
+function noteStarts(header: string | null) {
+  const [, window, left, seconds] = /"starts-(\w+)";r=(\d+);t=(\d+)/.exec(header ?? '') ?? [];
+
+  if (!window) return;
+  const isScarce = window !== 'minute' && Number(left) <= RESERVED_STARTS;
+  // Starts come back one by one, and each start tells again. So this is believed for an hour at most.
+  scarceUntil = isScarce ? Date.now() + Math.min(Number(seconds), 3600) * 1000 : 0;
 }
 
 type BoatKey = Pick<ProviderKeys, 'BOAT_API_KEY'>;
@@ -117,12 +137,14 @@ export async function ask(
     signal,
   });
 
+  noteStarts(response.headers.get('RateLimit'));
   const answer: unknown = await response.json().catch(() => undefined);
 
   if (response.ok) return answer;
-  const { code } = Refused.safeParse(answer).data ?? {};
+  const { code, retryAfterSeconds } = Refused.safeParse(answer).data ?? {};
+  const wait = Number(response.headers.get('Retry-After')) || retryAfterSeconds || RETRY_AFTER_SECONDS;
 
-  throw new BoatError(reasonFor(response.status, code), response.status, code);
+  throw new BoatError(reasonFor(response.status, code), response.status, code, wait * 1000);
 }
 
 export const pathOf = (sandboxId: string) => {
@@ -445,13 +467,23 @@ export const boat: Provider = {
     await closeTunnel(env, sandboxId, signal);
     // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
     const wanted = { ...START, keepFiles: true, ttlSeconds };
-    await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, signal, wanted);
+
+    for (;;) {
+      try {
+        return void (await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, signal, wanted));
+      } catch (error) {
+        if (!(error instanceof BoatError && error.code === 'sandbox_stopping')) throw error;
+        // It is still being put to sleep, which takes a moment and is no reason to wait in line.
+        await setTimeout(LOOK_MS, undefined, { signal });
+      }
+    }
   },
   async sleep(env, sandboxId, signal) {
     await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, signal, {});
     await closeTunnel(env, sandboxId, signal);
   },
   delete: remove,
+  hasSpareStart: () => Date.now() >= scarceUntil,
   open,
   started,
 };

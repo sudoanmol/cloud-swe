@@ -71,7 +71,7 @@ async function refusal(response: Response) {
   if (status === 401) return new WorkspaceError('configuration', status);
   const name = await errorName(response);
 
-  if (name === 'no_memory') return new WorkspaceError('no_room');
+  if (name === 'no_memory') return new WorkspaceError('no_memory');
   // 507 is no room on the disk.
   const refused = name !== undefined && ((status >= 400 && status < 500) || status === 507);
 

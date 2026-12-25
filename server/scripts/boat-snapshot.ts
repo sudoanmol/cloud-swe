@@ -9,7 +9,7 @@ import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 
 import { ask, erase, One, pathOf, readIdentity, START, untilReady } from '../src/sandboxes/boat.ts';
-import { WorkspaceError } from '../src/sandboxes/errors.ts';
+import { isShortage, WorkspaceError } from '../src/sandboxes/errors.ts';
 
 const env = z
   .object({
@@ -55,7 +55,7 @@ async function make() {
     try {
       return One.parse(await ask(env, 'POST', '/sandboxes', limit, wanted)).sandbox.id;
     } catch (error) {
-      if (!(error instanceof WorkspaceError) || error.reason !== 'no_room') throw error;
+      if (!(error instanceof WorkspaceError) || !isShortage(error.reason)) throw error;
       console.log('Boat has no machine now. Asking again in 20 seconds.');
       await setTimeout(20_000, undefined, { signal: limit });
     }
