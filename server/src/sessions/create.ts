@@ -75,9 +75,6 @@ function admitCreation(
 
     // Only a new session needs it: a retry or a replacement sandbox never depends on the environment still existing.
     if (environment && !hasEnvironment(db, environment)) return failure('unknown_environment');
-    const { template = env.WORKSPACE_TEMPLATES[0] } = request;
-
-    if (!env.WORKSPACE_TEMPLATES.includes(template)) return failure('unknown_template');
     const model = request.model ?? configuredModel(env.MODEL_ID);
 
     if (!fitsModel(model)) return failure('invalid_request');
@@ -90,7 +87,7 @@ function admitCreation(
     // One that could never have a sandbox is refused.
     if (provider && !configuredProviders(env).includes(provider)) return failure('sandbox_not_configured');
 
-    const intent = { request, template, model: { ...model, effort } };
+    const intent = { request, model: { ...model, effort } };
     const creation = newCreation(intent, ids?.sessionId ?? crypto.randomUUID(), ids?.workspaceId);
 
     writeCreation(db, creation, provider);
@@ -228,7 +225,7 @@ function allow(above: SessionStore, { hasOwnSandbox }: NewTask) {
   if (!hasOwnSandbox) allowSubagent(db, id);
 }
 
-/** What a subagent is created with: its parent's environment, template and base repository. */
+/** What a subagent is created with: its parent's environment and base repository. */
 function requestFor(above: SessionStore, { operationId, model }: NewTask): CreateSessionRequest {
   const { environment } = above.requireSession();
   const url = above.repos().baseUrl;
@@ -238,7 +235,6 @@ function requestFor(above: SessionStore, { operationId, model }: NewTask): Creat
 
   return {
     operationId,
-    template: from?.template,
     ...(environment && { environment }),
     ...(repo && { repo }),
     model: ModelChoice.parse(model()),

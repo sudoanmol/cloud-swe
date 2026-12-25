@@ -26,10 +26,8 @@ function creation(): SessionCreation {
   return SessionCreation.parse({
     request: {
       operationId: crypto.randomUUID(),
-      template: 'base',
       model: { provider: 'anthropic', id: 'configured-model' },
     },
-    template: 'base',
     model: { provider: 'anthropic', id: 'configured-model', effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),

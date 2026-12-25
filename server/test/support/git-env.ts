@@ -98,10 +98,9 @@ export async function gitServer(
 type Api = Awaited<ReturnType<typeof gitServer>>['api'];
 
 /** A new session whose sandbox is ready. */
-export async function createSession(api: Api, repo?: string, template = 'base', environment?: string) {
+export async function createSession(api: Api, repo?: string, environment?: string) {
   const request = {
     operationId: crypto.randomUUID(),
-    template,
     model,
     ...(environment && { environment }),
   };

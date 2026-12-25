@@ -1,6 +1,6 @@
 import { createPrivateKey } from 'node:crypto';
 
-import { ARCHIVE_RETENTION_DAYS, MODEL_IDS, TemplateName } from '@cloud-swe/protocol';
+import { ARCHIVE_RETENTION_DAYS, MODEL_IDS } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { MasterKey } from './db/vault.ts';
@@ -44,11 +44,6 @@ const Env = z.object({
   // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), `vm` is a server of our own (sandbox-host/), and
   // `docker` is the test double inside `bun run test`.
   WORKSPACE_BACKEND: z.enum(['boat', 'vm', 'docker']),
-  // Comma-separated template names sessions may request.
-  WORKSPACE_TEMPLATES: z
-    .string()
-    .transform((names) => names.split(',').map((name) => name.trim()))
-    .pipe(z.tuple([TemplateName], TemplateName)),
   // The default model for a session that names none. It runs at DEFAULT_EFFORT.
   MODEL_ID: z.enum(Object.values(MODEL_IDS).flat()).default('claude-opus-5-6'),
   // Each provider's key while no client has set one (account/credentials.ts).

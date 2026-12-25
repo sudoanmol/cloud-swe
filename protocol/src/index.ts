@@ -29,18 +29,11 @@ export * from './senders.ts';
 
 export * from './transcript.ts';
 
-// A sandbox template from the server's allowlist; never a sandbox ID or credential.
-export const TemplateName = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
-  .brand<'TemplateName'>();
-
 export const ApiErrorCode = z.enum([
   'unauthorized',
   'request_too_large',
   'invalid_request',
   'invalid_cursor',
-  'unknown_template',
   'unknown_environment',
   'environment_not_found',
   // ENVIRONMENT_LIMITS: too many environments, variables or network secrets.
@@ -307,10 +300,9 @@ export const Session = z.strictObject({
 // An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
 export const ARCHIVE_RETENTION_DAYS = 30;
 
-// Without a template the server uses its first one, without a model its configured one, and DEFAULT_EFFORT.
+// Without a model the server uses its configured one, and DEFAULT_EFFORT.
 export const CreateSessionRequest = z.strictObject({
   operationId: OperationId,
-  template: TemplateName.optional(),
   environment: EnvironmentName.optional(),
   repo: InitialRepo.optional(),
   model: ModelChoice.optional(),

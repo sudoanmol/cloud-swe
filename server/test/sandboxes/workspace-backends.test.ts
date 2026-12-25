@@ -12,7 +12,6 @@ const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
 const creation = SessionCreation.parse({
   request: { operationId: id },
-  template: 'cloud-swe',
   model: { provider: 'anthropic', id: 'configured-model', effort: 'high' },
   sessionId: id,
   workspaceId: id,

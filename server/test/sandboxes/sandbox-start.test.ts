@@ -143,7 +143,6 @@ test('the clone of a new chat starts once, before any of its tools', async () =>
   try {
     const created = await rig.api('/v1/sessions', {
       operationId: crypto.randomUUID(),
-      template: 'base',
       model,
       repo: { url: 'https://github.com/octo/app' },
     });

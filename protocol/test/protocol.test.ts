@@ -19,7 +19,6 @@ import {
   CreateSessionRequest,
   Entry,
   EntryId,
-  TemplateName,
   OperationReceipt,
   PageQuery,
   UpdateSessionRequest,
@@ -60,23 +59,15 @@ const session = {
 };
 
 test('creation rejects credentials and a client-chosen workspace', () => {
-  const request = { operationId: id, template: 'base', model: { provider: 'anthropic', id: 'claude-sonnet-5-6' } };
+  const request = { operationId: id, model: { provider: 'anthropic', id: 'claude-sonnet-5-6' } };
   assert.ok(CreateSessionRequest.safeParse(request).success);
 
   for (const extra of [{ token: 'secret' }, { workspaceId: id }]) {
     assert.equal(CreateSessionRequest.safeParse({ ...request, ...extra }).success, false);
   }
 
-  // The server fills in its default template and model.
+  // The server fills in its default model.
   assert.deepEqual(CreateSessionRequest.parse({ operationId: id }), { operationId: id });
-});
-
-test('clients name a template, never a sandbox or path', () => {
-  for (const template of ['', 'bx_23456789/', '../base', 'a'.repeat(65), 'has space']) {
-    assert.equal(TemplateName.safeParse(template).success, false);
-  }
-
-  assert.ok(TemplateName.safeParse('cloud-swe.v2').success);
 });
 
 test('a session shows its sandbox state, never the sandbox ID', () => {

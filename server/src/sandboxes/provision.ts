@@ -49,7 +49,7 @@ export const atCapacity = (
 ): boolean => !hasOwnLimits(provider) && runningCount(db, except) >= env.MAX_SANDBOXES;
 
 export const newCreation = (
-  intent: Pick<z.input<typeof SessionCreation>, 'request' | 'template' | 'model'>,
+  intent: Pick<z.input<typeof SessionCreation>, 'request' | 'model'>,
   sessionId: string,
   workspaceId: string = crypto.randomUUID(),
 ) =>

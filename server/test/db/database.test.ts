@@ -99,7 +99,6 @@ test('a missing or malformed setting stops the server by name, without its value
   for (const [name, value] of Object.entries({
     APP_URL: 'http://cloud-swe.test',
     GITHUB_APP_PRIVATE_KEY: 'not a PEM',
-    WORKSPACE_TEMPLATES: ',',
     MODEL_ID: 'gpt-1',
     MAX_SANDBOXES: 'four',
     ARCHIVE_RETENTION_DAYS: '-1',

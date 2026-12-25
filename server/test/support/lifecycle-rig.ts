@@ -129,7 +129,6 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   };
 
   let current: Settings = {
-    WORKSPACE_TEMPLATES: 'base,other',
     ...DOCKER,
     ANTHROPIC_API_KEY: 'fake-key',
     ...settings,
@@ -231,7 +230,6 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     createResponse: (operationId = crypto.randomUUID(), environment?: string, repo?: CreateSessionRequest['repo']) =>
       api('/v1/sessions', {
         operationId,
-        template: 'base',
         model,
         ...(environment && { environment }),
         ...(repo && { repo }),

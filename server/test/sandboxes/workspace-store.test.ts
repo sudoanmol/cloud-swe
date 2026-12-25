@@ -25,7 +25,7 @@ const HOUR = 3_600_000;
 function admitted(db: StateDb) {
   const model = { provider: 'anthropic', id: 'm', effort: 'high' } as const;
   const request = { operationId: crypto.randomUUID() };
-  const creation = newCreation({ request, template: 'base', model }, crypto.randomUUID());
+  const creation = newCreation({ request, model }, crypto.randomUUID());
   writeCreation(db, creation, 'docker');
 
   return creation;

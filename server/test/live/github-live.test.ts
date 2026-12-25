@@ -244,7 +244,7 @@ test(
       const saved = await api('/v1/environments/dev/network-secrets/ECHO_API_KEY', 'PUT', { value });
       assert.equal(saved.status, 200, await saved.text());
 
-      const session = await createSession(api, `https://github.com/${SLUG}`, undefined, 'dev');
+      const session = await createSession(api, `https://github.com/${SLUG}`, 'dev');
       workspace = session.workspace.id;
       suffix = branchSuffix(session.id);
       const branch = `cloud-swe/live-model-${suffix}`;

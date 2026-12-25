@@ -53,7 +53,6 @@ const copies: ReturnType<typeof newCreation>['workspaceId'][] = [];
 const newCreation = () =>
   SessionCreation.parse({
     request: { operationId: crypto.randomUUID() },
-    template: 'cloud-swe',
     model: { ...model, effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),

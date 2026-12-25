@@ -909,7 +909,6 @@ async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>
 
   const created = await rig.api('/v1/sessions', {
     operationId: crypto.randomUUID(),
-    template: 'base',
     model,
     repo: { url: 'https://github.com/octo/app' },
   });

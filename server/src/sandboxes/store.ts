@@ -1,12 +1,4 @@
-import {
-  ModelProvider,
-  OperationId,
-  SessionId,
-  TemplateName,
-  ThinkingEffort,
-  Timestamp,
-  WorkspaceId,
-} from '@cloud-swe/protocol';
+import { ModelProvider, OperationId, SessionId, ThinkingEffort, Timestamp, WorkspaceId } from '@cloud-swe/protocol';
 import { EnvironmentName } from '@cloud-swe/protocol/environments';
 import { BranchName } from '@cloud-swe/protocol/git';
 import { z } from 'zod';
@@ -32,13 +24,11 @@ export const SessionCreation = z.object({
   // What the client sent, so a retry with another body under the same operation ID is told apart.
   request: z.object({
     operationId: OperationId,
-    template: TemplateName.optional(),
     environment: EnvironmentName.optional(),
     repo: z.object({ url: z.string(), branch: BranchName.optional() }).optional(),
     model: RequestedModel.optional(),
   }),
-  // What the session got: the request's template, model and effort, or the server's defaults for those it left out.
-  template: TemplateName,
+  // What the session got: the request's model and effort, or the server's defaults for those it left out.
   model: GrantedModel,
   sessionId: SessionId,
   workspaceId: WorkspaceId,
@@ -102,7 +92,7 @@ export function readCreation(
   return row ? { creation: decode(SessionCreation, row.record), deleted: row.deleted_at !== null } : undefined;
 }
 
-/** The creation that made a session, whose template a replacement sandbox reuses. Undefined once it is deleted. */
+/** The creation that made a session. Undefined once it is deleted. */
 export function sessionCreation(db: StateDb, sessionId: string): SessionCreation | undefined {
   return db.record(
     SessionCreation,
