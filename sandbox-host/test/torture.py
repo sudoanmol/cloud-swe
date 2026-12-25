@@ -428,16 +428,18 @@ def secrets():
 
 SLEEP = ["numbered", "frozen", "written", "flushed", "recorded", "ended"]
 WAKE = ["recorded", "launched", "restored", "going on", "answered"]
+# In a VM, where its helper has this number.
+HELPER = "$(systemctl show --property=MainPID --value cswe-exec)"
 
 
-def crash_at(step, act):
+def crash_at(step, act, seconds=60):
     since = time.time()
     CRASH.write_text(step)
     try:
         act()
     except (Refused, OSError, urllib.error.URLError):
         pass
-    wait_for(f"a crash at {step}", lambda: not CRASH.exists())
+    wait_for(f"a crash at {step}", lambda: not CRASH.exists(), seconds)
     wait_for("the service", lambda: api("GET", "/health")["status"] == "ready")
     return since
 
@@ -472,6 +474,20 @@ def crashes(*only):
         if again:
             box.sh("python3 checker.py start", 300)
             boot = box.boot_id()
+    if "wake" in kinds:
+        # A wake that is given up after 90 seconds, because the helper is silent. When the new service looks, it answers again:
+        # its VM must be gone by then, because nothing keeps the image it read.
+        box.note()
+        box.begin(f"sudo sh -c \"kill -STOP {HELPER}; sleep 150; kill -CONT {HELPER}\"")
+        time.sleep(1)
+        box.pause()
+        crash_at("boot: recorded", box.work, 180)
+        box.work()
+        expect(box.boot_id() != boot, "a VM without its image was taken over")
+        box.check(ended=True)
+        say("crash at boot: recorded, after a wake that failed: booted from its disk, nothing twice")
+        box.sh("python3 checker.py start", 300)
+        boot = box.boot_id()
     # A crash while a crash is being settled.
     box.pause()
     crash_at("wake: restored", box.work)
@@ -537,8 +553,7 @@ def case_moments():
 
     # With a hung helper the service must stay quick for others, and this sandbox goes on after it.
     other = Sandbox(checked=False)
-    helper = "$(systemctl show --property=MainPID --value cswe-exec)"
-    box.begin(f"sudo sh -c \"kill -STOP {helper}; sleep 12; kill -CONT {helper}\"")
+    box.begin(f"sudo sh -c \"kill -STOP {HELPER}; sleep 12; kill -CONT {HELPER}\"")
     time.sleep(1)
     began = time.time()
     try:
@@ -554,9 +569,9 @@ def case_moments():
     time.sleep(12)
     box.work()
     box.check()
-    old = box.sh(f"echo {helper}")
+    old = box.sh(f"echo {HELPER}")
     box.begin(f"sudo kill -9 {old}")
-    wait_for("a new helper", lambda: answer(box, f"echo {helper}") not in (None, "0", old))
+    wait_for("a new helper", lambda: answer(box, f"echo {HELPER}") not in (None, "0", old))
     box.check()
     end = box.clearing()
     box.delete()

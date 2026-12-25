@@ -45,7 +45,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-24.
+  Last confirmed against the code on 2026-12-25.
 *)
 EXTENDS Naturals, FiniteSets
 
@@ -61,6 +61,7 @@ CONSTANTS
   SleeperWaits,     \* bug: making room waits for a sandbox somebody else holds
   StartsUncounted,  \* bug: making room doesn't count sandboxes that are starting
   LaunchUnproven,   \* bug: a start doesn't make sure that the old VM is gone, and a restart leaves it
+  ForgottenFirst,   \* bug: a start that boots after all forgets the image before it ends the VM that reads it
   UsedImageDeleted, \* bug: a restart deletes every image that isn't a sandbox's next one
   ParentFree,       \* bug: a copy doesn't hold its parent
   FrozenForgotten,  \* bug: a restart leaves a frozen VM as it is
@@ -80,6 +81,7 @@ VARIABLES
   vm,       \* none, loading (a process without a VM in it), frozen, running
   files,    \* the images on disk
   torn,     \* those that a power loss would ruin, or has
+  from,     \* the image its VM last loaded, which that VM reads for as long as it lives, 0 for none
   last,     \* the newest point
   passed,   \* the newest point its memory went on from, or that a boot from the disk left behind
   \* The service's own memory.
@@ -95,19 +97,19 @@ VARIABLES
   broken    \* the promises that a step broke
 
 db == <<st, next, used, working, light, gone>>
-server == <<vm, files, torn, last, passed>>
+server == <<vm, files, torn, from, last, passed>>
 service == <<pc, load, parent, room, victim, tried, asked>>
 vars == <<db, server, service, stops, calls, broken>>
 
 TypeOK ==
   /\ st \in [Boxes -> {"none", "creating", "starting", "running", "stopped", "deleting"}]
   /\ next \in [Boxes -> 0..Points] /\ used \in [Boxes -> 0..Points] /\ load \in [Boxes -> 0..Points]
-  /\ last \in [Boxes -> 0..Points] /\ passed \in [Boxes -> 0..Points]
+  /\ from \in [Boxes -> 0..Points] /\ last \in [Boxes -> 0..Points] /\ passed \in [Boxes -> 0..Points]
   /\ working \in [Boxes -> BOOLEAN] /\ asked \in [Boxes -> BOOLEAN]
   /\ vm \in [Boxes -> {"none", "loading", "frozen", "running"}]
   /\ files \in [Boxes -> SUBSET (1..Points)] /\ torn \in [Boxes -> SUBSET (1..Points)]
   /\ pc \in [Boxes -> {"idle", "recover", "freeze", "write", "flush", "record", "end", "tidy", "thaw",
-                       "queue", "make", "clone", "launch", "load", "go", "tell"}]
+                       "queue", "make", "clone", "giveup", "forget", "launch", "load", "go", "tell"}]
   /\ parent \in [Boxes -> Boxes \cup {None}]
   /\ room \in Boxes \cup {None} /\ victim \in Boxes \cup {None} /\ tried \in SUBSET Boxes
   /\ light \in [Boxes -> BOOLEAN] /\ gone \in [Boxes -> {"no", "begun", "answered"}]
@@ -119,7 +121,7 @@ Init ==
   /\ \E child \in Boxes : st = [b \in Boxes |-> IF b = child THEN "none" ELSE "running"]
   /\ vm = [b \in Boxes |-> IF st[b] = "none" THEN "none" ELSE "running"]
   /\ next = [b \in Boxes |-> 0] /\ used = [b \in Boxes |-> 0] /\ load = [b \in Boxes |-> 0]
-  /\ last = [b \in Boxes |-> 0] /\ passed = [b \in Boxes |-> 0]
+  /\ from = [b \in Boxes |-> 0] /\ last = [b \in Boxes |-> 0] /\ passed = [b \in Boxes |-> 0]
   /\ working = [b \in Boxes |-> FALSE] /\ asked = [b \in Boxes |-> FALSE]
   /\ files = [b \in Boxes |-> {}] /\ torn = [b \in Boxes |-> {}]
   /\ pc = [b \in Boxes |-> "idle"]
@@ -156,20 +158,20 @@ Freeze(b) ==
           /\ last' = [last EXCEPT ![b] = @ + 1]
           /\ Go(b, "write")
      ELSE Go(b, "idle") /\ UNCHANGED <<vm, last>>
-  /\ UNCHANGED <<db, files, torn, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<db, files, torn, from, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 Write(b) ==
   /\ pc[b] = "write"
   /\ files' = [files EXCEPT ![b] = @ \cup {last[b]}]
   /\ torn' = [torn EXCEPT ![b] = @ \cup {last[b]}]
   /\ Go(b, IF RecordUnflushed THEN "record" ELSE "flush")
-  /\ UNCHANGED <<db, vm, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<db, vm, from, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 Flush(b) ==
   /\ pc[b] = "flush"
   /\ torn' = [torn EXCEPT ![b] = @ \ {last[b]}]
   /\ Go(b, "record")
-  /\ UNCHANGED <<db, vm, files, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<db, vm, files, from, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 \* The disk is full, or the VM's process answers with an error.
 SleepFails(b) ==
@@ -192,20 +194,20 @@ Thaw(b) ==
   /\ pc[b] = "thaw"
   /\ IF vm[b] = "frozen" THEN Continue(b) ELSE UNCHANGED <<vm, passed, broken>>
   /\ Go(b, "tidy")
-  /\ UNCHANGED <<db, files, torn, last, load, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<db, files, torn, from, last, load, parent, room, victim, tried, asked, stops, calls>>
 
 \* It can't go on, so it is ended. Its files stay.
 ThawFails(b) ==
   /\ pc[b] = "thaw"
   /\ stops < Stops /\ stops' = stops + 1
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ st' = IF st[b] = "running" THEN [st EXCEPT ![b] = "stopped"] ELSE st
   /\ Go(b, "tidy")
   /\ UNCHANGED <<next, used, working, light, gone, files, torn, last, passed, load, parent, room, victim, tried, asked, broken, calls>>
 
 End(b) ==
   /\ pc[b] = "end"
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ Go(b, "tidy")
   /\ UNCHANGED <<db, files, torn, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
@@ -217,7 +219,7 @@ Tidy(b) ==
   /\ files' = [files EXCEPT ![b] = @ \cap Kept(b)]
   /\ torn' = [torn EXCEPT ![b] = @ \cap Kept(b)]
   /\ Go(b, "idle")
-  /\ UNCHANGED <<db, vm, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<db, vm, from, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 ----
 \* Resume and wake.
@@ -266,7 +268,7 @@ Queue(b) ==
   /\ UNCHANGED <<db, server, load, parent, victim, asked, stops, broken, calls>>
 
 \* A start counts until it ends, also when its sandbox is deleted meanwhile.
-Starts(b) == st[b] \in {"creating", "starting"} \/ pc[b] \in {"clone", "launch", "load", "go", "tell"}
+Starts(b) == st[b] \in {"creating", "starting"} \/ pc[b] \in {"clone", "giveup", "forget", "launch", "load", "go", "tell"}
 Taken == {b \in Boxes : (vm[b] # "none" /\ ~light[b]) \/ (~StartsUncounted /\ Starts(b))}
 
 \* insert() refuses a deleted ID in the statement that records the sandbox, and setStarting() one that isn't stopped.
@@ -347,12 +349,13 @@ Launch(b) ==
   /\ vm' = [vm EXCEPT ![b] = "loading"]
   /\ Break("OneVM", LaunchUnproven /\ vm[b] # "none")
   /\ Go(b, "load")
-  /\ UNCHANGED <<db, files, torn, last, passed, load, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<db, files, torn, from, last, passed, load, parent, room, victim, tried, asked, stops, calls>>
 
 \* From the image. The VM is frozen until it is told to go on.
 Load(b) ==
   /\ pc[b] = "load" /\ load[b] # 0
   /\ vm' = [vm EXCEPT ![b] = "frozen"]
+  /\ from' = [from EXCEPT ![b] = load[b]]
   /\ Break("ContinuesOnce", load[b] # last[b] \/ load[b] \notin files[b] \/ load[b] \in torn[b])
   /\ Go(b, "go")
   /\ UNCHANGED <<db, files, torn, last, passed, load, parent, room, victim, tried, asked, stops, calls>>
@@ -361,41 +364,58 @@ GoOn(b) ==
   /\ pc[b] = "go"
   /\ Continue(b)
   /\ Go(b, "tell")
-  /\ UNCHANGED <<db, files, torn, last, load, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<db, files, torn, from, last, load, parent, room, victim, tried, asked, stops, calls>>
 
 \* From the disk. What memory held is gone.
 Boot(b) ==
   /\ pc[b] = "load" /\ load[b] = 0
   /\ vm' = [vm EXCEPT ![b] = "running"]
+  /\ from' = [from EXCEPT ![b] = 0]
   /\ passed' = [passed EXCEPT ![b] = last[b]]
   /\ Go(b, "tell")
   /\ UNCHANGED <<db, files, torn, last, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 \* The image can't be loaded, or the VM doesn't go on: start again, from the disk.
 LoadFails(b) ==
-  /\ pc[b] \in {"load", "go"} /\ load[b] # 0
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ (pc[b] = "load" /\ load[b] # 0) \/ pc[b] = "go"
+  /\ Go(b, IF ForgottenFirst THEN "forget" ELSE "giveup")
+  /\ UNCHANGED <<db, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
+
+\* The VM may still be there, and may still go on.
+GiveUp(b) ==
+  /\ pc[b] = "giveup"
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
+  /\ Go(b, IF ForgottenFirst THEN "launch" ELSE "forget")
+  /\ UNCHANGED <<db, files, torn, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+
+\* setBooted()
+ForgetImage(b) ==
+  /\ pc[b] = "forget"
+  /\ used' = [used EXCEPT ![b] = 0]
   /\ load' = [load EXCEPT ![b] = 0]
-  /\ Go(b, "launch")
-  /\ UNCHANGED <<db, files, torn, last, passed, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ Go(b, IF ForgottenFirst THEN "giveup" ELSE "launch")
+  /\ UNCHANGED <<st, next, working, light, gone, server, parent, room, victim, tried, asked, stops, broken, calls>>
 
 \* restart(): not from the disk either. It is ended, and stays stopped for another try.
 StartFails(b) ==
   /\ pc[b] = "load" /\ load[b] = 0
   /\ stops < Stops /\ stops' = stops + 1
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ st' = IF st[b] = "starting" THEN [st EXCEPT ![b] = "stopped"] ELSE st
   /\ asked' = [asked EXCEPT ![b] = FALSE]
   /\ Go(b, IF ImagesLeft THEN "idle" ELSE "tidy")
   /\ UNCHANGED <<next, used, working, light, gone, files, torn, last, passed, load, parent, room, victim, tried, broken, calls>>
 
+\* started() tidies first.
 Tell(b) ==
   /\ pc[b] = "tell"
+  /\ files' = [files EXCEPT ![b] = @ \cap Kept(b)]
+  /\ torn' = [torn EXCEPT ![b] = @ \cap Kept(b)]
   /\ IF st[b] = "starting" THEN st' = [st EXCEPT ![b] = "running"] ELSE UNCHANGED st
   /\ next' = [next EXCEPT ![b] = 0]
   /\ asked' = [asked EXCEPT ![b] = FALSE]
   /\ Go(b, "idle")
-  /\ UNCHANGED <<used, working, light, gone, server, load, parent, room, victim, tried, stops, broken, calls>>
+  /\ UNCHANGED <<used, working, light, gone, vm, from, last, passed, load, parent, room, victim, tried, stops, broken, calls>>
 
 ----
 \* What else happens.
@@ -404,7 +424,7 @@ Tell(b) ==
 Dies(b) ==
   /\ vm[b] = "running" /\ pc[b] = "idle"
   /\ stops < Stops /\ stops' = stops + 1
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ UNCHANGED <<db, files, torn, last, passed, service, broken, calls>>
 
 Noticed(b) ==
@@ -442,7 +462,7 @@ FinishDelete(b) ==
   /\ next' = [next EXCEPT ![b] = 0] /\ used' = [used EXCEPT ![b] = 0]
   /\ working' = [working EXCEPT ![b] = FALSE]
   /\ asked' = [asked EXCEPT ![b] = FALSE]
-  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ files' = [files EXCEPT ![b] = {}] /\ torn' = [torn EXCEPT ![b] = {}]
   /\ UNCHANGED <<light, gone, last, passed, pc, load, parent, room, victim, tried, stops, broken, calls>>
 
@@ -458,10 +478,10 @@ Forget ==
   /\ asked' = [b \in Boxes |-> FALSE]
   /\ UNCHANGED <<db, last, passed, broken, calls>>
 
-Crash == Forget /\ UNCHANGED <<vm, files, torn>>
+Crash == Forget /\ UNCHANGED <<vm, from, files, torn>>
 
 \* Torn images stay torn: `files` can't tell.
-PowerLoss == Forget /\ vm' = [b \in Boxes |-> "none"] /\ UNCHANGED <<files, torn>>
+PowerLoss == Forget /\ vm' = [b \in Boxes |-> "none"] /\ from' = [b \in Boxes |-> 0] /\ UNCHANGED <<files, torn>>
 
 Recover(b) ==
   /\ pc[b] = "recover"
@@ -484,9 +504,8 @@ Recover(b) ==
         /\ Go(b, IF vm[b] = "frozen" THEN "go" ELSE "tell")
         /\ UNCHANGED <<st, next, vm, passed, broken>>
      \/ /\ st[b] = "starting" /\ vm[b] \in {"none", "loading"}
-        /\ vm' = [vm EXCEPT ![b] = "none"]
-        /\ Go(b, "launch")
-        /\ UNCHANGED <<st, next, passed, broken>>
+        /\ Go(b, IF RecordLate THEN "launch" ELSE IF ForgottenFirst THEN "forget" ELSE "giveup")
+        /\ UNCHANGED <<st, next, vm, passed, broken>>
      \/ \* Half a copy is worth nothing, and nobody heard of it.
         /\ st[b] = "creating"
         /\ st' = [st EXCEPT ![b] = "deleting"] /\ Go(b, "idle")
@@ -495,14 +514,14 @@ Recover(b) ==
         /\ Go(b, "idle")
         /\ UNCHANGED <<st, next, vm, passed, broken>>
   /\ load' = [load EXCEPT ![b] = IF RecordLate /\ st[b] = "starting" THEN next[b] ELSE 0]
-  /\ UNCHANGED <<used, working, light, gone, files, torn, last, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<used, working, light, gone, files, torn, from, last, parent, room, victim, tried, asked, stops, calls>>
 
 ----
 \* What the service does by itself once it can.
 Work(b) ==
   \/ Freeze(b) \/ Write(b) \/ Flush(b) \/ Record(b) \/ Thaw(b) \/ End(b) \/ Tidy(b)
   \/ Serve(b) \/ Queue(b) \/ Admit(b) \/ PickHeld(b) \/ Slept(b) \/ Refuse(b) \/ (\E v \in Boxes : Pick(b, v))
-  \/ Clone(b) \/ Launch(b) \/ Load(b) \/ GoOn(b) \/ Boot(b) \/ Tell(b)
+  \/ Clone(b) \/ GiveUp(b) \/ ForgetImage(b) \/ Launch(b) \/ Load(b) \/ GoOn(b) \/ Boot(b) \/ Tell(b)
   \/ Noticed(b) \/ DeleteLooks(b) \/ FinishDelete(b) \/ Recover(b)
 
 Next ==
@@ -521,7 +540,7 @@ OneVM == "OneVM" \notin broken
 WorkingStaysAwake == "WorkingStaysAwake" \notin broken
 ParentAwake == "ParentAwake" \notin broken
 Fits == Cardinality({b \in Boxes : vm[b] # "none" /\ ~light[b]}) <= Cap
-ImageKept == \A b \in Boxes : vm[b] \in {"frozen", "running"} /\ used[b] # 0 => used[b] \in files[b]
+ImageKept == \A b \in Boxes : vm[b] \in {"frozen", "running"} /\ from[b] # 0 => from[b] \in files[b]
 
 Deleted == \A b \in Boxes : gone[b] = "answered" => st[b] \in {"none", "deleting"}
 NothingLeft == \A b \in Boxes : pc[b] = "idle" /\ st[b] = "stopped" => files[b] \subseteq {next[b]}

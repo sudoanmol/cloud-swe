@@ -370,9 +370,14 @@ func (h *host) start(b *box, r record) error {
 	if err != nil {
 		return err
 	}
+	// A VM that didn't go on may still read its image, which nothing keeps once the record says that none is used.
+	if err := p.stopUnit(ctx); err != nil {
+		return err
+	}
 	if err := h.store.setBooted(r.id, string(vm)); err != nil {
 		return err
 	}
+	at("boot: recorded")
 	if err := h.boot(ctx, b, p, r, vm); err != nil {
 		return err
 	}

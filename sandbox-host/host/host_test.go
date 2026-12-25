@@ -268,13 +268,19 @@ func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	s, p := testServer(t)
 	h := s.host.Load()
 	must(t, os.MkdirAll(p.image(1), 0o700))
-	r, err := h.store.get(first)
+	_, err := h.store.setAsleep(first, 1, "another kernel", 0, asked, time.Now())
+	must(t, err)
+	r, err := h.store.setStarting(first, time.Now())
 	must(t, err)
 	if err := h.restart(h.box(first), r); err == nil {
 		t.Error("it started")
 	}
 	if _, err := os.Stat(p.image(1)); err != nil {
 		t.Errorf("its VM couldn't be ended, and the image is gone: %v", err)
+	}
+	// A restart keeps the image that the record names.
+	if now, err := h.store.get(first); err != nil || now.usedImage != 1 {
+		t.Errorf("its VM couldn't be ended, and the record says that it uses image %d: %v", now.usedImage, err)
 	}
 
 	// The slot has another VM by now, and this one's end says nothing about it.
