@@ -65,7 +65,8 @@ export const worktreeScript = (paths: Paths) => {
     // Also when the command is stopped. That kills its process group after 2 seconds, so the removal has a group of its own.
     `trap ${quote(`setsid -w sh -c ${quote(removal(paths))} >/dev/null 2>&1`)} EXIT`,
     "trap 'exit 143' TERM",
-    `git worktree add -q --no-checkout -b ${branch} ${path} HEAD`,
+    // Tracking a branch would write the clone's settings, which fails while somebody else does.
+    `git worktree add -q --no-checkout --no-track -b ${branch} ${path} HEAD`,
     // Here too a file may be gone. Any other error is one.
     `{ find . -mindepth 1 -maxdepth 1 ! -name .git -print0 | LC_ALL=C xargs -0r cp -a --reflink=auto -t ${path} 2>&1 || [ $? = 123 ]; } |`,
     "  { ! grep -v 'No such file or directory'; }",

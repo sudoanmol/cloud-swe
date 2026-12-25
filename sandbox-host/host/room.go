@@ -191,7 +191,9 @@ func (h *host) falling(records []record) <-chan struct{} {
 // idle returns the sandboxes that may sleep to make room, longest idle first.
 func (h *host) idle(records []record, but map[string]bool) []record {
 	now := time.Now()
-	records = slices.DeleteFunc(slices.Clone(records), func(r record) bool { return but[r.id] || !r.maySleep(forRoom, now) })
+	records = slices.DeleteFunc(slices.Clone(records), func(r record) bool {
+		return but[r.id] || !r.maySleep(forRoom, now) || h.box(r.id).sleepsLater(now)
+	})
 	slices.SortFunc(records, func(a, b record) int { return a.activeAt.Compare(b.activeAt) })
 	return records
 }
@@ -247,9 +249,11 @@ func (p place) cgroup(file string) string { return filepath.Join(cgroups, p.unit
 func (p place) hasVM() bool { return exists(p.cgroup("")) }
 
 // memoryStat reads what the VM's process has, by the kernel's names.
-func (p place) memoryStat() map[string]int64 {
+func (p place) memoryStat() map[string]int64 { return memoryStat(p.cgroup("")) }
+
+func memoryStat(cgroup string) map[string]int64 {
 	found := map[string]int64{}
-	content, _ := os.ReadFile(p.cgroup("memory.stat"))
+	content, _ := os.ReadFile(filepath.Join(cgroup, "memory.stat"))
 	for line := range strings.Lines(string(content)) {
 		var name string
 		var bytes int64
@@ -258,16 +262,25 @@ func (p place) memoryStat() map[string]int64 {
 		}
 	}
 	var swapped int64
-	content, _ = os.ReadFile(p.cgroup("memory.swap.current"))
+	content, _ = os.ReadFile(filepath.Join(cgroup, "memory.swap.current"))
 	_, _ = fmt.Sscan(string(content), &swapped)
 	found["swapped"] = swapped
 	return found
 }
 
 // uses is the memory that only the VM's end would give back.
-func (p place) uses() int64 {
-	stat := p.memoryStat()
-	return stat["anon"] + stat["shmem"] + stat["swapped"]
+func (p place) uses() int64 { return uses(p.memoryStat()) }
+
+// What is in swap and in memory counts once.
+func uses(stat map[string]int64) int64 {
+	return stat["anon"] + stat["shmem"] + stat["swapped"] - stat["swapcached"]
+}
+
+// waitedForMemory is the share of the last 10 seconds, in percent, in which something in a sandbox's VM waited for memory.
+func waitedForMemory() (percent float64) {
+	content, _ := os.ReadFile(filepath.Join(cgroups, "memory.pressure"))
+	_, _ = fmt.Sscanf(string(content), "some avg10=%f", &percent)
+	return percent
 }
 
 // setVictim says whether this VM should be the first to die when memory runs out completely.
