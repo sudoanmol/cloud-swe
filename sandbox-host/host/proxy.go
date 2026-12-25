@@ -84,14 +84,14 @@ func (queue) Close() error                { return nil }
 func (queue) Addr() net.Addr              { return &net.TCPAddr{} }
 
 // take handles a connection of this sandbox when its host has a rule. Otherwise it gives the connection back, as if
-// nothing was read. It returns nil when there is nothing left to do.
-func (x *proxy) take(id string, conn net.Conn) *sandboxConn {
+// nothing was read. It returns nil when there is nothing left to do. What it does for the connection ends with ctx.
+func (x *proxy) take(ctx context.Context, id string, conn net.Conn) *sandboxConn {
 	if !x.book.arrive(id) {
 		conn.Close()
 		return nil
 	}
 	host, whole := peek(conn)
-	open, end := context.WithCancel(context.Background())
+	open, end := context.WithCancel(ctx)
 	s := &sandboxConn{Conn: whole, book: x.book, id: id, host: host, open: open, end: end}
 	if x.book.open(id, host, s) {
 		x.ruled <- s
@@ -107,7 +107,7 @@ func (x *proxy) route(conn *net.TCPConn) {
 		conn.Close()
 		return
 	}
-	s := x.take(id, conn)
+	s := x.take(context.Background(), id, conn)
 	if s == nil {
 		return
 	}

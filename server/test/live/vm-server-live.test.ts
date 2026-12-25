@@ -418,7 +418,9 @@ test(
     const other = await it.delegate('Another', 'sandbox');
     assert.deepEqual(await it.sandboxes(), before);
     assert.equal(other.workspace.id, it.sandboxId);
-    assert.equal(await it.sh('cat node_modules/package untracked', other.id), 'installed\ndraft');
+    // Its commands start in the worktree.
+    const { output } = await it.use('bash', { command: 'cat node_modules/package untracked' }, other.id);
+    assert.equal(output, 'installed\ndraft\n');
   },
 );
 

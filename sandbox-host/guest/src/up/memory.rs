@@ -33,7 +33,7 @@ pub fn allow_swap() {
 }
 
 /// Boat writes every swap file anew at each start, so one that was always there would keep the disk busy for seconds. This
-/// one comes only when most of Boat's is used, and lies where nothing stays after a stop.
+/// one comes once a quarter of Boat's is used, and lies where nothing stays after a stop.
 pub fn add_swap_when_needed() {
     while free_swap_kb().is_none_or(|free| free > LITTLE_LEFT_KB) {
         sleep(Duration::from_millis(500));

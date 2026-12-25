@@ -1,9 +1,11 @@
 package main
 
 import (
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sync"
 
 	"golang.org/x/net/http/httpguts"
@@ -85,6 +87,13 @@ func (b *ruleBook) find(sandbox, host string) map[string]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.rules[sandbox][host]
+}
+
+// hosts are those that have a rule, in order.
+func (b *ruleBook) hosts(sandbox string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Sorted(maps.Keys(b.rules[sandbox]))
 }
 
 // add changes what a sandbox has open, up for 1 and down for -1. The caller holds the lock.
