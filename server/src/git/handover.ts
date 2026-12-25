@@ -136,9 +136,11 @@ export async function packBase(host: ToolHost, signal: AbortSignal): Promise<Bas
  * What a subagent that begins at this chat's last commit doesn't have, in words for the agent. Undefined when that is
  * nothing. It only looks: the agent may be using Git right now, so not even the index changes.
  */
-export async function leftOut(host: ToolHost, signal: AbortSignal): Promise<string | undefined> {
+export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<string | undefined> {
   const { baseUrl, repos } = host.store.repos();
   const path = repos.find(({ url }) => url === baseUrl)?.path ?? '';
+  // The subagent is made, and its parent waits: after a restart the sandbox may have to be woken, or be out of reach.
+  const signal = within(stopped);
 
   try {
     const sandbox = await toolWorkspace(host, signal);
@@ -164,7 +166,7 @@ export async function leftOut(host: ToolHost, signal: AbortSignal): Promise<stri
 
     return paths ? `It began at your last commit, so these changes of yours aren't there: ${paths}.` : undefined;
   } catch (error) {
-    signal.throwIfAborted();
+    stopped.throwIfAborted();
     logFault('Uncommitted changes not listed', error, { chat: host.store.id });
 
     return "It began at your last commit. Whether you have changes that aren't committed, and so aren't there, could not be checked.";
