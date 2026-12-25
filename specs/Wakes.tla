@@ -15,8 +15,8 @@
     StopsIt      a command that is to stop does stop, also one that hangs
     ReportKnows  the report to the parent is written after the agent heard of the end it was promised
     SteerRead    a message sent into the run is read, also while a call waits for a command that hangs
-    Settles      the agent hears of an end it was promised, unless someone stopped the command or it was let go, and
-                 the report is written, also when the command hangs
+    Settles      the agent hears of an end it was promised, unless someone stopped the command or the agent was told
+                 that it isn't woken for it again, and the report is written, also when the command hangs
 
   Code it stands for:
     server/src/commands/run.ts           runCommand: the wait
@@ -47,7 +47,8 @@
   WaitIgnoresSteer lets a call wait on after a message from the person. GiveUpForgets ends a run whose model gives no
   answer without a look at the report. ReadDropsWake takes a promised wake back when a call reads that the command
   still runs. ResumeForgetsStop leaves a command alone after a restart that was to stop before it. LetGoInSilence
-  stops watching a command without a word to the agent.
+  stops watching a command without a word to the agent. ReadDropsLast has a call that reads that the command still runs
+  take back that word too.
 
   Left out: silence and a deleted sandbox, which are ends like any other for the chat that finds them. One found by
   another chat in the same sandbox wakes this one too (sessions/workspace-ready.ts, shared-sandbox.test.ts); how a command is stopped (Commands.tla); a
@@ -65,7 +66,7 @@ CONSTANTS
   MaxCrashes,
   HandoverApart, HandoverForgets, EndApart, ReadLeavesMessage, TellsWhileRead, StopLeavesWake, ReportsTooSoon,
   ResumeForgets, WaitIgnoresSteer, GiveUpForgets, ReadDropsWake, ResumeForgetsStop,
-  LetGoInSilence
+  LetGoInSilence, ReadDropsLast
 
 VARIABLES
   proc,      \* the process: never, running, done
@@ -74,7 +75,7 @@ VARIABLES
   back,      \* the background command: none, open, ended
   owed,      \* the agent is to be woken
   promised,  \* it was told so
-  message,   \* the message on its way: none, still (it runs after half an hour), end
+  message,   \* the message on its way: none, still (it runs after half an hour), last (so does it when it is let go), end
   untold,    \* EndApart: the end is marked and its message not written, in memory
   busy,      \* the chat has a run
   call,      \* its open call: none, bash, read, ended (read, with the end in memory)
@@ -190,8 +191,8 @@ Remind ==
 \* that a run ends and the report is written.
 LetGo ==
   /\ job /\ owed /\ back = "open" /\ reminded
-  /\ owed' = FALSE /\ promised' = FALSE /\ message' = IF LetGoInSilence THEN "none" ELSE "still"
-  /\ UNCHANGED <<proc, starts, record, back, untold, busy, call, job, heard, dropped, stopping, person, report, early,
+  /\ owed' = FALSE /\ message' = IF LetGoInSilence THEN "none" ELSE "last"
+  /\ UNCHANGED <<proc, starts, record, back, promised, untold, busy, call, job, heard, dropped, stopping, person, report, early,
                  reminded, crashes, steer, hangs, asked, sending>>
 
 \* bash_output. Reading an end again later is the agent's own wish.
@@ -216,10 +217,11 @@ ReadReturns ==
   /\ UNCHANGED <<proc, starts, record, back, owed, promised, message, untold, busy, job, dropped, stopping, person,
                  report, early, reminded, crashes, steer, hangs, asked, sending>>
 
-\* It still runs, which the agent now knows.
+\* It still runs, which the agent now knows. It doesn't know that it was let go meanwhile.
 ReadsOn ==
   /\ Awake /\ call = "read" /\ back = "open"
-  /\ call' = "none" /\ message' = "none" /\ owed' = (owed /\ ~ReadDropsWake)
+  /\ call' = "none" /\ owed' = (owed /\ ~ReadDropsWake)
+  /\ message' = IF message = "last" /\ ~ReadDropsLast THEN message ELSE "none"
   /\ UNCHANGED <<proc, starts, record, back, promised, untold, busy, job, heard, dropped, stopping, person,
                  report, early, reminded, crashes, steer, hangs, asked, sending>>
 
@@ -238,7 +240,8 @@ Admit ==
   /\ call \in {"read", "ended"} => TellsWhileRead
   /\ message' = "none" /\ busy' = TRUE
   /\ heard' = IF message = "end" THEN heard + 1 ELSE heard
-  /\ UNCHANGED <<proc, starts, record, back, owed, promised, untold, call, job, dropped, stopping, person, report,
+  /\ promised' = (promised /\ message # "last")
+  /\ UNCHANGED <<proc, starts, record, back, owed, untold, call, job, dropped, stopping, person, report,
                  early, reminded, crashes, steer, hangs, asked, sending>>
 
 Writes(told) ==
@@ -335,7 +338,7 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK ==
   /\ proc \in {"never", "running", "done"} /\ record \in {"none", "open", "handed", "ended"}
-  /\ back \in {"none", "open", "ended"} /\ message \in {"none", "still", "end"}
+  /\ back \in {"none", "open", "ended"} /\ message \in {"none", "still", "last", "end"}
   /\ call \in {"none", "bash", "handed", "read", "ended"} /\ person \in {"watching", "stopped", "wrote"}
 
 StartsOnce == starts <= 1

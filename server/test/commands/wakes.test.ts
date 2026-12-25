@@ -148,8 +148,11 @@ test('a command that still runs after a day is let go, which the agent is told o
   const id = remindedOut(rig);
   const { startedAt, ...row } = rig.read(id);
   saveBackground(rig.store, { ...row, startedAt: new Date(Date.parse(startedAt) - 24 * 3_600_000).toISOString() });
+  const shown = rig.read(id);
 
   assert.equal(rig.reminds(id), true);
+  // Also when a call that began before answers that the command still runs.
+  heard(rig.host, shown);
   assert.match(rig.arrived()[0]?.said.after ?? '', /You are not woken for it again/);
   rig.deliver();
   rig.step();

@@ -120,10 +120,10 @@ export function heard(host: Clock & Pick<ToolHost, 'store'>, shown: Row) {
   store.transaction(() => {
     const row = readBackground(store, shown.id);
 
-    // It has ended since: the message on its way says something new.
-    if (isOpenRow(shown) && !(row && isOpenRow(row))) return;
+    // It has ended or was let go since: the message on its way says something new.
+    if (isOpenRow(shown) && !row?.wakeAt) return;
     unwake(store.db, store.id, shown.id);
-    if (row && row.wakeAt !== null) saveBackground(store, { ...row, wakeAt: nextWake(host) });
+    if (row?.wakeAt) saveBackground(store, { ...row, wakeAt: nextWake(host) });
   });
 }
 
