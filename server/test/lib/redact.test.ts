@@ -55,6 +55,11 @@ test('keys of known formats are taken out, whoever they belong to', () => {
     `ghs_123456_eyJ${letters(20)}.${letters(30)}.${letters(20)}`,
     `github_pat_${letters(60)}`,
     `AKIA${'A1'.repeat(8)}`,
+    `sk_live_${letters(24)}`,
+    `pk_test_${letters(24)}`,
+    `hf_${letters(34)}`,
+    `npm_${letters(36)}`,
+    `xoxb-${letters(24)}`,
     `e2b_${'0a'.repeat(20)}`,
     `eyJ${letters(20)}.${letters(30)}.${letters(20)}`,
     `${edge('BEGIN', 'PRIVATE')}\n${letters(64)}\n${edge('END', 'PRIVATE')}`,
@@ -74,9 +79,19 @@ test('the value after a word that announces a secret is taken out, and ordinary 
   );
   assert.equal(redactSecrets('Authorization: Bearer abcdefghijkl123'), 'Authorization: Bearer [redacted]');
 
+  for (const name of ['STRIPE_SECRET_KEY', 'SECRET_KEY_BASE', 'ENCRYPTION_KEY', 'jwt_signing_key', 'TOKEN_SECRET'])
+    assert.equal(redactSecrets(`${name}=hunter2hunter2`), `${name}=[redacted]`);
+
+  assert.equal(
+    redactSecrets('DATABASE_URL=postgres://admin:hunter2@db.test:5432/app'),
+    'DATABASE_URL=postgres://admin:[redacted]@db.test:5432/app',
+  );
+
   for (const text of [
     'export TOKEN=$OTHER_TOKEN',
-    'max_tokens: 8000, input_tokens: 123456',
+    'max_tokens: 8000, input_tokens: 123456, token_count: 123456',
+    'postgres://admin:$PASSWORD@db.test, http://localhost:3000/a@b, https://github.com/@octo',
+    'primary_key: customer_id, keyboard: qwertyuiop',
     'The token was refused; ask for a new password.',
   ])
     assert.equal(redactSecrets(text), text);
