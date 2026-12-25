@@ -4,7 +4,7 @@ import { SessionId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
-import { syncSandbox } from '../environments/sync.ts';
+import { envFilePath, syncSandbox } from '../environments/sync.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { ownSubagent } from '../harness/orchestrator.ts';
 import { SessionStore, type StoredRepo, WORKER } from '../harness/session-store.ts';
@@ -53,9 +53,9 @@ const within = (signal: AbortSignal | undefined) =>
 
 /**
  * Packs the newest commit of the clone at `path`, or of the branch a subagent began on when that one has nothing new.
- * Only what came since it began counts as new. It leaves out what the other side is sure to have: GitHub's default
- * branch, and the commit the subagent began at. Another branch may be deleted at GitHub at any time. Undefined without a
- * clone or a commit.
+ * Only what came since it began counts as new, but the bundle has everything that GitHub's default branch doesn't: the
+ * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. Undefined
+ * without a clone or a commit.
  */
 async function pack(
   sandbox: Sandbox,
@@ -72,10 +72,10 @@ async function pack(
     // The agent may be using Git right now, which a lock of ours would stop.
     'export GIT_OPTIONAL_LOCKS=0',
     'set -- $(git rev-parse -q --verify origin/HEAD)',
-    ...(began ? [`git cat-file -e ${quote(began)} 2>/dev/null && set -- "$@" ${quote(began)}`] : []),
+    ...(began ? [`began=$(git rev-parse -q --verify ${quote(`${began}^{commit}`)})`] : []),
     `for name in ${refs.map(quote).join(' ')}; do`,
     '  found=$(git rev-parse -q --verify "$name^{commit}") || continue',
-    `  count=$(git rev-list --count "$found" --not "$@" ${old}) || exit 1`,
+    `  count=$(git rev-list --count "$found" --not "$@" $began ${old}) || exit 1`,
     '  commit=$found ref=$name',
     '  [ "$count" = 0 ] || break',
     'done',
@@ -84,7 +84,7 @@ async function pack(
     `  mkdir -p ${quote(posix.dirname(file))} && git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1`,
     `  [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ] || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
-    `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" ${old}) || exit 1`,
+    `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" $began ${old}) || exit 1`,
     'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
   ];
 
@@ -102,7 +102,7 @@ async function pack(
 
   const [, commit, ref, count, elsewhere, changed] = PACKED.exec(answer) ?? [];
 
-  if (!commit || !ref) return undefined;
+  if (!commit || !ref || !refs.includes(ref)) return undefined;
   const packed = { commit, ref, bundle: undefined, elsewhere: Number(elsewhere), isPartial: changed !== '0' };
 
   if (count === '0') return packed;
@@ -173,7 +173,8 @@ export async function leftOut(host: ToolHost, signal: AbortSignal): Promise<stri
 
 /**
  * Puts the clone at `path` in a copy of its parent's sandbox on the subagent's own branch, whatever Git was in the middle
- * of there, at the last commit. Ignored files and the other clones stay as they are. Returns what the subagent begins with.
+ * of there, at the last commit. Ignored files and the other clones stay as they are, and the parent's variables go: they
+ * may hold a GitHub token that can push. Returns what the subagent begins with.
  */
 export async function startInCopy(
   sandbox: Sandbox,
@@ -181,9 +182,12 @@ export async function startInCopy(
 ): Promise<Base> {
   const home = await sandbox.root();
 
+  const envFile = await envFilePath(sandbox);
+
   const script = [
     'set -euo pipefail',
     IN_COPY,
+    `rm -f ${quote(envFile)} ${quote(`${envFile}.next`)}`,
     // Of the Git commands that ran in the original. In a linked worktree the branches are in the folder of the main one.
     `for repository in ${[path, ...others].map((one) => quote(posix.join(home, one))).join(' ')}; do`,
     '  git_dir=$(git -C "$repository" rev-parse --absolute-git-dir 2>/dev/null) || continue',

@@ -167,6 +167,8 @@ class NoSandbox extends Error {
   override readonly name = 'NoSandbox';
 }
 
+const noMore = (env: Env) => new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
+
 const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
 
 /**
@@ -307,13 +309,15 @@ async function ownGround(
   if (copiesAt) return copyFor(services, above, task, clone.path);
 
   // Before the parent's sandbox is woken for it. The admission looks again.
-  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND)))
-    throw new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
+  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND))) throw noMore(env);
 
   return { base: await packBase() };
 }
 
-/** Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. */
+/**
+ * Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. Throws
+ * `NoSandbox` when another chat took the last sandbox meanwhile.
+ */
 async function begin(
   services: Services,
   above: SessionStore,
@@ -321,7 +325,7 @@ async function begin(
   ground: Ground,
   { dropWorktree }: Pick<Prepare, 'dropWorktree'>,
 ): Promise<Result<Delegated>> {
-  const { db, workspaces, sessions } = services;
+  const { db, env, workspaces, sessions } = services;
   const { copy, worktree } = ground;
   let admitted: Result<Admitted> | undefined;
 
@@ -333,7 +337,10 @@ async function begin(
     if (worktree && !admitted?.ok) await dropWorktree(worktree);
   }
 
-  return admitted.ok ? launch(sessions, admitted.value.creation) : admitted;
+  if (admitted.ok) return launch(sessions, admitted.value.creation);
+  if (admitted.code === 'sandbox_limit_reached') throw noMore(env);
+
+  return admitted;
 }
 
 /** What a parent is told of a subagent that works in a worktree because there was no sandbox for it. */

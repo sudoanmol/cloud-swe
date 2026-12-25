@@ -6,9 +6,10 @@ import { ListSessionsResponse } from '@cloud-swe/protocol';
 
 import { GITHUB_TOKEN_MARGIN_MS } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
-import { createSession, getSession, gitServer } from '../support/git-env.ts';
+import { createSession, getSession, gitServer, send, settled } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
-import { waitFor } from '../support/rig.ts';
+import { toolResults } from '../support/provider-request.ts';
+import { call, type Call, waitFor } from '../support/rig.ts';
 import { sandboxFetch, sandboxFile, sandboxRun, wakeSandbox } from '../support/sandbox-reader.ts';
 
 const REPO = 'https://github.com/octo/hello';
@@ -18,7 +19,9 @@ async function onRepository(settings?: Record<string, string>, tokenLifeMs?: num
   const github = await FakeGitHub.create();
   github.tokenLifeMs = tokenLifeMs ?? github.tokenLifeMs;
   await github.repo('octo', 'hello');
-  const server = await gitServer(github, [], [], settings);
+  const calls: Call[][] = [];
+  const bodies: string[] = [];
+  const server = await gitServer(github, calls, bodies, settings);
   const { id, workspace } = await createSession(server.api, REPO);
   await waitFor(() => sandboxFile(workspace.id, 'hello/README'));
 
@@ -35,6 +38,8 @@ async function onRepository(settings?: Record<string, string>, tokenLifeMs?: num
     github,
     server,
     id,
+    calls,
+    bodies,
     sandbox: workspace.id,
     shell: shellIn(workspace.id),
     shellIn,
@@ -133,6 +138,38 @@ test('a subagent that lost its sandbox clones the same commit again, also when G
   const { workspace } = await getSession(rig.server.api, child);
   assert.notEqual(workspace.id, sandbox);
   assert.equal(await rig.shellIn(workspace.id)('git rev-parse HEAD'), start);
+});
+
+test("a subagent's commits come back also when its parent lost the one it began at", async () => {
+  await using rig = await onRepository();
+  await rig.shell(commit('local'));
+  const { child, shell: inChild } = await rig.delegate('Look');
+  await inChild(commit('fix'));
+
+  assert.equal((await sandboxFetch(rig.sandbox, '', { method: 'DELETE' })).status, 200);
+  const cloned = await rig.server.agent(rig.id, 'git_clone', { url: REPO });
+  assert.equal(cloned?.isError, false, cloned?.output);
+  const pulled = await rig.pull(child);
+  assert.equal(pulled?.isError, false, pulled?.output);
+  assert.match(pulled.output, / fix\n[0-9a-f]+ local$/m);
+});
+
+test('of two subagents that are made at once, one gets the last sandbox and the other a worktree', async () => {
+  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
+  const delegate = (title: string) => call('delegate_task', { title, task: 'Look', isolation: 'sandbox', wait: true });
+  rig.calls.push([delegate('One'), delegate('Two')]);
+  await send(rig.server.api, rig.id, 'Go');
+  await settled(rig.server.api, rig.id);
+  const { bodies } = rig;
+  const results = toolResults(
+    bodies.findLast((body) => body.includes('delegate_task') && toolResults(body).length === 2) ?? '',
+  );
+  assert.deepEqual(
+    results.map(({ isError }) => isError),
+    [false, false],
+    JSON.stringify(results),
+  );
+  assert.equal(results.filter(({ output }) => /in a worktree [^]* no more than 2 sandboxes/.test(output)).length, 1);
 });
 
 test('only the chat above a subagent gets its commits', async () => {

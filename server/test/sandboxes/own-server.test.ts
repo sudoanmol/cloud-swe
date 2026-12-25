@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
-import { setNetworkSecret } from '../../src/environments/environments.ts';
+import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
 import { readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
@@ -366,7 +366,10 @@ const LEFT_OUT = /these changes of yours aren't there: both, changed, deleted, s
 test("a subagent on our own server gets a copy at its parent's last commit, whose own files stay as they are", async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
-  const { id, sandbox, shell, whole } = await working(rig);
+  const { db } = rig.services();
+  putEnvironment(db, 'dev');
+  setVariable(db, 'dev', 'GH_TOKEN', 'planted-token-that-can-push', { kind: 'client' });
+  const { id, sandbox, shell, whole } = await working(rig, 'dev');
   await shell(sandbox, 'touch -d 2020-01-01 .gitignore && touch .git/index.lock ../other/.git/index.lock');
   const before = await whole();
   await rig.run(id, 'Go', delegate('Fix it'));
@@ -380,6 +383,9 @@ test("a subagent on our own server gets a copy at its parent's last commit, whos
   const copy = child.workspace.id;
   assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, copy].sort());
   assert.ok(rig.bodies.some((body) => body.includes("what it had not committed isn't there")));
+  // It has run no command yet, which would bring it variables of its own.
+  assert.match(await shell(sandbox, 'cat ../.cloud-swe/env.json'), /planted-token/);
+  assert.equal(await shell(copy, 'grep -rl planted-token ../.cloud-swe || true'), '');
   assert.equal(await shell(copy, BEGINS), BEGUN);
   assert.match(await shell(copy, 'git branch --show-current'), /^subagent\/fix-it-/);
   assert.equal(
