@@ -60,6 +60,11 @@ async function send(env: ProviderKeys, method: Method, path: string, signal: Abo
   });
 }
 
+const isGone = ({ status }: Response) => status === 404 || status === 410;
+
+/** What an answer of the server's own calls its error. One of what is in front of it has none. */
+const errorName = async (response: Response) => Refused.safeParse(await response.json().catch(() => null)).data?.error;
+
 /**
  * One call. After a reboot the server has no key for its disk and refuses everything with 423: then it gets the key, and
  * the call goes again, which is safe even for a command because nothing was done.
@@ -67,6 +72,8 @@ async function send(env: ProviderKeys, method: Method, path: string, signal: Abo
 async function call(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Json | Uint8Array) {
   const response = await send(env, method, path, signal, body);
 
+  // "Gone" makes a chat give its sandbox up, so only the server's own word counts.
+  if (isGone(response) && !(await errorName(response))) throw new WorkspaceError('unavailable', response.status);
   if (response.status !== 423) return response;
   const key = env.SANDBOX_HOST_DISK_KEY ?? (env.MASTER_KEY && sandboxDiskKey(env.MASTER_KEY));
 
@@ -86,7 +93,7 @@ async function refusal(response: Response) {
   const { status } = response;
 
   if (status === 401) return new WorkspaceError('configuration', status);
-  const name = Refused.safeParse(await response.json().catch(() => null)).data?.error;
+  const name = await errorName(response);
 
   if (name === 'no_memory') return new WorkspaceError('no_room');
   // 507 is no room on the disk.
@@ -94,8 +101,6 @@ async function refusal(response: Response) {
 
   return new WorkspaceError(refused ? 'refused' : 'unavailable', status);
 }
-
-const isGone = ({ status }: Response) => status === 404 || status === 410;
 
 /** Asks about one sandbox or changes it, and returns its state. */
 async function state(

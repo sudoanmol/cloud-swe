@@ -258,6 +258,17 @@ test('our own server has refused only when it says so itself, because a proxy in
 
   answer = refuses(500, 'failed');
   await assert.rejects(make(), { reason: 'unavailable' });
+
+  // A chat gives up a sandbox that is gone, with the files in it.
+  const look = () => run(inspectWorkspace(ownEnv, { provider: 'vm', sandboxId: id }));
+
+  for (const status of [404, 410]) {
+    answer = refuses(status, 'deleted');
+    assert.equal(await look(), 'deleted');
+    answer = new Response('from a proxy', { status });
+    await assert.rejects(look(), { reason: 'unavailable' }, String(status));
+    await assert.rejects(make(), { reason: 'unavailable' }, String(status));
+  }
 });
 
 test('a copy that was refused can be asked for again, and the first failure is the one that is told', async (t) => {
