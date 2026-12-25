@@ -164,6 +164,15 @@ test('a summary is asked for over the chat as the provider has it in its cache, 
   assert.match(added, /"effort":"low"/);
 });
 
+test('a request that the provider refused changes nothing about what it has in its cache', async () => {
+  const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
+  await using rig = await cachedChat({ answers: [{ status: 401 }, { text }] });
+  rig.send('Refused');
+  await rig.idle();
+  assert.equal(await rig.compact(), text);
+  assert.match(JSON.stringify(rig.sent().at(-1)), /Refused.*do NOT call a tool/);
+});
+
 test('without that cache, the chat is told as text', async () => {
   const isToldAsText = (rig: Awaited<ReturnType<typeof cachedChat>>) =>
     rig

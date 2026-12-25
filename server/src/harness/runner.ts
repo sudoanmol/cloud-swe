@@ -11,7 +11,7 @@ import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequ
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
-import { CACHE_MS, foldsDue } from './fold.ts';
+import { cacheLifetime, foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
 import type { SessionStore } from './session-store.ts';
@@ -61,7 +61,7 @@ export class Runner {
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
-  // The request of the newest answer, for as long as its prompt cache can be kept.
+  // The last request that the provider answered, for as long as its prompt cache can be kept.
   #lastRequest: SentRequest | undefined;
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
@@ -358,8 +358,7 @@ export class Runner {
    */
   #context(conversation: number, model: Model<Api>, now: number): Entry[] | undefined {
     const { store, inputs, transcript, notices } = this.#host;
-    const isTooLong = (entries: readonly Entry[], foldedAt = transcript.foldedAt(conversation)) =>
-      contextTokens(entries, foldedAt) > model.contextWindow - RESERVE_TOKENS;
+    const most = model.contextWindow - RESERVE_TOKENS;
 
     return store.transaction(() => {
       inputs.placeSteers(conversation);
@@ -369,13 +368,14 @@ export class Runner {
       );
 
       const entries = [...context, ...added];
+      const isTooLong = contextTokens(entries, transcript.foldedAt(conversation)) > most;
 
       const folds = foldsDue(entries, {
-        model: model.id,
+        model,
         now,
         warmedAt: this.#lastRequest?.usedAt ?? 0,
         // It would be summarized otherwise.
-        isCold: isTooLong(entries),
+        isCold: isTooLong,
         replacedAfter: store.requireSession().workspace.after,
       });
 
@@ -384,8 +384,8 @@ export class Runner {
 
       // A summary that didn't help enough is not followed by another.
       const isShortened = transcript.newest(conversation, 'user', 'assistant', 'compaction')?.kind === 'compaction';
-      // What the provider counted was longer than what is left after folding.
-      const isStillTooLong = folds.length > 0 ? isTooLong(folded, Infinity) : isTooLong(entries);
+      // The provider counted the chat before it was folded. What is left is estimated, and as much too low as before.
+      const isStillTooLong = folds.length > 0 ? contextTokens(folded, Infinity) * density(entries) > most : isTooLong;
 
       if (isStillTooLong && !isShortened && selectCut(entries) !== undefined) return undefined;
       if (folds.length > 0) transcript.fold(conversation, folds);
@@ -447,7 +447,9 @@ export class Runner {
     return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) => {
       const { input, cacheRead, cacheWrite } = message.usage;
       const promptTokens = input + cacheRead + cacheWrite;
-      this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
+      // A provider that refused the request may never have read it.
+      if (message.stopReason !== 'error')
+        this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
       this.#keepAnswer(conversation, first, message, answeredAt);
     });
   }
@@ -529,7 +531,7 @@ export class Runner {
 
     if (!last || last.promptTokens === 0 || reason === 'overflow') return undefined;
     if (last.model.provider !== model.provider || last.model.id !== model.id) return undefined;
-    if (now - last.usedAt > CACHE_MS) return undefined;
+    if (now - last.usedAt > cacheLifetime(model.provider)) return undefined;
 
     // Elsewhere a summary's low effort would change how the request begins, and the cache would be lost.
     const keepsCache =
