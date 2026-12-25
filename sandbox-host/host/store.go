@@ -1,21 +1,25 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"time"
 
+	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
 )
 
 type state string
 
 const (
-	// Being made: nothing in it is anybody's yet, so a create that was cut short starts over.
+	// Its files are being made. A create that is cut short is undone.
 	creating state = "creating"
 	starting state = "starting"
 	running  state = "running"
@@ -46,8 +50,6 @@ type record struct {
 	// When it was last created or started, and the memory it held when it went to sleep before that.
 	startedAt time.Time
 	held      int64
-	// Made from the disk of another sandbox.
-	copied bool
 }
 
 func (r record) working(now time.Time) bool { return now.Before(r.workingUntil) }
@@ -73,7 +75,6 @@ var migrations = []string{
 		image_kernel TEXT NOT NULL DEFAULT '',
 		started_at INTEGER NOT NULL,
 		held INTEGER NOT NULL DEFAULT 0,
-		copied INTEGER NOT NULL,
 		-- What its VM was started as when it last booted, which every image of it since continues.
 		vm TEXT NOT NULL DEFAULT '',
 		-- The headers to set, by host. Secret.
@@ -86,9 +87,17 @@ var migrations = []string{
 // slots is how many /30 networks fit in 10.200.0.0/16. The first one is never used.
 const slots = 1 << 14
 
-type store struct{ db *sql.DB }
+type store struct {
+	db   *sql.DB
+	path string
+}
 
-// openStore opens the database. Every change is on disk before the call that made it returns.
+// The log of changes keeps this much of the disk, which is about 2,000 changes. A disk that is full takes no other write,
+// and every delete, sleep and wake begins with one. The log begins anew every 10 seconds (tend).
+const logBytes = 8 << 20
+
+// openStore opens the database. Every change is on disk before the call that made it returns. Nobody else can open it: then
+// SQLite keeps its index of the log in memory, and not in a file that it makes anew at every start, also on a full disk.
 func openStore(path string) (*store, error) {
 	// It holds secret headers. SQLite gives the files it adds the mode of this one.
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -98,7 +107,8 @@ func openStore(path string) (*store, error) {
 	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)")
+	// The driver sorts the pragmas, and sets the journal mode after them: only then is it too late for an index file.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=locking_mode(EXCLUSIVE)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)&_journal_mode=WAL")
 	if err != nil {
 		return nil, err
 	}
@@ -113,17 +123,35 @@ func openStore(path string) (*store, error) {
 			return nil, errors.Join(err, db.Close())
 		}
 	}
-	return &store{db}, nil
+	s := &store{db, path}
+	s.reserve()
+	return s, nil
+}
+
+// reserve takes the space for the log. The log is never cut short, so it keeps it, also after a crash.
+func (s *store) reserve() {
+	log, err := os.OpenFile(s.path+"-wal", os.O_WRONLY, 0)
+	if err == nil {
+		var has unix.Stat_t
+		err = unix.Fstat(int(log.Fd()), &has)
+		if err == nil && has.Blocks*512 < logBytes {
+			err = unix.Fallocate(int(log.Fd()), unix.FALLOC_FL_KEEP_SIZE, 0, logBytes)
+		}
+		err = errors.Join(err, log.Close())
+	}
+	if err != nil {
+		slog.Warn("no space is kept for the database", "error", err)
+	}
 }
 
 const columns = `id, installation, chat, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
-	used_image, image_kernel, started_at, held, copied`
+	used_image, image_kernel, started_at, held`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, active, working, awake, idle, started int64
 	err := row.Scan(&r.id, &r.installation, &r.chat, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
-		&r.usedImage, &r.imageKernel, &started, &r.held, &r.copied)
+		&r.usedImage, &r.imageKernel, &started, &r.held)
 	r.createdAt, r.activeAt, r.startedAt = time.UnixMilli(created), time.UnixMilli(active), time.UnixMilli(started)
 	r.workingUntil, r.awakeUntil = time.UnixMilli(working), time.UnixMilli(awake)
 	r.idle = time.Duration(idle) * time.Millisecond
@@ -165,7 +193,7 @@ func (s *store) all() ([]record, error) {
 
 // insert records a new sandbox in the lowest free slot. Creates call it one at a time. It fails with errDeleted for an ID
 // that was deleted, also while the create waited for room: that must hold in the same statement.
-func (s *store) insert(id string, of owner, copied bool, now time.Time, working, idle time.Duration) (record, error) {
+func (s *store) insert(id string, of owner, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
 		return record{}, err
@@ -179,9 +207,9 @@ func (s *store) insert(id string, of owner, copied bool, now time.Time, working,
 	}
 	at, until := now.UnixMilli(), now.Add(working)
 	r, err := scan(s.db.QueryRow(`INSERT INTO sandboxes
-		(id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		SELECT ?1, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted WHERE id = ?1) RETURNING `+columns,
-		id, of.installation, of.chat, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
+		(id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		SELECT ?1, ?, ?, ?, 'creating', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted WHERE id = ?1) RETURNING `+columns,
+		id, of.installation, of.chat, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errDeleted
 	}
@@ -202,8 +230,12 @@ func (s *store) setState(id string, to state) error {
 
 // setWorking marks a sandbox as working, and returns it as it was at that moment. Its idle time starts after the work.
 func (s *store) setWorking(id string, now, until time.Time) (record, error) {
-	return scan(s.db.QueryRow(`UPDATE sandboxes SET active_at = ?, working_until = ?2, awake_until = ?2 + idle_ms WHERE id = ?3
+	r, err := scan(s.db.QueryRow(`UPDATE sandboxes SET active_at = ?, working_until = ?2, awake_until = ?2 + idle_ms WHERE id = ?3
 		RETURNING `+columns, now.UnixMilli(), until.UnixMilli(), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.get(id)
+	}
+	return r, err
 }
 
 func (s *store) setIdle(id string, now time.Time, idle time.Duration) error {
@@ -270,10 +302,58 @@ func (s *store) setRules(id string, to rules) error {
 	return s.forget()
 }
 
-// forget removes what was overwritten or deleted from the log of changes too, where old rules would stay for long.
+// checkpoint moves what is in the log to the database, so that the next change begins the log anew. SQLite does it by itself
+// only after some kinds of changes.
+func (s *store) checkpoint() error {
+	_, err := s.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
+	return err
+}
+
+// forget removes what was overwritten or deleted from the log of changes too, where old rules would stay for long. It writes
+// zeros over the log and leaves it its space, which a sandbox could take on a full disk before the next change needs it.
 func (s *store) forget() error {
-	var busy, log, moved int
-	return s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &moved)
+	ctx := context.Background()
+	// There is only one connection, so nobody writes to the log meanwhile.
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// After this everything in the log is in the database too, and the next change begins the log anew.
+	var busy, changes, moved int
+	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(RESTART)").Scan(&busy, &changes, &moved); err != nil {
+		return err
+	}
+	if busy != 0 || moved != changes {
+		return errors.New("the log of changes is still needed")
+	}
+	log, err := os.OpenFile(s.path+"-wal", os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	size, err := log.Seek(0, io.SeekEnd)
+	if err == nil {
+		err = wipe(log, size)
+	}
+	return errors.Join(err, log.Close())
+}
+
+// wipe writes zeros over the log, its header first. Without that nothing in it counts. After a power cut the disk could
+// otherwise have only the beginning of the log, and SQLite would put these old changes over the newer ones.
+func wipe(log interface {
+	io.WriterAt
+	Sync() error
+}, size int64) error {
+	const header = 32
+	for _, part := range [][2]int64{{0, header}, {header, size}} {
+		if _, err := log.WriteAt(make([]byte, max(0, part[1]-part[0])), part[0]); err != nil {
+			return err
+		}
+		if err := log.Sync(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *store) allRules() (map[string]rules, error) {

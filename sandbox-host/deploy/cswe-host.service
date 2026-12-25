@@ -3,6 +3,8 @@
 Description=Cloud SWE sandboxes
 Requires=cswe-firewall.service
 After=network.target cswe-firewall.service srv-cswe.mount
+# Never give up: it ends itself when its database fails, and counts on being started again.
+StartLimitIntervalSec=0
 
 [Service]
 # OPTIONS there changes how much memory it counts and saves. See deploy/README.md.

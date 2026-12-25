@@ -160,24 +160,27 @@ export function writeReplacement(
   holdProvisioning(db, creation.workspaceId, provider);
 }
 
-/**
- * Where the workspace's sandbox was asked for, while it holds a slot without a sandbox row: it may be there already. A
- * hold past its day must be won again.
- */
-export function heldProvisioning(db: StateDb, workspaceId: string): WorkspaceProvider | undefined {
+/** Where a sandbox was asked for that has no row yet, and since when. */
+export type Hold = { provider: WorkspaceProvider; since: number };
+
+/** The workspace's hold on a slot: its sandbox may be there already. One past its day must be won again. */
+export function heldProvisioning(db: StateDb, workspaceId: string): Hold | undefined {
   const row = db.sql
-    .query<{ provider: string }, [string, number]>(
-      'SELECT provider FROM provisioning WHERE workspace_id = ? AND since > ?',
+    .query<{ provider: string; since: number }, [string, number]>(
+      'SELECT provider, since FROM provisioning WHERE workspace_id = ? AND since > ?',
     )
     .get(workspaceId, Date.now() - PROVISIONING_MS);
 
-  return row ? WorkspaceProvider.parse(row.provider) : undefined;
+  return row ? { provider: WorkspaceProvider.parse(row.provider), since: row.since } : undefined;
 }
 
-export function holdProvisioning(db: StateDb, workspaceId: string, provider: WorkspaceProvider) {
+export function holdProvisioning(db: StateDb, workspaceId: string, provider: WorkspaceProvider): Hold {
+  const since = Date.now();
   db.sql
     .query('INSERT OR REPLACE INTO provisioning (workspace_id, since, provider) VALUES (?, ?, ?)')
-    .run(workspaceId, Date.now(), provider);
+    .run(workspaceId, since, provider);
+
+  return { provider, since };
 }
 
 /** For a creation that is known to have made nothing, or whose sandbox has its row now. */

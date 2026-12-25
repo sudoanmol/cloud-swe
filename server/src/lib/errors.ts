@@ -150,6 +150,10 @@ const API_ERRORS = {
     status: 503,
     message: 'The sandbox service has too few starts left for now. Try again later.',
   },
+  sandbox_too_many: {
+    status: 503,
+    message: 'The sandbox service allows no more at once. Wait for other chats to finish, then try again.',
+  },
   sandbox_not_ready: { status: 503, message: "This session's sandbox isn't ready yet. Try again in a moment." },
   sandbox_deleted: {
     status: 409,

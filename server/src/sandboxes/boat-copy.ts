@@ -3,24 +3,28 @@
 
 import { logCallFailed } from '../lib/errors.ts';
 import { WorkspaceError } from './errors.ts';
-import { MAX_TRANSFER_BYTES, type SandboxApi } from './provider.ts';
+import type { SandboxApi } from './provider.ts';
 
 const STEP_MS = 60_000;
 
+/** Each copy that is under way holds one piece in memory, and a chat may ask for many at once. */
+const PIECE_BYTES = 8_388_608;
+
 /**
  * Goes through the home folder. What Boat puts there on every machine anew stays out, some 100 MB. Names are bytes, and
- * two are kept apart by a zero byte, so any will do. What comes with a path is when it changed, how it looks, and when it
- * or a folder that it is in changed: a folder that is moved takes along files that didn't.
+ * two are kept apart by a zero byte, so any will do. What comes with a path is how it looks and three times: when it
+ * changed, when it or a folder that it is in changed, and when a folder that it is in was put where it is. A folder that
+ * is moved takes along files that didn't change, and of itself only the change time is new.
  */
 const WALK = String.raw`
 import os, sys
-OWN = b'.ssh .system-config .dbus .Xauthority .config/ibus .cache/ibus .cache/tracker3 .nvm/.cache .pi/agent/npm'.split()
+OWN = b'.ssh/authorized_keys .ascii .system-config .dbus .Xauthority .config/ibus .cache/ibus .cache/tracker3 .nvm/.cache .pi/agent/npm'.split()
 DISK = os.stat('.').st_dev
 
 def walk():
-    folders = [(b'', 0)]
+    folders = [(b'', 0, 0)]
     while folders:
-        folder, around = folders.pop()
+        folder, around, placed = folders.pop()
         try:
             entries = list(os.scandir(folder or b'.'))
         except (FileNotFoundError, NotADirectoryError):
@@ -31,19 +35,20 @@ def walk():
                 found = entry.stat(follow_symlinks=False)
             except FileNotFoundError:
                 continue
-            if found.st_dev != DISK or path in OWN or path.startswith((b'.ascii', b'.xsession')):
+            if found.st_dev != DISK or path in OWN or path.startswith((b'.ascii-', b'.xsession-errors')):
                 continue
             moved = max(around, found.st_ctime)
             is_folder = entry.is_dir(follow_symlinks=False)
             if is_folder:
-                folders.append((path, moved))
+                is_placed = found.st_ctime_ns > found.st_mtime_ns
+                folders.append((path, moved, max(placed, found.st_ctime) if is_placed else placed))
             size = (0, 0) if is_folder else (found.st_size, found.st_mtime_ns)
             looks = b'%o %d %d %d %d' % (found.st_mode, found.st_uid, found.st_gid, *size)
-            yield path, found.st_ctime, looks, moved
+            yield path, looks, found.st_ctime, moved, placed
 `;
 
 const LIST = String.raw`${WALK}
-for path, _, looks, _ in walk():
+for path, looks, *_ in walk():
     sys.stdout.buffer.write(path + b'\0' + looks + b'\0')
 `;
 
@@ -51,7 +56,8 @@ for path, _, looks, _ in walk():
  * Writes what the fork must lose and what it must get. Boat keeps no change times in a save, and has files of its own that
  * differ from machine to machine. So a file is taken when the fork has none, when it changed since three minutes before
  * the save was complete, or when it looks different and changed within the hour before that, should the save have taken so
- * long. The folders of all these go along, for their times.
+ * long. The folders of all these go along, for their times. So does all that is in a folder that was moved since, as what
+ * it took the place of may look the same.
  */
 const COMPARE = String.raw`${WALK}
 at, saved = sys.argv[1], float(sys.argv[2])
@@ -59,9 +65,9 @@ fields = open(at + '/had', 'rb').read().split(b'\0')
 had = dict(zip(fields[::2], fields[1::2]))
 now, new, gone = {b'': (os.stat('.').st_ctime, b'')}, set(), []
 
-for path, changed, looks, moved in walk():
-    now[path] = changed, looks
-    if changed > saved - 180 or path not in had or (moved > saved - 3600 and had[path] != looks):
+for path, looks, changed, moved, placed in walk():
+    now[path] = moved, looks
+    if max(changed, placed) > saved - 180 or path not in had or (moved > saved - 3600 and had[path] != looks):
         new.add(path)
 
 kind = lambda looks: int(looks.split()[0], 8) >> 12
@@ -82,6 +88,9 @@ for name, paths in ('new', sorted(new)), ('gone', gone):
 
 const python = (program: string, ...args: string[]) => `sudo python3 -I - ${args.join(' ')} <<'PYTHON'${program}PYTHON`;
 
+const PIECE = /^(had|gone|new)\.[a-z]+$/;
+
+/** Runs a step, and returns the names of the pieces that it made. A login shell's profile may print something too. */
 async function run(sandbox: SandboxApi, step: string, at: string, lines: string[], signal: AbortSignal) {
   signal.throwIfAborted();
   const { exitCode, stdout } = await sandbox.exec(['set -euo pipefail', `at=${at}`, ...lines].join('\n'), STEP_MS);
@@ -91,7 +100,7 @@ async function run(sandbox: SandboxApi, step: string, at: string, lines: string[
     throw new WorkspaceError('unavailable');
   }
 
-  return stdout.split('\n').filter(Boolean);
+  return stdout.split('\n').filter((line) => PIECE.test(line));
 }
 
 /** Brings files over, one after the other. None is larger than what a call can carry. */
@@ -102,10 +111,8 @@ async function carry(
   signal: AbortSignal,
 ) {
   for (const name of names) {
-    // A sandbox says these, so they are nothing to trust.
-    if (!/^(had|gone|new)\.[a-z]+$/.test(name)) throw new WorkspaceError('invalid_response');
-    const bytes = await from.readBytes(`${there}/${name}`, signal, MAX_TRANSFER_BYTES);
-    await to.write(`${here}/${name}`, bytes, signal, MAX_TRANSFER_BYTES);
+    const bytes = await from.readBytes(`${there}/${name}`, signal, PIECE_BYTES);
+    await to.write(`${here}/${name}`, bytes, signal, PIECE_BYTES);
   }
 }
 
@@ -120,15 +127,18 @@ export async function bringHome(
   signal: AbortSignal,
 ) {
   const [there, here] = [`/var/tmp/cswe-copy-${id}-from`, `/var/tmp/cswe-copy-${id}-to`];
-  const pieces = (name: string) =>
-    `zstd -q -T0 | (cd $at && split -b ${MAX_TRANSFER_BYTES} - ${name}. && ls ${name}.*)`;
+
+  const pieces = (name: string) => `zstd -q -T0 | (cd $at && split -b ${PIECE_BYTES} - ${name}. && ls ${name}.*)`;
 
   try {
-    const [had] = await Promise.all([
-      run(to, 'list', here, ['rm -rf $at && mkdir $at', `{ ${python(LIST)}\n} | ${pieces('had')}`], signal),
-      run(from, 'prepare', there, ['rm -rf $at && mkdir $at'], signal),
-    ]);
-
+    await run(from, 'prepare', there, ['rm -rf $at && mkdir $at'], signal);
+    const had = await run(
+      to,
+      'list',
+      here,
+      ['rm -rf $at && mkdir $at', `{ ${python(LIST)}\n} | ${pieces('had')}`],
+      signal,
+    );
     await carry([to, here], [from, there], had, signal);
 
     const packed = await run(

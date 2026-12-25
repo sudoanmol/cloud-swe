@@ -7,9 +7,10 @@ import { failure, logEvent, logFault, type Result, success } from '../lib/errors
 import { tracedWake } from '../telemetry.ts';
 import { madeNothing, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
+  createWorkspace,
   deleteWorkspace,
+  findWorkspace,
   openSandbox,
-  provisionWorkspace,
   resumeWorkspace,
   type Sandbox,
   waitForWorkspace,
@@ -21,6 +22,7 @@ import {
   hasOwnLimits,
   holdProvisioning,
   heldProvisioning,
+  type Hold,
   installationId,
   readReplacement,
   readWorkspace,
@@ -191,7 +193,7 @@ export class Provisioner {
    * a day later has a hold that no longer counts. Either way it must win a slot again, like a new creation, and then it is
    * made where new ones are.
    */
-  holdSlot(workspaceId: string): WorkspaceProvider | undefined {
+  holdSlot(workspaceId: string): Hold | undefined {
     return this.db.transaction(() => {
       const held = heldProvisioning(this.db, workspaceId);
 
@@ -199,9 +201,8 @@ export class Provisioner {
       const provider = this.env.WORKSPACE_BACKEND;
 
       if (atCapacity(this.db, this.env, provider)) return undefined;
-      holdProvisioning(this.db, workspaceId, provider);
 
-      return provider;
+      return holdProvisioning(this.db, workspaceId, provider);
     });
   }
 
@@ -222,39 +223,64 @@ export class Provisioner {
   private async create(creation: SessionCreation): Promise<Provisioned> {
     const { workspaceId, sessionId } = creation;
 
-    const provider = this.holdSlot(workspaceId);
+    const held = this.holdSlot(workspaceId);
 
-    if (!provider) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
-
+    if (!held) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
+    const { provider } = held;
     const room = this.rooms[provider];
-    const blocked = room.blocked(workspaceId);
+    // Until a look finds nothing and the next create gets a clear answer, an earlier one may have made it.
+    const mayExist = this.landing.has(workspaceId);
 
-    // An earlier create may still have made it, and then it keeps its hold.
-    if (blocked)
-      return this.landing.has(workspaceId)
-        ? failure(WORKSPACE_API_ERROR[blocked])
-        : this.noneMade(workspaceId, blocked);
+    const refused = (reason: WorkspaceError['reason']) =>
+      mayExist ? failure(WORKSPACE_API_ERROR[reason]) : this.noneMade(workspaceId, reason);
+
+    const adopt = (made: Pick<WorkspaceEntry, 'sandboxId' | 'state'>) => {
+      const lastActiveAt = new Date().toISOString();
+      const workspace = WorkspaceEntry.parse({ ...made, id: workspaceId, sessionId, provider, lastActiveAt });
+      adoptWorkspace(this.db, workspace);
+
+      return workspace;
+    };
+
+    const isBehind = mayExist ? undefined : room.blocked(workspaceId);
+
+    if (isBehind) return refused(isBehind);
     const wait = (this.landing.get(workspaceId) ?? 0) - Date.now();
 
     if (wait > 0) await Bun.sleep(wait);
-    this.landing.delete(workspaceId);
     const since = Date.now();
-    const made = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
+    const found = await findWorkspace(this.env, provider, creation);
 
-    if (made instanceof WorkspaceError) {
-      const { reason } = made;
-      room.heard(workspaceId, made);
+    if (found instanceof WorkspaceError) {
+      room.heard(workspaceId, found);
 
-      // One that may have been made keeps holding a slot until the retry window closes.
-      if (madeNothing(made)) return this.noneMade(workspaceId, reason);
-      this.mayLand(workspaceId);
-
-      return failure(WORKSPACE_API_ERROR[reason]);
+      return madeNothing(found) ? refused(found.reason) : this.unclear(workspaceId, found.reason);
     }
 
-    const { sandboxId, isNew } = made;
-    // One that was found says nothing of whether the provider can start any.
-    if (isNew) room.heard(workspaceId, undefined);
+    let sandboxId = found;
+
+    if (sandboxId === null) {
+      const blocked = room.blocked(workspaceId);
+
+      if (blocked) return refused(blocked);
+      this.landing.delete(workspaceId);
+
+      const made = await createWorkspace(this.env, provider, creation, {
+        installationId: installationId(this.db),
+        // Each hold has a key of its own: it ends with a clear refusal, and lasts while there may be a sandbox.
+        once: `${workspaceId}-${held.since}`,
+      });
+
+      // Our own server made it for an earlier try and deleted it since. The next message replaces it, like any other.
+      if (made instanceof WorkspaceError && made.reason === 'expired')
+        return success({ workspace: adopt({ sandboxId: workspaceId, state: 'deleted' }), existed: true });
+
+      room.heard(workspaceId, made instanceof WorkspaceError ? made : undefined);
+
+      if (made instanceof WorkspaceError)
+        return madeNothing(made) ? this.noneMade(workspaceId, made.reason) : this.unclear(workspaceId, made.reason);
+      sandboxId = made;
+    }
 
     // Our own server and Boat answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
     // sandbox that the next one finds, and still sets up.
@@ -268,16 +294,7 @@ export class Provisioner {
       return failed;
     }
 
-    const workspace = WorkspaceEntry.parse({
-      id: workspaceId,
-      sessionId,
-      provider,
-      sandboxId,
-      state: 'running',
-      lastActiveAt: new Date().toISOString(),
-    });
-
-    adoptWorkspace(this.db, workspace);
+    const workspace = adopt({ sandboxId, state: 'running' });
     logEvent('Sandbox made', { ...idsOf(creation), provider, ms: Date.now() - since });
 
     return success({ workspace, existed: false });
@@ -288,6 +305,9 @@ export class Provisioner {
     let state = await waitForWorkspace(this.env, made);
 
     if (state === 'stopped') {
+      const blocked = this.rooms[made.provider].blocked(made.id);
+
+      if (blocked) return failure(WORKSPACE_API_ERROR[blocked]);
       const { active } = sandboxTtls(this.env, made.provider);
       const failed = await resumeWorkspace(this.env, made, active);
       this.rooms[made.provider].heard(made.id, failed ?? undefined);
@@ -300,6 +320,13 @@ export class Provisioner {
     if (state instanceof WorkspaceError && state.reason === 'has_logins') await deleteWorkspace(this.env, made);
 
     return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
+  }
+
+  /** Keeps the hold of a sandbox that may have been made. */
+  private unclear(workspaceId: string, reason: WorkspaceError['reason']) {
+    this.mayLand(workspaceId);
+
+    return failure(WORKSPACE_API_ERROR[reason]);
   }
 
   /** Gives back the slot of a sandbox that was certainly not made. */

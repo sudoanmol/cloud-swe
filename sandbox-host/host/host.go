@@ -68,6 +68,8 @@ type box struct {
 	calls int
 	// Closed when the sleep that is under way has ended, either way. Nil without one.
 	settled chan struct{}
+	// Why it began.
+	because reason
 	// What tend saw last, and when it may try again after a sleep that failed.
 	working       bool
 	noSleepBefore time.Time
@@ -179,6 +181,16 @@ func (b *box) acquire(ctx context.Context) error {
 	}
 }
 
+// tryAcquire is acquire without the wait. It says false when somebody else has the box.
+func (b *box) tryAcquire() bool {
+	select {
+	case b.changing <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *box) release() { <-b.changing }
 
 // visible is the sandbox as callers may see it: one being deleted is gone, and one being made is starting.
@@ -197,15 +209,16 @@ func (h *host) visible(id string) (record, error) {
 }
 
 // inspect is the state for callers. A sandbox that falls asleep takes no calls, so it is stopped already, and the resume
-// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment.
+// that a caller answers with ends the sleep. One that works is starting: its sleep gives up by itself in a moment, unless
+// somebody asked for it.
 func (h *host) inspect(id string) (state, error) {
 	b := h.box(id)
 	b.mu.Lock()
-	settling := b.settled != nil
+	settling, because := b.settled != nil, b.because
 	b.mu.Unlock()
 	r, err := h.visible(id)
 	if settling && r.state == running {
-		if r.working(time.Now()) {
+		if r.working(time.Now()) && because != asked {
 			return starting, err
 		}
 		return stopped, err
@@ -259,7 +272,7 @@ func (h *host) make(ctx context.Context, id string, of owner, from *source) (sta
 		defer from.release()
 		var r record
 		err := h.admit(o, id, 0, func() (err error) {
-			r, err = h.store.insert(id, of, from != nil, time.Now(), workingAfterCreate, idleTime)
+			r, err = h.store.insert(id, of, time.Now(), workingAfterCreate, idleTime)
 			return err
 		})
 		if err != nil {
@@ -298,10 +311,11 @@ func (h *host) begin(waiting context.Context, b *box, what, id string, run func(
 func (h *host) build(b *box, r record, from *source) error {
 	p := h.config.place(r.slot)
 	err := h.makeFiles(p, from)
-	if err == nil && from != nil {
-		// Whole from here on, and after a crash it boots. The sandbox it was made from may go to sleep.
+	// The sandbox it was made from may go to sleep.
+	from.release()
+	if err == nil {
+		// Its files are whole, and no VM has run on them yet. After a crash from here on it boots.
 		err = h.store.setState(r.id, starting)
-		from.release()
 	}
 	if err == nil {
 		err = h.start(b, r)
@@ -385,9 +399,14 @@ func (h *host) start(b *box, r record) error {
 	if err != nil {
 		return err
 	}
+	// A VM that didn't go on may still read its image, which nothing keeps once the record says that none is used.
+	if err := p.stopUnit(ctx); err != nil {
+		return err
+	}
 	if err := h.store.setBooted(r.id, string(vm)); err != nil {
 		return err
 	}
+	at("boot: recorded")
 	if err := h.boot(ctx, b, p, r, vm); err != nil {
 		return err
 	}
@@ -420,6 +439,7 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record, vm json.RawM
 	if err := p.vmm(ctx, "vm.boot", nil); err != nil {
 		return err
 	}
+	at("boot: running")
 	b.console.clear()
 	h.watch(r)
 	if err := p.waitForGuest(ctx); err != nil {
@@ -508,6 +528,12 @@ func (h *host) resume(ctx context.Context, id string, working time.Duration) (st
 		return r.state, err
 	}
 	return h.begin(waiting, b, "start", id, func(o *offer) error {
+		// One that couldn't be ended reads an image that the record of a start no longer names.
+		if h.config.place(r.slot).hasVM() {
+			if err := h.settle(b, r); err != nil {
+				return err
+			}
+		}
 		held := r.held
 		if r.nextImage == 0 {
 			held = 0
@@ -589,6 +615,10 @@ func (h *host) delete(ctx context.Context, id string) error {
 	}
 
 	b := h.box(id)
+	// At once, because a sleep or a copy may hold the sandbox for minutes. No rule can be set for it any more.
+	b.rules.Lock()
+	h.book.drop(id, true)
+	b.rules.Unlock()
 	b.mu.Lock()
 	if b.cancelStart != nil {
 		b.cancelStart()
@@ -625,7 +655,6 @@ func (h *host) finishDelete(b *box, r record) error {
 
 // erase removes what a deleted sandbox has, and what this process keeps for it. The caller holds the box.
 func (h *host) erase(b *box, r record) error {
-	h.book.drop(r.id, true)
 	if err := h.takeAway(b, r); err != nil {
 		return err
 	}

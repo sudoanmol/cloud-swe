@@ -66,6 +66,8 @@ nonisolated enum SandboxWaitText {
         case .memory: "Waiting for room"
         case .machine: "Waiting for a machine"
         case .starts: "Start limit reached"
+        case .limit: "Sandbox limit reached"
+        case .answer: "Waiting for an answer"
         case nil: "Waiting"
         }
     }
@@ -77,6 +79,8 @@ nonisolated enum SandboxWaitText {
             case .memory: "The sandbox server has no memory left."
             case .machine: "Boat can’t start sandboxes right now."
             case .starts: "Boat’s start limit is reached."
+            case .limit: "Boat allows no more sandboxes at once."
+            case .answer: "The sandbox service doesn’t answer."
             case nil: nil
             }
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)

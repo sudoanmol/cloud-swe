@@ -23,7 +23,7 @@ import { answerSecretRequest, secretRequests } from '../environments/secret-requ
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
-import { type Base, packBase } from '../git/handover.ts';
+import { type Base, leftOut, packBase } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
@@ -69,7 +69,7 @@ const CLOSE_WITHIN_MS = 10_000;
 export class SessionController {
   private readonly host: SessionHost;
   private readonly store: SessionHost['store'];
-  // Ends the open streams.
+  // Ends the open streams, and a wait for room.
   private readonly closing = new AbortController();
 
   private readonly keepAlive: Job;
@@ -95,7 +95,12 @@ export class SessionController {
     this.keepAlive = new Job({
       name: 'keep-alive',
       step: () =>
-        keepAlive(host, host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0, changed),
+        keepAlive(
+          host,
+          host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0,
+          changed,
+          this.closing.signal,
+        ),
       everyMs: env.KEEPALIVE_INTERVAL_SECONDS * 1000,
       firstAfterMs: 0,
     });
@@ -245,6 +250,11 @@ export class SessionController {
     return dropWorktree(this.host, worktree);
   }
 
+  /** What a subagent that begins at this session's last commit doesn't have. */
+  leftOut(signal: AbortSignal): Promise<string | undefined> {
+    return leftOut(this.host, signal);
+  }
+
   session(): Promise<Result<Session>> {
     return this.use(async () => success(await this.view()));
   }
@@ -272,8 +282,9 @@ export class SessionController {
     const provider = await readyProvider(host.models, model);
 
     if (!provider.ok) return provider;
-    // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own.
-    const traced = host.trace.beginRun(model, asRead({ ...sender, text: request.text }));
+    // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own. What the
+    // server delivers is tried again until it is taken, and is traced once it runs.
+    const traced = isPersons(sender) && host.trace.beginRun(model, asRead({ ...sender, text: request.text }));
     let admitted = false;
 
     try {

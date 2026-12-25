@@ -9,7 +9,6 @@ import {
   deleteWorkspace,
   inspectWorkspace,
   openSandbox,
-  provisionWorkspace,
   renewWorkspace,
   resumeWorkspace,
   type Sandbox,
@@ -18,7 +17,13 @@ import {
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import { model } from '../support/rig.ts';
-import { checkDeleteGone, checkSandboxAdapter, checkSandboxListing, run } from '../support/sandbox-live.ts';
+import {
+  checkDeleteGone,
+  checkSandboxAdapter,
+  checkSandboxListing,
+  provisionWorkspace,
+  run,
+} from '../support/sandbox-live.ts';
 
 // Runs beside the service that holds the tunnels, whose machine Boat must see at the same address:
 //   BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts

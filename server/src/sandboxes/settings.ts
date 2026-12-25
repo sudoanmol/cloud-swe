@@ -18,7 +18,7 @@ export const boatIdleSeconds = ({ BOAT_IDLE_MINUTES }: Pick<Env, 'BOAT_IDLE_MINU
 const SPENT_TTL_SECONDS = 60;
 
 /**
- * How long a sandbox nobody uses is kept. Our own server deletes them itself too (`sandbox-host/host/clean.go`), and Boat
+ * How long a sandbox nobody uses is kept. Our own server deletes one sooner only when its disk is nearly full, and Boat
  * keeps the files of one that sleeps for 14 days at least.
  */
 const KEEP_DAYS = { docker: 7, vm: 30, boat: 14 };

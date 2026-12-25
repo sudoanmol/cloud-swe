@@ -41,17 +41,18 @@
   parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. HopsRestart
   counts a report as a new beginning.
 
-  Left out: a run that fails, which reports like any other end; a rewind, which closes tasks as a
+  Left out: a run that fails, which reports like any other end; a rewind, which closes the tasks it cuts as a
   stop does; a subagent its parent stops, which is a stop of P that leaves P's run; a command that a chat is
-  to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are like C's to P without a report, and which a
-  stop doesn't take back; the sandbox cap, since a subagent's sandbox is admitted like any other chat's
+  to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are
+  like C's to P without a report, and which a stop doesn't take back; the sandbox cap, since a subagent's sandbox is admitted like any other chat's
   (SandboxCap.tla); and where a subagent works. Its copy of P's sandbox, or its worktree when there can be none,
   is made before the write that starts it, and is given back when that write fails.
 
   Run it: bun run verify
 
   Last confirmed against the code on 2026-12-25. What the controller says of a sandbox that is waited for, and why there
-  can be no copy, changes no step. A script can stop waiting for a report before it ends (disown in
+  can be no copy, changes no step. Once a subagent is made, its call looks at what its parent has not committed, which
+  writes nothing, and only then waits for the report. A script can stop waiting for a report before it ends (disown in
   threads.ts). The report then comes as a message, as it does when a crash ends the call that waits.
 *)
 EXTENDS Naturals, Sequences, FiniteSets

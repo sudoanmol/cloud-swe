@@ -91,11 +91,20 @@ export type CopyRequest = {
   installationId: string;
 };
 
+/** What a new sandbox is made with. */
+export type CreateStamp = {
+  /** This installation's own ID, which is all the orphan sweep ever lists by. */
+  installationId: string;
+  /** The same for tries of which one may have made it without a clear answer, and new after a refusal. */
+  once: string;
+};
+
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
   recover(env: ProviderKeys, creation: SessionCreation, signal: AbortSignal): Promise<string | null>;
-  create(env: ProviderKeys, creation: SessionCreation, installationId: string, signal: AbortSignal): Promise<string>;
+  /** `expired` when it made one for an earlier try, under the workspace's own ID, and has deleted that since. */
+  create(env: ProviderKeys, creation: SessionCreation, stamp: CreateStamp, signal: AbortSignal): Promise<string>;
   /** Every sandbox stamped with this installation's ID. A failed page fails the whole list. */
   list(env: ProviderKeys, installationId: string, signal: AbortSignal): Promise<ListedSandbox[]>;
   inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState>;

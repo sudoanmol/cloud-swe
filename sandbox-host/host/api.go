@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -118,14 +119,25 @@ func (s *server) opened(pattern string, run func(h *host, w http.ResponseWriter,
 		if h == nil {
 			return errLocked
 		}
-		if id := r.PathValue("id"); strings.Contains(pattern, "{id}") && !sandboxID.MatchString(id) {
-			return errInvalid
-		} else if _, err := h.store.get(id); errors.Is(err, errDeleted) && r.Method != http.MethodDelete {
-			// Here, so that no call keeps anything for it again.
-			return errDeleted
+		if strings.Contains(pattern, "{id}") {
+			err := h.mayCall(r.PathValue("id"))
+			if err != nil && !(r.Method == http.MethodDelete && errors.Is(err, errDeleted)) {
+				return err
+			}
 		}
 		return run(h, w, r)
 	})
+}
+
+// mayCall comes before every call about a sandbox, so that none keeps anything again for one that was deleted.
+func (h *host) mayCall(id string) error {
+	if !sandboxID.MatchString(id) {
+		return errInvalid
+	}
+	if _, err := h.store.get(id); errors.Is(err, errDeleted) {
+		return errDeleted
+	}
+	return nil
 }
 
 func answer(w http.ResponseWriter, status int, body any) {
@@ -171,7 +183,9 @@ func (s *server) unlock(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if err := s.openIfMounted(); err != nil {
-			return err
+			// What is half open keeps the database and the proxy's port. A new process begins anew, and finds the disk open.
+			slog.Error("not opened", "error", err)
+			os.Exit(1)
 		}
 		slog.Info("unlocked")
 	}

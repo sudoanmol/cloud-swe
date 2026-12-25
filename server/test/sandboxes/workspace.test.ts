@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectWorkspace, openSandbox, provisionWorkspace, waitForWorkspace } from '../../src/sandboxes/index.ts';
+import { inspectWorkspace, openSandbox, waitForWorkspace } from '../../src/sandboxes/index.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import {
@@ -9,6 +9,7 @@ import {
   checkDeletePaused,
   checkSandboxAdapter,
   checkSandboxListing,
+  provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
 import { sandboxFetch, sandboxLedger } from '../support/sandbox-reader.ts';

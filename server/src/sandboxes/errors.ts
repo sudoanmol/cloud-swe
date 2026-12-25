@@ -1,10 +1,10 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
 /**
- * Why a sandbox can't start now: our own server has no memory for it, or Boat has no machine or allows no more starts for
- * now. Nothing was made or woken, so asking again is safe.
+ * Why a sandbox can't start now: our own server has no memory for it, or Boat has no machine, allows no more starts for
+ * now, or has too many at once. Nothing was made or woken, so asking again is safe.
  */
-const SHORTAGES = ['no_memory', 'no_machine', 'no_starts'] as const;
+const SHORTAGES = ['no_memory', 'no_machine', 'no_starts', 'too_many'] as const;
 
 export type Shortage = (typeof SHORTAGES)[number];
 
@@ -12,6 +12,7 @@ type Reason =
   | 'configuration'
   | 'unavailable'
   | 'invalid_response'
+  /** There may be a sandbox now, or more than one. */
   | 'uncertain'
   | 'expired'
   | 'refused'
@@ -59,6 +60,7 @@ export const WORKSPACE_API_ERROR = {
   no_memory: 'sandbox_no_memory',
   no_machine: 'sandbox_no_machine',
   no_starts: 'sandbox_no_starts',
+  too_many: 'sandbox_too_many',
 } satisfies Record<Reason, ApiErrorCode>;
 
 /** The shortage that an error code tells of, if it does. */

@@ -3,10 +3,10 @@ import test, { type TestContext } from 'node:test';
 
 import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
 
-import { inspectWorkspace, provisionWorkspace } from '../../src/sandboxes/index.ts';
+import { inspectWorkspace } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import { vm } from '../../src/sandboxes/vm.ts';
-import { run } from '../support/sandbox-live.ts';
+import { provisionWorkspace, run } from '../support/sandbox-live.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
@@ -70,6 +70,23 @@ test('our own server has refused only when it says so itself, because a proxy in
     await assert.rejects(look(), { reason: 'unavailable' }, String(status));
     await assert.rejects(make(), { reason: 'unavailable' }, String(status));
   }
+});
+
+test('a proxy that knows nothing is not believed right after an unlock either', async (t) => {
+  let locked = true;
+  const calls = ownServer(t, (call) => {
+    if (call === 'POST /v1/unlock') {
+      locked = false;
+
+      return Response.json({});
+    }
+
+    return locked ? refuses(423, 'locked') : new Response('from a proxy', { status: 404 });
+  });
+
+  const env = { ...ownEnv, SANDBOX_HOST_DISK_KEY: 'key' };
+  await assert.rejects(run(inspectWorkspace(env, { provider: 'vm', sandboxId: id })), { reason: 'unavailable' });
+  assert.deepEqual(calls, [`GET ${id}`, 'POST /v1/unlock', `GET ${id}`]);
 });
 
 test('a copy that was refused can be asked for again, and the first failure is the one that is told', async (t) => {

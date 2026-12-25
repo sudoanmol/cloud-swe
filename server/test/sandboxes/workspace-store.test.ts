@@ -50,7 +50,7 @@ test('a sandbox being made holds a slot for a day, then neither counts nor excus
   assert.equal(runningCount(db), 2);
 
   t.mock.timers.tick(23 * HOUR);
-  assert.equal(heldProvisioning(db, recent.workspaceId), 'docker');
+  assert.equal(heldProvisioning(db, recent.workspaceId)?.provider, 'docker');
   assert.equal(heldProvisioning(db, old.workspaceId), undefined, 'a retry must win a slot again');
   assert.equal(runningCount(db), 1);
 

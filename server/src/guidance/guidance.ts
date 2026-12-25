@@ -48,14 +48,11 @@ function skillLines(skills: readonly Skill[], room: number): string[] {
 }
 
 /** What a subagent is told of the worktree it works in. */
-const aboutWorktree = ({ path, clone, branch, hasSnapshot }: Worktree, url: string | undefined) =>
+const aboutWorktree = ({ path, clone, branch }: Worktree, url: string | undefined) =>
   [
     `You work in \`~/${path}\`, a Git worktree of your own on the branch \`${branch}\`${url ? ` of ${url}` : ''}. Your commands and relative paths start there.`,
-    `It began as a copy of \`~/${clone}\`, the checkout of the agent that made you, with ignored files such as installed packages and \`.env\`. Leave that checkout alone.`,
-    'Commit what you do on this branch: that agent takes it from there.',
-    ...(hasSnapshot
-      ? ['The first commit on the branch holds what that agent had not committed yet, so never push the branch.']
-      : []),
+    `It began at the last commit of \`~/${clone}\`, the checkout of the agent that made you, with a copy of ignored files such as installed packages and \`.env\`. What that agent had not committed isn't there. Leave that checkout alone.`,
+    'Commit what you do on this branch: that agent takes it from there. Its stashes are in your `git stash list` too, so commit instead of using `git stash`.',
     `A copied file that holds an absolute path may still lead to \`~/${clone}\` instead of your files. When a tool seems to run other code than yours, look for that and make the file again.`,
   ].join(' ');
 

@@ -63,16 +63,16 @@ func (p place) stopUnit(ctx context.Context) error {
 
 // makeTap gives the sandbox its network device. The VM's process may open it without any right over the network.
 func (p place) makeTap(ctx context.Context) error {
-	if _, err := os.Stat("/sys/class/net/" + p.tap); err == nil {
-		return nil
+	if !exists("/sys/class/net/" + p.tap) {
+		if _, err := command(ctx, "ip", "tuntap", "add", "dev", p.tap, "mode", "tap", "user", fmt.Sprint(p.uid), "vnet_hdr"); err != nil {
+			return err
+		}
 	}
-	if _, err := command(ctx, "ip", "tuntap", "add", "dev", p.tap, "mode", "tap", "user", fmt.Sprint(p.uid), "vnet_hdr"); err != nil {
+	// Also for one that is there: an earlier start may have been cut short here.
+	if _, err := command(ctx, "ip", "address", "replace", p.host.String()+"/30", "dev", p.tap); err != nil {
 		return err
 	}
 	if err := os.WriteFile("/proc/sys/net/ipv6/conf/"+p.tap+"/disable_ipv6", []byte("1"), 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if _, err := command(ctx, "ip", "address", "add", p.host.String()+"/30", "dev", p.tap); err != nil {
 		return err
 	}
 	_, err := command(ctx, "ip", "link", "set", p.tap, "up")
