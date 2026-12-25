@@ -3,17 +3,14 @@
 
 import { existsSync } from 'node:fs';
 
+import { codeOf } from './spec-files.mjs';
+
 const [base] = process.argv.slice(2);
 const changed = new Set(base ? (await Bun.$`git diff --name-only ${base}...HEAD`.text()).trim().split('\n') : []);
 const problems = [];
 
 for (const spec of new Bun.Glob('specs/*.tla').scanSync()) {
-  const [, list = ''] = /Code it stands for:\n([^]*?)\n\s*(?:\n|\*\))/.exec(await Bun.file(spec).text()) ?? [];
-
-  const files = list
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/)[0])
-    .filter(Boolean);
+  const files = codeOf(await Bun.file(spec).text());
 
   if (files.length === 0) problems.push(`${spec} has no "Code it stands for:" list`);
 

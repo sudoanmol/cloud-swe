@@ -30,8 +30,8 @@ jobs:
       - run: bun run typecheck
       - run: bun run fmt:check
       - run: bun run knip
-      # The TLA+ models in specs/.
-      - run: bun run verify
+      # The TLA+ models in specs/. A pull request leaves the slowest one out unless it changed (scripts/verify.mjs).
+      - run: bun run verify ${{ github.event_name == 'pull_request' && 'HEAD^' || '' }}
       # Fails a pull request that changes a modelled file and not its model.
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
