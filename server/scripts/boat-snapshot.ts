@@ -8,7 +8,7 @@ import { setTimeout } from 'node:timers/promises';
 
 import { z } from 'zod';
 
-import { ask, erase, One, pathOf, readIdentity, START, untilReady } from '../src/sandboxes/boat.ts';
+import { ask, erase, labelled, One, pathOf, readIdentity, START, untilReady } from '../src/sandboxes/boat.ts';
 import { WorkspaceError } from '../src/sandboxes/errors.ts';
 
 const env = z
@@ -48,10 +48,14 @@ const files = new Bun.Archive(
   { compress: 'gzip' },
 );
 
+// How a run finds the machine of one that was cut off, after which install.sh always runs this again.
+const LABEL = 'cloud-swe-snapshot';
+
 const wanted = {
   name: `${env.BOAT_SNAPSHOT}-build`,
   type: 'default',
   ttlSeconds: 1800,
+  labels: { [LABEL]: env.BOAT_SNAPSHOT },
   network: { inbound: 'boat-only', inboundAllow: [] },
   ...START,
   monitoring: false,
@@ -74,6 +78,8 @@ async function make() {
     }
   }
 }
+
+for (const left of await labelled(env, LABEL, env.BOAT_SNAPSHOT, limit)) await erase(env, left.id, limit);
 
 const id = await make();
 
