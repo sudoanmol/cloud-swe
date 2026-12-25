@@ -84,7 +84,7 @@ export const checked =
   };
 
 /** What the server does inside a sandbox, but for its headers, which don't live in there. `request` is `checked`. */
-export function guestApi(request: Send): Omit<SandboxApi, 'setHeaders' | 'hasHeaders'> {
+export function guestApi(request: Send): Omit<SandboxApi, 'setHeaders' | 'hasHeaders' | 'connect'> {
   async function readBytes(path: string, signal: AbortSignal, maxBytes?: number) {
     const response = await request('GET', fileRoute(path, fileLimit(maxBytes)), signal);
     const bytes = new Uint8Array(await response.arrayBuffer());

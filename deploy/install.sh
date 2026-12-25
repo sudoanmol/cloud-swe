@@ -57,16 +57,22 @@ if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /et
   [[ -e $keys/ssh.key ]] || ssh-keygen -q -t ed25519 -N '' -C cloud-swe -f $keys/ssh.key
   chown -R $tunnels: $keys
 
-  unit=/etc/systemd/system/$tunnels.service
+  replace_tunnels() {
+    local unit=/etc/systemd/system/$tunnels.service
 
-  if ! cmp -s "$release/bin/cswe-host" "$root/tunnels/cswe-host" || ! cmp -s "$release/deploy/$tunnels.service" $unit; then
-    install -D -m 755 "$release/bin/cswe-host" "$root/tunnels/cswe-host.new"
-    mv "$root/tunnels/cswe-host.new" "$root/tunnels/cswe-host"
-    install -m 644 "$release/deploy/$tunnels.service" $unit
-    systemctl daemon-reload
-    systemctl enable --quiet $tunnels
-    systemctl restart $tunnels
-  fi
+    if ! cmp -s "$release/bin/cswe-host" "$root/tunnels/cswe-host" || ! cmp -s "$release/deploy/$tunnels.service" $unit; then
+      install -D -m 755 "$release/bin/cswe-host" "$root/tunnels/cswe-host.new"
+      mv "$root/tunnels/cswe-host.new" "$root/tunnels/cswe-host"
+      install -m 644 "$release/deploy/$tunnels.service" $unit
+      systemctl daemon-reload
+      systemctl enable --quiet $tunnels
+      systemctl restart $tunnels
+    fi
+  }
+
+  # The snapshot is made with the service's key, so a first one needs it to run. One that runs already is replaced only
+  # after that: Boat may have no machine, and a deploy that ends here leaves the service that knows today's sandboxes.
+  systemctl is-active --quiet $tunnels || replace_tunnels
 
   # What new sandboxes start from, made again when a part of it has changed, or its name or the account.
   recipe=$({ cat "$release/bin/recipe" $keys/ca/ca.crt && grep -E '^BOAT_(API_KEY|SNAPSHOT)=' /etc/cloud-swe.env; } |
@@ -78,6 +84,8 @@ if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /et
       --working-directory="$release/server" "$release/bun" scripts/boat-snapshot.ts "$release/bin/cswe-exec"
     echo "$recipe" >"$root/boat-snapshot"
   fi
+
+  replace_tunnels
 fi
 
 ln -sfn "$release" "$root/current"

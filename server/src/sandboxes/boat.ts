@@ -21,6 +21,8 @@ export const BOAT_RECORDS = '/var/lib/cswe/commands';
 
 const API = 'https://boat.dev/api/v1';
 const LOOK_MS = 250;
+/** How long Boat may say nothing of a sandbox that starts. */
+const SILENT_MS = 15_000;
 
 // How long one start may take until its tunnel is open, one call of it to Boat, and one to the tunnels' service, which
 // tries for a minute by itself.
@@ -50,6 +52,8 @@ const Box = z.object({
   sshEndpoint: z.string().nullish(),
   dataExpiredAt: z.string().nullish(),
   createdAt: z.string().nullish(),
+  /** When its files were last saved. */
+  snapshotCompletedAt: z.string().nullish(),
   labels: z.record(z.string(), z.string()).default({}),
 });
 
@@ -77,7 +81,7 @@ class BoatError extends WorkspaceError {
 }
 
 /** Boat did nothing, and asking again later may work. */
-const NO_STARTS = ['rate_limited', 'limit_reached'];
+const NO_STARTS = ['rate_limited', 'IP_RATE_LIMIT_EXCEEDED', 'limit_reached', 'member_limit_reached'];
 const NO_MACHINE = [
   'no_ready_machine',
   'service_unavailable',
@@ -298,22 +302,25 @@ async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | u
   if (!response.ok) throw new WorkspaceError('unavailable', response.status);
 }
 
-/** Waits for a sandbox that Boat starts. `reachable` is called with its address once it has a machine, before it is ready. */
+/**
+ * Waits for a sandbox that Boat starts. `reachable` is called with its address once it has a machine, before it is ready.
+ * One that may hold logins of the account is stopped, and this throws `refused`.
+ */
 export async function untilReady(
   env: BoatKey,
   sandboxId: string,
   signal: AbortSignal,
   reachable?: (address: string) => void,
 ) {
-  for (let early = false, unanswered = 0; ; await setTimeout(LOOK_MS, undefined, { signal })) {
+  for (let early = false, answered = Date.now(); ; await setTimeout(LOOK_MS, undefined, { signal })) {
     let box: Box;
 
     try {
       box = await look(env, sandboxId, signal);
-      unanswered = 0;
+      answered = Date.now();
     } catch (error) {
       if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
-      if (signal.aborted || ++unanswered === 5) throw error;
+      if (signal.aborted || Date.now() - answered > SILENT_MS) throw error;
       continue;
     }
 
@@ -329,10 +336,11 @@ export async function untilReady(
     if (state !== 'running') return state;
 
     // Boat puts the logins of whoever owns the account into a sandbox unless it is told not to. The agent must never get
-    // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason.
+    // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason. It may hold a
+    // chat's work, so only a caller that knows better deletes it.
     if (box.holdsCreatorLogins !== false) {
-      logEvent('Sandbox with logins deleted', { sandbox: sandboxId, provider: 'boat' }, 'error');
-      await erase(env, sandboxId, signal);
+      logEvent('Sandbox with logins stopped', { sandbox: sandboxId, provider: 'boat' }, 'error');
+      await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, within(signal, CALL_MS), {});
       throw new WorkspaceError('refused');
     }
 
@@ -408,8 +416,11 @@ function open(env: ProviderKeys, sandboxId: string, chat?: string): SandboxApi {
     return send(method, route, signal, body);
   });
 
+  const guest = guestApi(request);
+
   return {
-    ...guestApi(request),
+    ...guest,
+    connect: (signal) => guest.info('.', signal),
     async setHeaders(headers) {
       headersOf.set(sandboxId, headers);
       const response = await send('PUT', '/headers', AbortSignal.timeout(10_000), { headers });
@@ -463,8 +474,14 @@ export const boat: Provider = {
     const boxes = await labelled(env, WORKSPACE_LABEL, workspaceId, signal);
 
     if (boxes.length > 1) throw new WorkspaceError('uncertain');
+    const [box] = boxes;
 
-    return boxes[0]?.id ?? null;
+    if (!box) return null;
+    // Its start failed before anything was saved, so there is nothing to lose, and nothing that it could wake from.
+    if (box.state !== 'error' || box.snapshotCompletedAt) return box.id;
+    await erase(env, box.id, signal);
+
+    return null;
   },
   async create(env, { workspaceId }, installationId, signal) {
     if (!env.BOAT_SNAPSHOT || !env.BOAT_IDLE_MINUTES) throw new WorkspaceError('configuration');
@@ -501,7 +518,8 @@ export const boat: Provider = {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
   async resume(env, sandboxId, ttlSeconds, signal) {
-    const state = stateOf(await look(env, sandboxId, signal));
+    const box = await look(env, sandboxId, signal);
+    const state = stateOf(box);
 
     if (state === 'deleted') throw new WorkspaceError('expired');
     if (state !== 'stopped') return boat.renew(env, sandboxId, ttlSeconds, signal);
@@ -510,10 +528,16 @@ export const boat: Provider = {
     // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
     const wanted = { ...START, keepFiles: true, ttlSeconds };
 
+    const about = { sandbox: sandboxId, provider: 'boat', saved: box.snapshotCompletedAt ?? undefined };
+    if (box.state === 'error') logEvent('Sandbox goes back to its last save', about, 'warn');
+
     for (;;) {
       try {
         return void (await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted));
       } catch (error) {
+        // An earlier try did it, and only its answer was lost.
+        if (error instanceof BoatError && error.code === 'sandbox_resuming') return;
+
         if (!(error instanceof BoatError && error.code === 'sandbox_stopping')) throw error;
         // It is still being saved, which ends by itself and is no reason to wait in line.
         do await setTimeout(1000, undefined, { signal });

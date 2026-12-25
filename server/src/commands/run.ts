@@ -42,6 +42,7 @@ async function prepare(
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, sandbox, warn);
+  await sandbox.connect?.(call.signal);
   // Cancelled, or the server is stopping. With no record, the call that runs again after a restart starts fresh.
   call.signal.throwIfAborted();
 

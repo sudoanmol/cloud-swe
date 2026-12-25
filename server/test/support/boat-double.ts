@@ -21,6 +21,8 @@ type Box = {
   sshKey?: string;
   /** The last deadline that was asked for. */
   ttlSeconds?: number;
+  /** Whether Boat has saved its files. */
+  isSaved?: boolean;
 };
 
 const Headers = z.record(z.string(), z.record(z.string(), z.string()));
@@ -48,13 +50,14 @@ export function boatDouble() {
   const refuse = (status: number, code: string, retryAfterSeconds?: number) =>
     Response.json({ code, error: code, retryAfterSeconds }, { status });
 
-  const shown = ({ id, state, labels, holdsCreatorLogins }: Box) => ({
+  const shown = ({ id, state, labels, holdsCreatorLogins, isSaved }: Box) => ({
     id,
     state,
     labels,
     holdsCreatorLogins,
     sshEndpoint: state === 'provisioning' ? null : `203.0.113.7:${22_000 + [...boxes.keys()].indexOf(id)}`,
     createdAt: new Date().toISOString(),
+    snapshotCompletedAt: isSaved ? new Date().toISOString() : null,
   });
 
   /** Starts one, or says why not. */
@@ -101,11 +104,11 @@ export function boatDouble() {
     commands: [] as string[],
     /** The sandbox of a chat, by its workspace ID. */
     of: (workspaceId: string) => [...boxes.values()].find((box) => box.workspaceId === workspaceId),
-    /** Puts one to sleep, or only begins to: Boat saves it first. */
-    sleep(workspaceId: string, state: 'archiving' | 'archived' = 'archived') {
+    /** Puts one to sleep, or only begins to: Boat saves it first. In `error` its machine is lost. */
+    sleep(workspaceId: string, state: 'archiving' | 'archived' | 'error' = 'archived') {
       const box = double.of(workspaceId);
 
-      if (box) box.state = state;
+      if (box) Object.assign(box, { state, isSaved: true });
     },
     boot(state: 'provisioned' | 'ready' = 'ready') {
       for (const box of boxes.values()) if (box.state.startsWith('provision')) box.state = state;
@@ -190,7 +193,7 @@ export function boatDouble() {
 
           return start(box, body);
         case 'POST stop':
-          box.state = 'archived';
+          Object.assign(box, { state: 'archived', isSaved: true });
 
           return Response.json({ sandbox: shown(box) }, { status: 202 });
         case 'PUT network':

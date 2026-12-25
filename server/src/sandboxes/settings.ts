@@ -30,9 +30,10 @@ export function sandboxTtls(
   env: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS' | 'BOAT_IDLE_MINUTES'>,
   provider: WorkspaceProvider,
 ) {
-  // Three missed renewals before the provider stops a sandbox whose run is still going.
-  const active = Math.ceil(env.KEEPALIVE_INTERVAL_SECONDS * 3);
   const idle = provider === 'boat' ? boatIdleSeconds(env) : IDLE_TTL_SECONDS[provider];
+  // Three missed renewals before the provider stops a sandbox whose run is still going. At Boat a stop ends its programs,
+  // so there it has at least the time that it gets after the run anyway.
+  const active = Math.max(Math.ceil(env.KEEPALIVE_INTERVAL_SECONDS * 3), provider === 'boat' ? idle : 0);
 
   // At our own server the two are apart: being idle never ends the time a run asked for.
   return {

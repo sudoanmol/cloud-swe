@@ -79,6 +79,11 @@ export interface SandboxApi {
    * values are secrets: never log them.
    */
   setHeaders(headers: HostHeaders): Promise<void>;
+  /**
+   * Opens the way to the sandbox if it is lost, so that a command sent next arrives at once. Missing where there is none
+   * to lose.
+   */
+  connect?(signal: AbortSignal): Promise<unknown>;
   /** Whether the headers set last are in force, or will be when the sandbox wakes. Missing where the provider keeps them. */
   hasHeaders?(): boolean;
 }
