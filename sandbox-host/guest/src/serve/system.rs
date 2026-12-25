@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -30,12 +31,23 @@ pub fn sync() {
     unsafe { libc::sync() };
 }
 
+const SWAPPINESS: &str = "/proc/sys/vm/swappiness";
+
 /// Gives up memory that only holds file contents, which can be read from the disk again. Answers the memory in use before
 /// and after. The host learns of the freed pages by itself, through the balloon.
 pub fn reclaim() -> io::Result<Value> {
+    // One at a time: a second one would take the 0 below for the setting to go back to.
+    static ALONE: Mutex<()> = Mutex::new(());
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+
     let (before, files, _) = memory()?;
+    // Some of these files can't be freed. The kernel would make up for them with memory of programs, which it swaps out.
+    let swappiness = fs::read(SWAPPINESS)?;
+    fs::write(SWAPPINESS, "0")?;
+    let freed = fs::write("/sys/fs/cgroup/memory.reclaim", files.to_string());
+    fs::write(SWAPPINESS, swappiness)?;
     // Asked for more than there is, the kernel frees what it can and answers EAGAIN.
-    match fs::write("/sys/fs/cgroup/memory.reclaim", files.to_string()) {
+    match freed {
         Err(error) if error.raw_os_error() != Some(libc::EAGAIN) => return Err(error),
         _ => {}
     }

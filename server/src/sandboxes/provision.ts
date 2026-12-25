@@ -5,7 +5,7 @@ import type { Env } from '../env.ts';
 import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
-import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
+import { madeNothing, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import { openSandbox, provisionWorkspace, resumeWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
 import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
@@ -232,10 +232,8 @@ export class Provisioner {
     if (sandboxId instanceof WorkspaceError) {
       const { reason } = sandboxId;
 
-      // Only a definite refusal proves nothing was created. Any other failure may have made a sandbox, so it keeps
-      // holding a slot until the retry window closes.
-      if (reason === 'refused' || reason === 'configuration' || reason === 'no_room')
-        return this.noneMade(workspaceId, reason);
+      // One that may have been made keeps holding a slot until the retry window closes.
+      if (madeNothing(sandboxId)) return this.noneMade(workspaceId, reason);
       this.mayLand(workspaceId);
 
       return failure(WORKSPACE_API_ERROR[reason]);
@@ -282,7 +280,7 @@ export class Provisioner {
   }
 
   /** Gives back the slot of a sandbox that was certainly not made. */
-  private noneMade(workspaceId: string, reason: 'refused' | 'configuration' | 'no_room') {
+  private noneMade(workspaceId: string, reason: WorkspaceError['reason']) {
     releaseProvisioning(this.db, workspaceId);
 
     return failure(WORKSPACE_API_ERROR[reason]);

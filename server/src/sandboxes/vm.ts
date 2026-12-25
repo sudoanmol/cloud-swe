@@ -8,9 +8,9 @@ import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
 import { untilAborted } from '../lib/concurrency.ts';
-import { logCallFailed } from '../lib/errors.ts';
+import { logCallFailed, logFault } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
-import { WorkspaceError } from './errors.ts';
+import { madeNothing, WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
@@ -62,6 +62,11 @@ async function send(env: ProviderKeys, method: Method, path: string, signal: Abo
   });
 }
 
+const isGone = ({ status }: Response) => status === 404 || status === 410;
+
+/** What an answer of the server's own calls its error. One of what is in front of it has none. */
+const errorName = async (response: Response) => Refused.safeParse(await response.json().catch(() => null)).data?.error;
+
 /**
  * One call. After a reboot the server has no key for its disk and refuses everything with 423: then it gets the key, and
  * the call goes again, which is safe even for a command because nothing was done.
@@ -69,6 +74,8 @@ async function send(env: ProviderKeys, method: Method, path: string, signal: Abo
 async function call(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Json | Uint8Array) {
   const response = await send(env, method, path, signal, body);
 
+  // "Gone" makes a chat give its sandbox up, so only the server's own word counts.
+  if (isGone(response) && !(await errorName(response))) throw new WorkspaceError('unavailable', response.status);
   if (response.status !== 423) return response;
   const key = env.SANDBOX_HOST_DISK_KEY ?? (env.MASTER_KEY && sandboxDiskKey(env.MASTER_KEY));
 
@@ -80,21 +87,22 @@ async function call(env: ProviderKeys, method: Method, path: string, signal: Abo
   return send(env, method, path, signal, body);
 }
 
-/** Why the server didn't do it. Every answer of its own that isn't a success means that nothing was made. */
+/**
+ * Why the server didn't do it. An answer of its own names its error, and a refusal among them means that nothing was
+ * made. One without a name comes from what is in front of the server, which doesn't know what the server did.
+ */
 async function refusal(response: Response) {
   const { status } = response;
 
   if (status === 401) return new WorkspaceError('configuration', status);
-  if (status === 503 && Refused.safeParse(await response.json().catch(() => null)).data?.error === 'no_memory')
-    return new WorkspaceError('no_room');
+  const name = await errorName(response);
 
+  if (name === 'no_memory') return new WorkspaceError('no_room');
   // 507 is no room on the disk.
-  const refused = (status >= 400 && status < 500) || status === 503 || status === 507;
+  const refused = name !== undefined && ((status >= 400 && status < 500) || status === 507);
 
   return new WorkspaceError(refused ? 'refused' : 'unavailable', status);
 }
-
-const isGone = ({ status }: Response) => status === 404 || status === 410;
 
 /** Asks about one sandbox or changes it, and returns its state. */
 async function state(
@@ -254,16 +262,32 @@ const resetRepository = [
   'git reset -q --hard && git clean -fdq',
 ].join('\n');
 
+/**
+ * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
+ * work in the repositories, given by path, stays behind. One that can't be made whole is deleted, which uses up its ID;
+ * after a refusal the same ID can be asked for again.
+ */
 async function copySandbox(
   env: ProviderKeys,
   { from, to, installationId, chat, repositories }: CopyRequest,
   signal: AbortSignal,
 ) {
+  const discard = () =>
+    vm
+      .delete(env, to, AbortSignal.timeout(30_000))
+      .catch((error) => logFault('A failed copy was not deleted', error, { chat, sandbox: to }));
+
+  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat }).catch(
+    async (error) => {
+      // Without an answer it may have been made.
+      if (!madeNothing(error)) await discard();
+      throw error;
+    },
+  );
+
+  if (copied === 'deleted') throw new WorkspaceError('expired');
+
   try {
-    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
-
-    if (copied === 'deleted') throw new WorkspaceError('expired');
-
     while (copied === 'starting') {
       await setTimeout(500, undefined, { signal });
       copied = await state(env, 'GET', to, signal);
@@ -278,8 +302,7 @@ async function copySandbox(
       if (exitCode !== 0) throw new WorkspaceError('unavailable');
     }
   } catch (error) {
-    // Also when no answer came: it may have been made.
-    await vm.delete(env, to, AbortSignal.timeout(30_000));
+    await discard();
     throw error;
   }
 }

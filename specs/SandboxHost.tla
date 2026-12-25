@@ -10,6 +10,8 @@
     - VMs that may still grow all fit (Fits).
     - The image a VM runs from stays on disk (ImageKept), and a parent is awake while it is copied (ParentAwake).
     - Every resume and copy gets an answer, and no VM stays frozen (Answered, CopyEnds, Thaws).
+    - Once a delete has its answer, the sandbox is gone, also one whose creation was under way (Deleted).
+    - A sandbox that is stopped keeps no image but the one of its next wake (NothingLeft).
 
   Code it stands for:
     sandbox-host/host/host.go   create, resume, delete, start
@@ -31,11 +33,13 @@
       little a while after its start, or because its file caches were cleared. Clearing holds nothing, waits for nobody
       and may fail, so it is no step of its own. That a light VM grows later is for the swap to catch.
     - Who waits longest for a lock. Go serves them in turn, and here the calls are few.
+    - That a copy which can't start is taken back. Here it stays, stopped.
     - A creation, which is a copy without a parent, and the calls about files and commands: no sleep begins during a
       short one, and it cuts the long ones.
     - A shutdown of the server. No start begins any more, those under way end, and then each sandbox sleeps as it
       always does. Where that fails, it is a PowerLoss.
     - A new host kernel and a full disk, which drop images. DropImage stands for both.
+    - A VM that can't be ended after a failed start. Its image stays then, until the next start or a restart.
 
   Each switch takes one guard away and has a .cfg that sets it alone, which `bun run verify` expects to fail.
 
@@ -59,7 +63,10 @@ CONSTANTS
   LaunchUnproven,   \* bug: a start doesn't make sure that the old VM is gone, and a restart leaves it
   UsedImageDeleted, \* bug: a restart deletes every image that isn't a sandbox's next one
   ParentFree,       \* bug: a copy doesn't hold its parent
-  FrozenForgotten   \* bug: a restart leaves a frozen VM as it is
+  FrozenForgotten,  \* bug: a restart leaves a frozen VM as it is
+  InsertBlind,      \* bug: a creation is recorded without looking at the deleted IDs
+  DeleteLooksFirst, \* bug: a delete looks for the sandbox before it notes the ID as deleted
+  ImagesLeft        \* bug: the used image stays when a VM ends by itself or can't start
 
 VARIABLES
   \* The database.
@@ -68,6 +75,7 @@ VARIABLES
   used,     \* the image its VM started from, 0 for none
   working,  \* the working mark
   light,    \* it uses little memory, and has had its time to grow
+  gone,     \* a delete: no, begun, answered. Its ID counts as deleted from the first step on, and for good
   \* The server.
   vm,       \* none, loading (a process without a VM in it), frozen, running
   files,    \* the images on disk
@@ -86,7 +94,7 @@ VARIABLES
   stops, calls,
   broken    \* the promises that a step broke
 
-db == <<st, next, used, working, light>>
+db == <<st, next, used, working, light, gone>>
 server == <<vm, files, torn, last, passed>>
 service == <<pc, load, parent, room, victim, tried, asked>>
 vars == <<db, server, service, stops, calls, broken>>
@@ -102,7 +110,7 @@ TypeOK ==
                        "queue", "make", "clone", "launch", "load", "go", "tell"}]
   /\ parent \in [Boxes -> Boxes \cup {None}]
   /\ room \in Boxes \cup {None} /\ victim \in Boxes \cup {None} /\ tried \in SUBSET Boxes
-  /\ light \in [Boxes -> BOOLEAN]
+  /\ light \in [Boxes -> BOOLEAN] /\ gone \in [Boxes -> {"no", "begun", "answered"}]
   /\ stops \in 0..Stops /\ calls \in 0..Calls
   /\ broken \in SUBSET {"ContinuesOnce", "OneVM", "WorkingStaysAwake", "ParentAwake"}
 
@@ -117,10 +125,11 @@ Init ==
   /\ pc = [b \in Boxes |-> "idle"]
   /\ parent = [b \in Boxes |-> None]
   /\ room = None /\ victim = None /\ tried = {}
-  /\ light = [b \in Boxes |-> FALSE]
+  /\ light = [b \in Boxes |-> FALSE] /\ gone = [b \in Boxes |-> "no"]
   /\ stops = 0 /\ calls = 0 /\ broken = {}
 
 Held(b) == pc[b] # "idle" \/ (~ParentFree /\ \E c \in Boxes : parent[c] = b)
+Gone(b) == gone[b] = "answered" \/ (gone[b] = "begun" /\ ~DeleteLooksFirst)
 Go(b, step) == pc' = [pc EXCEPT ![b] = step]
 Break(what, when) == broken' = IF when THEN broken \cup {what} ELSE broken
 
@@ -177,7 +186,7 @@ Record(b) ==
           /\ Go(b, "end")
           /\ Break("WorkingStaysAwake", working[b])
      ELSE Go(b, "thaw") /\ UNCHANGED <<st, next, broken>>
-  /\ UNCHANGED <<used, working, light, server, load, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<used, working, light, gone, server, load, parent, room, victim, tried, asked, stops, calls>>
 
 Thaw(b) ==
   /\ pc[b] = "thaw"
@@ -192,7 +201,7 @@ ThawFails(b) ==
   /\ vm' = [vm EXCEPT ![b] = "none"]
   /\ st' = IF st[b] = "running" THEN [st EXCEPT ![b] = "stopped"] ELSE st
   /\ Go(b, "tidy")
-  /\ UNCHANGED <<next, used, working, light, files, torn, last, passed, load, parent, room, victim, tried, asked, broken, calls>>
+  /\ UNCHANGED <<next, used, working, light, gone, files, torn, last, passed, load, parent, room, victim, tried, asked, broken, calls>>
 
 End(b) ==
   /\ pc[b] = "end"
@@ -219,17 +228,17 @@ Ask(b) ==
   /\ working' = [working EXCEPT ![b] = TRUE]
   /\ asked' = [asked EXCEPT ![b] = st[b] # "running"]
   /\ calls < Calls /\ calls' = calls + 1
-  /\ UNCHANGED <<st, next, used, light, server, pc, load, parent, room, victim, tried, stops, broken>>
+  /\ UNCHANGED <<st, next, used, light, gone, server, pc, load, parent, room, victim, tried, stops, broken>>
 
 WorkEnds(b) ==
   /\ working[b]
   /\ working' = [working EXCEPT ![b] = FALSE]
-  /\ UNCHANGED <<st, next, used, light, server, service, stops, broken, calls>>
+  /\ UNCHANGED <<st, next, used, light, gone, server, service, stops, broken, calls>>
 
 Settles(b) ==
   /\ st[b] = "running" /\ vm[b] = "running" /\ pc[b] = "idle" /\ ~light[b]
   /\ light' = [light EXCEPT ![b] = TRUE]
-  /\ UNCHANGED <<st, next, used, working, server, service, stops, calls, broken>>
+  /\ UNCHANGED <<st, next, used, working, gone, server, service, stops, calls, broken>>
 
 Serve(b) ==
   /\ asked[b] /\ ~Held(b)
@@ -240,7 +249,7 @@ Serve(b) ==
 
 \* copy() holds the parent first, and then waits for room.
 Copy(c, p) ==
-  /\ st[c] = "none" /\ ~Held(c)
+  /\ st[c] = "none" /\ ~Held(c) /\ ~Gone(c)
   /\ st[p] = "running" /\ ~Held(p) /\ p # c
   /\ parent' = [parent EXCEPT ![c] = p]
   /\ Go(c, "queue")
@@ -260,10 +269,13 @@ Queue(b) ==
 Starts(b) == st[b] \in {"creating", "starting"} \/ pc[b] \in {"clone", "launch", "load", "go", "tell"}
 Taken == {b \in Boxes : (vm[b] # "none" /\ ~light[b]) \/ (~StartsUncounted /\ Starts(b))}
 
+\* insert() refuses a deleted ID in the statement that records the sandbox, and setStarting() one that isn't stopped.
+MayStart(b) == st[b] = "stopped" \/ (st[b] = "none" /\ (InsertBlind \/ ~Gone(b)))
+
 Admit(b) ==
   /\ pc[b] = "make" /\ victim = None
   /\ Cardinality(Taken) < Cap
-  /\ st[b] \in {"none", "stopped"}
+  /\ MayStart(b)
   /\ room' = None
   /\ load' = [load EXCEPT ![b] = next[b]]
   /\ IF parent[b] # None
@@ -275,7 +287,7 @@ Admit(b) ==
           /\ used' = [used EXCEPT ![b] = next[b]]
           /\ Go(b, "launch")
   /\ light' = [light EXCEPT ![b] = FALSE]
-  /\ UNCHANGED <<working, server, parent, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<working, gone, server, parent, victim, tried, asked, stops, broken, calls>>
 
 \* The parent of a copy is held, so it is no candidate.
 Candidates == {v \in Boxes \ tried : MaySleep(v) /\ (SleeperWaits \/ ~Held(v))}
@@ -311,7 +323,7 @@ Slept(b) ==
 Refuse(b) ==
   /\ pc[b] = "make" /\ victim = None
   /\ \/ Cardinality(Taken) >= Cap /\ Candidates = {}
-     \/ st[b] \notin {"none", "stopped"}
+     \/ ~MayStart(b)
   /\ room' = None
   /\ parent' = [parent EXCEPT ![b] = None]
   /\ asked' = [asked EXCEPT ![b] = FALSE]
@@ -327,7 +339,7 @@ Clone(c) ==
   /\ parent' = [parent EXCEPT ![c] = None]
   /\ st' = IF st[c] = "creating" THEN [st EXCEPT ![c] = "starting"] ELSE st
   /\ Go(c, "launch")
-  /\ UNCHANGED <<next, used, working, light, server, load, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<next, used, working, light, gone, server, load, room, victim, tried, asked, stops, calls>>
 
 \* launch() ends what is left of an earlier VM, and starts an empty process.
 Launch(b) ==
@@ -367,18 +379,28 @@ LoadFails(b) ==
   /\ Go(b, "launch")
   /\ UNCHANGED <<db, files, torn, last, passed, parent, room, victim, tried, asked, stops, broken, calls>>
 
+\* restart(): not from the disk either. It is ended, and stays stopped for another try.
+StartFails(b) ==
+  /\ pc[b] = "load" /\ load[b] = 0
+  /\ stops < Stops /\ stops' = stops + 1
+  /\ vm' = [vm EXCEPT ![b] = "none"]
+  /\ st' = IF st[b] = "starting" THEN [st EXCEPT ![b] = "stopped"] ELSE st
+  /\ asked' = [asked EXCEPT ![b] = FALSE]
+  /\ Go(b, IF ImagesLeft THEN "idle" ELSE "tidy")
+  /\ UNCHANGED <<next, used, working, light, gone, files, torn, last, passed, load, parent, room, victim, tried, broken, calls>>
+
 Tell(b) ==
   /\ pc[b] = "tell"
   /\ IF st[b] = "starting" THEN st' = [st EXCEPT ![b] = "running"] ELSE UNCHANGED st
   /\ next' = [next EXCEPT ![b] = 0]
   /\ asked' = [asked EXCEPT ![b] = FALSE]
   /\ Go(b, "idle")
-  /\ UNCHANGED <<used, working, light, server, load, parent, room, victim, tried, stops, broken, calls>>
+  /\ UNCHANGED <<used, working, light, gone, server, load, parent, room, victim, tried, stops, broken, calls>>
 
 ----
 \* What else happens.
 
-\* The agent turns its VM off, or it dies. watch() hears of it.
+\* The agent turns its VM off, or it dies. watch() hears of it, and ended() records it.
 Dies(b) ==
   /\ vm[b] = "running" /\ pc[b] = "idle"
   /\ stops < Stops /\ stops' = stops + 1
@@ -388,20 +410,31 @@ Dies(b) ==
 Noticed(b) ==
   /\ st[b] = "running" /\ vm[b] = "none" /\ ~Held(b)
   /\ st' = [st EXCEPT ![b] = "stopped"]
-  /\ Go(b, "tidy")
-  /\ UNCHANGED <<next, used, working, light, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ Go(b, IF ImagesLeft THEN "idle" ELSE "tidy")
+  /\ UNCHANGED <<next, used, working, light, gone, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 DropImage(b) ==
   /\ st[b] = "stopped" /\ ~Held(b) /\ next[b] # 0
   /\ next' = [next EXCEPT ![b] = 0]
   /\ Go(b, "tidy")
-  /\ UNCHANGED <<st, used, working, light, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
+  /\ UNCHANGED <<st, used, working, light, gone, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
+
+\* delete() notes the ID, also one it doesn't know: its creation may still be on the way.
+Doomed(b) == IF st[b] = "none" THEN st ELSE [st EXCEPT ![b] = "deleting"]
 
 Delete(b) ==
-  /\ st[b] \notin {"none", "deleting"}
-  /\ st' = [st EXCEPT ![b] = "deleting"]
+  /\ gone[b] = "no"
+  /\ gone' = [gone EXCEPT ![b] = "begun"]
+  /\ st' = IF DeleteLooksFirst THEN Doomed(b) ELSE st
   /\ calls < Calls /\ calls' = calls + 1
   /\ UNCHANGED <<next, used, working, light, server, service, stops, broken>>
+
+\* And then it looks whether there is a sandbox. After a crash the app server asks again, which is this step too.
+DeleteLooks(b) ==
+  /\ gone[b] = "begun"
+  /\ gone' = [gone EXCEPT ![b] = "answered"]
+  /\ st' = IF DeleteLooksFirst THEN st ELSE Doomed(b)
+  /\ UNCHANGED <<next, used, working, light, server, service, stops, broken, calls>>
 
 FinishDelete(b) ==
   /\ st[b] = "deleting" /\ ~Held(b)
@@ -411,7 +444,7 @@ FinishDelete(b) ==
   /\ asked' = [asked EXCEPT ![b] = FALSE]
   /\ vm' = [vm EXCEPT ![b] = "none"]
   /\ files' = [files EXCEPT ![b] = {}] /\ torn' = [torn EXCEPT ![b] = {}]
-  /\ UNCHANGED <<light, last, passed, pc, load, parent, room, victim, tried, stops, broken, calls>>
+  /\ UNCHANGED <<light, gone, last, passed, pc, load, parent, room, victim, tried, stops, broken, calls>>
 
 ----
 \* Crashes, and what recover() makes of them. Until it has, it holds the sandbox.
@@ -462,7 +495,7 @@ Recover(b) ==
         /\ Go(b, "idle")
         /\ UNCHANGED <<st, next, vm, passed, broken>>
   /\ load' = [load EXCEPT ![b] = IF RecordLate /\ st[b] = "starting" THEN next[b] ELSE 0]
-  /\ UNCHANGED <<used, working, light, files, torn, last, parent, room, victim, tried, asked, stops, calls>>
+  /\ UNCHANGED <<used, working, light, gone, files, torn, last, parent, room, victim, tried, asked, stops, calls>>
 
 ----
 \* What the service does by itself once it can.
@@ -470,12 +503,12 @@ Work(b) ==
   \/ Freeze(b) \/ Write(b) \/ Flush(b) \/ Record(b) \/ Thaw(b) \/ End(b) \/ Tidy(b)
   \/ Serve(b) \/ Queue(b) \/ Admit(b) \/ PickHeld(b) \/ Slept(b) \/ Refuse(b) \/ (\E v \in Boxes : Pick(b, v))
   \/ Clone(b) \/ Launch(b) \/ Load(b) \/ GoOn(b) \/ Boot(b) \/ Tell(b)
-  \/ Noticed(b) \/ FinishDelete(b) \/ Recover(b)
+  \/ Noticed(b) \/ DeleteLooks(b) \/ FinishDelete(b) \/ Recover(b)
 
 Next ==
   \/ \E b \in Boxes :
        \/ Work(b)
-       \/ FallAsleep(b) \/ SleepFails(b) \/ ThawFails(b) \/ LoadFails(b)
+       \/ FallAsleep(b) \/ SleepFails(b) \/ ThawFails(b) \/ LoadFails(b) \/ StartFails(b)
        \/ Ask(b) \/ WorkEnds(b) \/ Settles(b) \/ Dies(b) \/ DropImage(b) \/ Delete(b)
        \/ \E p \in Boxes : Copy(b, p)
   \/ Crash \/ PowerLoss
@@ -489,6 +522,9 @@ WorkingStaysAwake == "WorkingStaysAwake" \notin broken
 ParentAwake == "ParentAwake" \notin broken
 Fits == Cardinality({b \in Boxes : vm[b] # "none" /\ ~light[b]}) <= Cap
 ImageKept == \A b \in Boxes : vm[b] \in {"frozen", "running"} /\ used[b] # 0 => used[b] \in files[b]
+
+Deleted == \A b \in Boxes : gone[b] = "answered" => st[b] \in {"none", "deleting"}
+NothingLeft == \A b \in Boxes : pc[b] = "idle" /\ st[b] = "stopped" => files[b] \subseteq {next[b]}
 
 Answered == \A b \in Boxes : asked[b] ~> ~asked[b]
 CopyEnds == \A b \in Boxes : parent[b] # None ~> parent[b] = None

@@ -191,6 +191,24 @@ test('a key changed or deleted in Settings reaches a sandbox that sleeps, also a
   await waitFor(headers, (sent) => !sent.includes('new-key'));
 });
 
+test('a start gives no key to a sandbox that has them all, and opens no chat for it', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  const { id, workspace } = await rig.create('dev');
+  await rig.run(id, 'go', rig.bash('true'));
+  const box = vm.boxes.get(workspace.id);
+  assert.ok(box);
+  // The keep-alive's last step after the run would open it again.
+  await waitFor(() => rig.session(id), runEnded);
+
+  await rig.restart();
+  box.headers = 'untouched';
+  await Bun.sleep(300);
+  assert.equal(box.headers, 'untouched');
+  assert.deepEqual([...rig.services().sessions['controllers'].keys()], []);
+});
+
 test('a key deleted before a first sync was finished is taken out too', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
@@ -232,13 +250,12 @@ test('a stop without room for the sandbox fails at once and takes no place in li
   assert.equal((await rig.session(id)).workspace.state, 'stopped');
 });
 
-test('a sandbox that fell asleep while the server was down is woken before a command goes to it', async () => {
+test('a sandbox that fell asleep a moment ago is woken before a command goes to it', async () => {
   await using server = await ownServer({ SANDBOX_STATE_CACHE_MS: '60000' });
   const { rig, vm } = server;
   const { id, workspace } = await rig.create();
   await rig.run(id, 'go', rig.bash('true'));
-  await rig.restart();
-  assert.equal(readWorkspace(rig.services().db, workspace.id)?.state, 'running');
+  assert.equal((await rig.session(id)).workspace.state, 'running');
 
   vm.sleep(workspace.id);
   const sandbox = await rig.services().workspaces.binding(id, workspace.id);
