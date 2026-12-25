@@ -32,10 +32,14 @@ func command(ctx context.Context, name string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (p place) startUnit(ctx context.Context) error {
-	_, err := command(ctx, "systemctl", "start", p.unit())
+// systemctl starts or stops the sandbox's VM, whatever other units do. systemd would otherwise keep both waiting while
+// cswe-host is told to end, which waits for them: the units have an order, for a shutdown (../deploy/cswe-vm@.service).
+func (p place) systemctl(ctx context.Context, verb string) error {
+	_, err := command(ctx, "systemctl", verb, "--job-mode=ignore-dependencies", p.unit())
 	return err
 }
+
+func (p place) startUnit(ctx context.Context) error { return p.systemctl(ctx, "start") }
 
 // unitEnded is whether no process of the sandbox's VM is left.
 func (p place) unitEnded(ctx context.Context) (bool, error) {
@@ -48,7 +52,7 @@ func (p place) unitEnded(ctx context.Context) (bool, error) {
 func (p place) stopUnit(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	if _, err := command(ctx, "systemctl", "stop", p.unit()); err != nil {
+	if err := p.systemctl(ctx, "stop"); err != nil {
 		return err
 	}
 	if ended, err := p.unitEnded(ctx); err != nil || !ended {

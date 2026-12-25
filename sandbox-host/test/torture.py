@@ -353,6 +353,20 @@ def smoke():
         box.pause()
         box.work()
     expect(box.boot_id() == boot, "it booted after some quick sleeps")
+    # As an update does, at any moment. The wake ends first, and nothing makes the other wait.
+    for delay in [0, 0.02, 0.05]:
+        box.pause()
+        waking = threading.Thread(target=box.work)
+        waking.start()
+        time.sleep(delay)
+        began = time.time()
+        run("systemctl", "restart", "cswe-host")
+        took = time.time() - began
+        say(f"restart during a wake {took:.1f}s")
+        expect(took < 30, "the restart waited for a wake")
+        waking.join()
+        box.work()
+    expect(box.boot_id() == boot, "it booted after a restart during a wake")
     box.sh("sudo mount -t tmpfs -o size=64k,mode=777 none /mnt")
     try:
         api("PUT", f"{box.path}/file?path=/mnt/large", b"x" * 100_000)

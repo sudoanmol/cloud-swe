@@ -249,6 +249,20 @@ func TestAStartThatFailsLeavesNoOldImage(t *testing.T) {
 	}
 }
 
+// systemd doesn't end a VM that began during the shutdown, and it would keep the disk busy.
+func TestAShutdownEndsAVMThatCannotSleep(t *testing.T) {
+	s, p := testServer(t)
+	h, dir := s.host.Load(), t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho $1 >>"+dir+"/asked\n"), 0o700))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	h.config.memoryMB = 1 << 30 // More than the disk has room for.
+	h.close()
+	h.sleepAll()
+	if asked, _ := os.ReadFile(filepath.Join(dir, "asked")); !strings.HasPrefix(string(asked), "stop\n") {
+		t.Errorf("%s wasn't ended: %q", p.unit(), asked)
+	}
+}
+
 func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	fakeSystem(t, "active")
 	s, p := testServer(t)
