@@ -64,7 +64,7 @@ jobs:
             echo run=yes >>"$GITHUB_OUTPUT"
             # The name to keep the VM image under: the contents, names and modes of all that goes into it. The week is in
             # there because it also takes packages from the internet, so a broken one shows up within a week.
-            files=$(git ls-tree -r HEAD -- sandbox-host/image sandbox-host/guest sandbox-host/deploy/{deploy,install}.sh \
+            files=$(git ls-tree -r HEAD -- sandbox-host/image sandbox-host/guest sandbox-host/deploy/{deploy,format,install}.sh \
               server/scripts/e2b-template/runc .github/sandbox-image.sh .github/workflows/ci.yml)
             echo "image=sandbox-image-$(date -u +%G-%V)-$(sha256sum <<<"$files" | head -c 64)" >>"$GITHUB_OUTPUT"
           fi
