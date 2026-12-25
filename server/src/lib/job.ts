@@ -68,7 +68,8 @@ export class Job {
     try {
       return await this.step();
     } catch (cause) {
-      logFault(`Job ${this.name} failed`, cause);
+      // Whoever stopped the job may have cut its step short.
+      if (!this.stopped) logFault(`Job ${this.name} failed`, cause);
 
       return true;
     }

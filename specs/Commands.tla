@@ -52,6 +52,8 @@
   script's: that call's result ends both (answers in harness/entries.ts), and after a restart the script isn't run
   again, which is a call that ends without having read its command.
   Hearing that a command ended only brings the next ToolRead forward: the progress file still says how it ended.
+  The keep-alive reads the records too, to wait for room only for a command that a call waits for, or that is to
+  wake the agent.
 *)
 EXTENDS Naturals
 

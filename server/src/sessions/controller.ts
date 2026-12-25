@@ -69,7 +69,7 @@ const CLOSE_WITHIN_MS = 10_000;
 export class SessionController {
   private readonly host: SessionHost;
   private readonly store: SessionHost['store'];
-  // Ends the open streams.
+  // Ends the open streams, and a wait for room.
   private readonly closing = new AbortController();
 
   private readonly keepAlive: Job;
@@ -95,7 +95,12 @@ export class SessionController {
     this.keepAlive = new Job({
       name: 'keep-alive',
       step: () =>
-        keepAlive(host, host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0, changed),
+        keepAlive(
+          host,
+          host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0,
+          changed,
+          this.closing.signal,
+        ),
       everyMs: env.KEEPALIVE_INTERVAL_SECONDS * 1000,
       firstAfterMs: 0,
     });
