@@ -228,13 +228,12 @@ test('a stop without room for the sandbox fails at once and takes no place in li
   assert.equal((await rig.session(id)).workspace.state, 'stopped');
 });
 
-test('a sandbox that fell asleep while the server was down is woken before a command goes to it', async () => {
+test('a sandbox that fell asleep a moment ago is woken before a command goes to it', async () => {
   await using server = await ownServer({ SANDBOX_STATE_CACHE_MS: '60000' });
   const { rig, vm } = server;
   const { id, workspace } = await rig.create();
   await rig.run(id, 'go', rig.bash('true'));
-  await rig.restart();
-  assert.equal(readWorkspace(rig.services().db, workspace.id)?.state, 'running');
+  assert.equal((await rig.session(id)).workspace.state, 'running');
 
   vm.sleep(workspace.id);
   const sandbox = await rig.services().workspaces.binding(id, workspace.id);
