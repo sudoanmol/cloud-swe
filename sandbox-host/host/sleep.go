@@ -81,6 +81,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 	p, began := h.config.place(r.slot), time.Now()
 	// What it holds now it may soon hold again after it wakes. If it can't say, that could be all of its memory.
 	held := h.config.memoryMB << 20
+	var swap int64
 	if synced, err := p.ask(ctx, 30*time.Second, guestCall{Op: "sync"}, nil); err != nil {
 		slog.Warn("no sync before sleep", "sandbox", id, "error", err)
 		if because == forIdle {
@@ -90,6 +91,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 	} else {
 		// The agent is root there, so it can say anything.
 		held = min(max(synced.Use, 0), held)
+		swap = max(synced.Swap, 0)
 	}
 	number, err := h.store.newImage(id)
 	if err != nil {
@@ -115,7 +117,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		return errors.Join(errBusy, err, h.thaw(p, r))
 	}
 	at("sleep: recorded")
-	slog.Info("asleep", "sandbox", id, "reason", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20)
+	slog.Info("asleep", "sandbox", id, "reason", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20, "swapMB", swap>>20)
 	h.book.drop(id, false)
 	if h.closing.Load() {
 		// systemd ends the VM next, and waits for us: asking it to would never return.

@@ -1,0 +1,18 @@
+#!/bin/sh
+# A swapfile inside the sandbox, so a burst of memory slows the VM down instead of killing a program. Made once, at the
+# first boot that finds none; turned on at every boot after. `--discard` hands unused swap blocks back to the host, so an
+# idle swapfile costs it almost nothing, and the memory snapshot stays RAM-only, so swap never enlarges a sleeping image.
+set -eu
+f=/swapfile
+make() {
+  rm -f "$f"
+  # fallocate is instant; dd is the fallback for a kernel whose swapon won't take a file with unwritten extents.
+  if [ "$1" = fast ]; then fallocate -l 4G "$f"; else dd if=/dev/zero of="$f" bs=1M count=4096 status=none; fi
+  chmod 600 "$f"
+  mkswap "$f" >/dev/null
+}
+swapon --show=NAME --noheadings | grep -qx "$f" && exit 0
+[ -f "$f" ] || make fast
+swapon --discard "$f" 2>/dev/null && exit 0
+make slow
+swapon --discard "$f"

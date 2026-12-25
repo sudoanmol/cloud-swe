@@ -57,6 +57,8 @@ type guestAnswer struct {
 		Name  string `json:"name"`
 		Bytes int64  `json:"bytes,string"`
 	} `json:"largest"`
+	// Bytes swapped out to the in-VM swapfile. The host can't see this through the balloon, so the guest reports it.
+	Swap int64 `json:"swap,string"`
 }
 
 // A guestConn is one call to the helper, whose first line has been answered.

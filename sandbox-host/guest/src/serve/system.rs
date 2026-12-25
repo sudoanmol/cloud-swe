@@ -33,16 +33,17 @@ pub fn sync() {
 /// Gives up memory that only holds file contents, which can be read from the disk again. Answers the memory in use before
 /// and after. The host learns of the freed pages by itself, through the balloon.
 pub fn reclaim() -> io::Result<Value> {
-    let (before, files) = memory()?;
+    let (before, files, _) = memory()?;
     // Asked for more than there is, the kernel frees what it can and answers EAGAIN.
     match fs::write("/sys/fs/cgroup/memory.reclaim", files.to_string()) {
         Err(error) if error.raw_os_error() != Some(libc::EAGAIN) => return Err(error),
         _ => {}
     }
-    let (after, _) = memory()?;
+    let (after, _, swap) = memory()?;
 
     Ok(json!({
-        "ok": true, "before": before.to_string(), "after": after.to_string(), "largest": largest(),
+        "ok": true, "before": before.to_string(), "after": after.to_string(),
+        "largest": largest(), "swap": swap.to_string(),
     }))
 }
 
@@ -72,8 +73,8 @@ fn largest() -> Vec<Value> {
         .collect()
 }
 
-/// The bytes of memory in use, and how many of them hold files.
-pub fn memory() -> io::Result<(u64, u64)> {
+/// The bytes of memory in use, how many of them hold files, and how many are swapped out.
+pub fn memory() -> io::Result<(u64, u64, u64)> {
     let text = fs::read_to_string("/proc/meminfo")?;
     let read = |name: &str| {
         text.lines()
@@ -87,5 +88,6 @@ pub fn memory() -> io::Result<(u64, u64)> {
     Ok((
         read("MemTotal")? - read("MemFree")?,
         files.saturating_sub(read("Shmem")?),
+        read("SwapTotal")?.saturating_sub(read("SwapFree")?),
     ))
 }

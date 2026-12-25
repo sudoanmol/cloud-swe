@@ -199,7 +199,7 @@ class Sandbox:
         expect(len(answer) == 2, "no answer to a clear")
         freed = json.loads(answer[1])
         expect(freed["ok"], freed)
-        return int(freed["before"]), int(freed["after"])
+        return int(freed["before"]), int(freed["after"]), int(freed["swap"])
 
     def clearing(self):
         """Clears again and again until the returned function is called, whatever comes of each."""
@@ -710,6 +710,26 @@ def case_short():
     expect(box.boot_id() == boot, "it booted")
     box.check()
     box.delete()
+
+
+def case_swap():
+    """9: a program that wants more than the VM's RAM swaps to the in-VM swapfile and lives, instead of being killed."""
+    box = Sandbox()
+    boot = box.boot_id()
+    expect(int(box.sh("awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo")) >= 3500, "the swapfile isn't on")
+    ram = int(box.sh("awk '/MemTotal/{print int($2/1048576 + 0.5)}' /proc/meminfo"))  # GB
+    # It holds more than its RAM but stays inside RAM+swap. Without the swapfile the kernel kills it before it is done.
+    box.grow(ram + 2)
+    wait_for("it to swap and live", box.grown, 600)
+    expect(box.boot_id() == boot, "the VM died instead of swapping")
+    guest = int(box.sh("awk '/SwapTotal/{t=$2} /SwapFree/{f=$2} END{print int((t-f)/1024)}' /proc/meminfo"))
+    expect(guest > 500, f"it outgrew its RAM but swapped only {guest} MB")
+    # The host can't see guest swap through the balloon, so the guest reports it: a clear carries the amount back.
+    _, _, reported = box.clear()
+    expect(reported >> 20 > 300, f"the host was told of only {reported >> 20} MB swap")
+    box.check()
+    box.delete()
+    say(f"held RAM+2 GB, swapped {guest} MB, lived, and told the host {reported >> 20} MB")
 
 
 def case_disk():
