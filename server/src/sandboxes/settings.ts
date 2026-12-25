@@ -7,7 +7,7 @@ import type { WorkspaceProvider } from './store.ts';
  */
 export const IDLE_TTL_SECONDS = { docker: 600, e2b: 600, vm: 3600 };
 
-/** How long our own server keeps a sandbox nobody uses. It deletes them itself too (`sandbox-host/host/clean.go`). */
+/** How long a sandbox nobody uses is kept at our own server, which deletes one sooner only when its disk is nearly full. */
 const KEEP_DAYS = 30;
 
 export function sandboxTtls(
