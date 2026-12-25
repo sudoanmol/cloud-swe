@@ -30,11 +30,26 @@ jobs:
       - run: bun run typecheck
       - run: bun run fmt:check
       - run: bun run knip
-      # The TLA+ models in specs/.
-      - run: bun run verify
       # Fails a pull request that changes a modelled file and not its model.
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
+
+  # The TLA+ models in specs/. The largest takes longer than all the others together, so it has a runner to itself.
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      # Each says something the other doesn't.
+      fail-fast: false
+      matrix:
+        which: [SandboxHost.cfg, --except SandboxHost.cfg]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run verify ${{ matrix.which }}
 
   # The sandbox server's two programs. Each script runs its tests in a container of its own.
   sandbox-host:
@@ -56,13 +71,28 @@ jobs:
           fetch-depth: 2
       - id: can
         run: |
-          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template .github/workflows/ci.yml; then
-            echo 'Nothing of the sandbox server changed.'
+          # Of server/, its client for the sandbox server, and the test and helpers that only this job runs.
+          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template server/src/sandboxes/vm.ts \
+            server/test/live/vm-server-live.test.ts server/test/support/vm-live.ts .github/workflows/ci.yml .github/sandbox-image.sh; then
+            echo 'Nothing that this job tests changed.'
           elif [[ ! -e /dev/kvm ]]; then
             echo '::warning title=No VM was tested::This runner has no /dev/kvm. Run sandbox-host/test/torture.py on a test server.'
           else
             echo run=yes >>"$GITHUB_OUTPUT"
+            # The name to keep the VM image under: the contents, names and modes of all that goes into it. The week is in
+            # there because it also takes packages from the internet, so a broken one shows up within a week.
+            files=$(git ls-tree -r HEAD -- sandbox-host/image sandbox-host/guest sandbox-host/deploy/{deploy,format,install}.sh \
+              server/scripts/e2b-template/runc .github/sandbox-image.sh .github/workflows/ci.yml)
+            echo "image=sandbox-image-$(date -u +%G-%V)-$(sha256sum <<<"$files" | head -c 64)" >>"$GITHUB_OUTPUT"
           fi
+      # Only an exact match counts. What a pull request saves, only its own later runs read; what main saves, every pull
+      # request reads.
+      - if: steps.can.outputs.run
+        id: image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cswe-image.tar.zst
+          key: ${{ steps.can.outputs.image }}
       - if: steps.can.outputs.run
         name: Install a sandbox server
         run: |
@@ -71,6 +101,7 @@ jobs:
           sudo iptables -P FORWARD ACCEPT
           truncate -s 60G "$RUNNER_TEMP/disk"
           disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
+          if [[ '${{ steps.image.outputs.cache-hit }}' == true ]]; then .github/sandbox-image.sh restore "$disk" "$RUNNER_TEMP/cswe-image.tar.zst"; fi
           sudo install -d -m 700 /etc/cswe
           printf '%s\n' 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' 'LOOP_DISK=yes' | sudo tee /etc/cswe/host.env
           # The installer goes to another machine over SSH. Here that machine is this one.
@@ -93,6 +124,14 @@ jobs:
         run: |
           bun install --frozen-lockfile
           SANDBOX_HOST_TOKEN=$(sudo cat /etc/cswe/token) bun test --timeout 120000 ./test/live/vm-server-live.test.ts
+      # Only an image that passed everything above is kept.
+      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
+        run: .github/sandbox-image.sh pack "$RUNNER_TEMP/cswe-image.tar.zst"
+      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cswe-image.tar.zst
+          key: ${{ steps.can.outputs.image }}
       - if: failure() && steps.can.outputs.run
         run: sudo journalctl -u cswe-host -n 100 --no-pager
 
