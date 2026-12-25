@@ -47,6 +47,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 - After a VM is ended, the end of a file that was never flushed may be blank, as after a power cut.
 - `memory.stat` of a VM that woke doesn't count the pages it hasn't changed: they belong to whoever read the image. Ask the VM what it holds.
 - A VM's in-VM swapfile (`image/files/cswe-swap`) is invisible to the host: `PAGE_REPORTING` hands its pages back through the balloon, so the host's `memory.stat` never shows them. To log how much a sandbox has swapped, read it from the guest's `sync` or `reclaim` answer (`Swap`), not from the cgroup.
+- `memory.reclaim` in a VM frees as much as it is asked for: when some of the file cache is locked or in use, it swaps out programs for the rest. So `vm.swappiness` is 0 while it runs (`reclaim` in `guest/src/serve/system.rs`).
 - The network restarts for a moment when Ubuntu updates it, and Tailscale then closes its connections.
 - Put no `MemoryMax` on `cswe-host`: the memory images it reads for the next wake count as its own.
 - A large download through the proxy is as fast as its window allows: at 100 ms to the far server, 4 MB gave 32 MB/s, as without the proxy, and 256 KB gave 2.6. So the first 16 of a sandbox have 4 MB, and the rest 256 KB.
