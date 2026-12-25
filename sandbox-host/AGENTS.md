@@ -1,14 +1,14 @@
 # Sandbox server rules
 
-For `sandbox-host/`: a server of our own that runs each sandbox in a VM. The root [`AGENTS.md`](../AGENTS.md) applies too. Setting one up and looking after it: [`deploy/README.md`](deploy/README.md).
+For `sandbox-host/`: a server of our own that runs each sandbox in a VM, and the way to sandboxes that run on somebody else's machines. The root [`AGENTS.md`](../AGENTS.md) applies too. Setting one up and looking after it: [`deploy/README.md`](deploy/README.md).
 
-| Path      | Holds                                                                                                                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `host/`   | `cswe-host`, in Go: the API, the database, sleep and wake, memory, the proxy that adds secret headers                                                                                                              |
-| `guest/`  | `cswe-exec`, in Rust: `serve` answers the host inside each VM, `supervise` runs one command of the agent's in any sandbox, also E2B's. Their protocols are at the top of `src/serve/mod.rs` and `src/supervise.rs` |
-| `image/`  | What is installed in a sandbox, and the kernel                                                                                                                                                                     |
-| `deploy/` | The installer, the systemd units, the firewall                                                                                                                                                                     |
-| `test/`   | `torture.py`, which tries to lose work on a test server, and `checker.py`, which notices                                                                                                                           |
+| Path      | Holds                                                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host/`   | `cswe-host`, in Go: the API, the database, sleep and wake, memory, the proxy that adds secret headers. With `-tunnels` it runs beside the app server instead, and reaches sandboxes elsewhere (`tunnel.go`, `tunnels.go`) with the same proxy and calls                                     |
+| `guest/`  | `cswe-exec`, in Rust: `serve` answers the host inside each VM, `supervise` runs one command of the agent's in any sandbox, also E2B's, `up` sends connections to hosts with a key into the tunnel. Their protocols are at the top of `src/serve/mod.rs`, `src/supervise.rs` and `src/up.rs` |
+| `image/`  | What is installed in a sandbox, and the kernel                                                                                                                                                                                                                                              |
+| `deploy/` | The installer, the systemd units, the firewall                                                                                                                                                                                                                                              |
+| `test/`   | `torture.py`, which tries to lose work on a test server, and `checker.py`, which notices. `up.sh` tries `up` on a machine that is thrown away                                                                                                                                               |
 
 The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla`](../specs/SandboxHost.tla) models `host.go`, `sleep.go`, `wake`, `recover.go`, `room.go` and `store.go`.
 
@@ -20,7 +20,8 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 - **Nothing a VM says is trusted, nor its process,** which runs as a user of its own. That user owns its folder, so anything in there may be a link, or become one meanwhile. Reach its sockets with `dial` and its files with `open` or `os.OpenRoot` (`host/system.go`). Give each answer a longest size, and an error of our own when it can't be read. The log cuts long values and drops the lines of a sandbox that causes too many (`host/log.go`), so write to it only with `slog` and name the `sandbox`. An image is started as what the database says, never as its own `config.json` says.
 - **Nobody else's code runs as root on the server.** What goes into an image is installed in a container (`image/build.sh`), from apt repositories whose key is checked, or in a fixed version.
 - **A secret value never reaches a log, an error or a VM.** An error may name a sandbox, a host and a status, nothing more.
-- **What the proxy holds has a total.** All sandboxes share its memory, so whatever it keeps for one counts toward `most` and `mostAll` (`host/rules.go`). A buffer of Go's HTTP code that grows needs a size in `host/proxy.go`.
+- **The far end of a tunnel is the sandbox.** Which sandbox a connection comes from is the tunnel it came through, never what it says. Nothing is done over a tunnel before its host key is the one that the provider's API gave. The sandbox may open one kind of channel, a connection to a host with a rule, and what it says is in no log.
+- **What the proxy holds has a total.** All sandboxes share its memory, so whatever it keeps for one counts toward `most` and `mostAll` (`host/rules.go`), or their pair for tunnels (`host/tunnels.go`). A buffer of Go's HTTP code that grows needs a size in `host/proxy.go`.
 - **Every path to a VM's start has a way out:** the error, the delete, the crash (`recover.go`) and the shutdown.
 - **Set none of huge pages, KSM or resizable memory** for a VM, and shared memory only until its first sleep (`toWake`). Otherwise every sleep writes all of its memory.
 - **Not on somebody's sandboxes:** `torture.py` and `bun run test --vm` belong on a test server.
@@ -30,6 +31,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 | Command                                                   | Does                                                                                                                                               |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                      |
+| `sudo sandbox-host/test/up.sh <cswe-exec>`                | Which connections go into a tunnel. On a machine that is thrown away: it changes the firewall. CI runs it                                          |
 | `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings and the reboot script, in a container                                                             |
 | `bun run verify`                                          | The model, with the others                                                                                                                         |
 | `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH |
@@ -51,4 +53,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 - The network restarts for a moment when Ubuntu updates it, and Tailscale then closes its connections.
 - Put no `MemoryMax` on `cswe-host`: the memory images it reads for the next wake count as its own.
 - A large download through the proxy is as fast as its window allows: at 100 ms to the far server, 4 MB gave 32 MB/s, as without the proxy, and 256 KB gave 2.6. So the first 16 of a sandbox have 4 MB, and the rest 256 KB.
+- An SSH channel has no deadlines, and its `Close` waits for the other side. Go's HTTP code needs both, so channels go through a pipe (`piped` in `host/tunnel.go`). The library also holds up to 2 MB of each channel that nobody reads, whatever window we ask for.
+- Over a tunnel, 25 ms away, uploads through HTTP/2 made 10 MB/s with a window of 256 KB, and 28 with 1 MB.
+- To test `up.sh` on a machine that has a tunnel, close the tunnel first: both tell the same program where to go.
 - The network card of a VM offers no checksum or segmentation offload, so its packets reach the server finished. Cloud Hypervisor refuses others then.
