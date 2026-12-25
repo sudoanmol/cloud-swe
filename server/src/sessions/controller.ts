@@ -23,7 +23,7 @@ import { answerSecretRequest, secretRequests } from '../environments/secret-requ
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
-import { type Base, packBase } from '../git/handover.ts';
+import { type Base, leftOut, packBase } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
@@ -243,6 +243,11 @@ export class SessionController {
 
   dropWorktree(worktree: Worktree): Promise<void> {
     return dropWorktree(this.host, worktree);
+  }
+
+  /** What a subagent that begins at this session's last commit doesn't have. */
+  leftOut(signal: AbortSignal): Promise<string | undefined> {
+    return leftOut(this.host, signal);
   }
 
   session(): Promise<Result<Session>> {

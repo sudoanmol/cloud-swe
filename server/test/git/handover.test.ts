@@ -73,7 +73,7 @@ test("a subagent starts from its parent's last commit, and its own commits come 
 
   const { child, output, shell: inChild } = await rig.delegate('Fix the login!');
   const branch = `subagent/fix-the-login-${branchSuffix(child)}`;
-  assert.match(output, /didn't get your uncommitted changes/);
+  assert.match(output, /these changes of yours aren't there: draft\.$/);
   assert.equal(
     await inChild('git rev-parse HEAD && git branch --show-current && ls'),
     `${start}\n${branch}\nREADME\nlocal\nmerged`,

@@ -353,46 +353,40 @@ async function working(rig: Rig, environment?: string) {
     whole: () =>
       shell(
         workspace.id,
-        'git status --porcelain; git rev-parse HEAD MERGE_HEAD stash@{0}; git ls-files -s; git branch --list main "feat/*"; grep -d skip "" *',
+        'sha256sum .git/index; export GIT_OPTIONAL_LOCKS=0; git status --porcelain; git rev-parse HEAD MERGE_HEAD stash@{0}; git ls-files -s; git branch --list main "feat/*"; grep -d skip "" *',
       ),
   };
 }
 
-const FILES = 'cat changed staged untracked both node_modules/package; ls; cat ../other/file';
+// What a subagent begins with: the last commit, the ignored files, and the other clone with its change.
+const BEGINS = 'git status --porcelain; cat changed staged deleted both node_modules/package; ls; cat ../other/file';
+const BEGUN = 'old\nold\nold\nours\ninstalled\nboth\nchanged\ndeleted\nnode_modules\nstaged\ntwo';
+const LEFT_OUT = /these changes of yours aren't there: both, changed, deleted, staged, untracked\.$/;
 
-test('a subagent on our own server gets a copy with every file of its parent, whose own stay as they are', async () => {
+test("a subagent on our own server gets a copy at its parent's last commit, whose own files stay as they are", async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
   const { id, sandbox, shell, whole } = await working(rig);
-  await shell(sandbox, 'touch .git/index.lock ../other/.git/index.lock');
-  const [before, files] = [await whole(), await shell(sandbox, FILES)];
+  await shell(sandbox, 'touch -d 2020-01-01 .gitignore && touch .git/index.lock ../other/.git/index.lock');
+  const before = await whole();
   await rig.run(id, 'Go', delegate('Fix it'));
   assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
-  assert.doesNotMatch(rig.lastOutput(), /uncommitted|worktree/);
+  assert.match(rig.lastOutput(), LEFT_OUT);
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
   assert.equal(await whole(), before);
   await shell(sandbox, 'rm .git/index.lock ../other/.git/index.lock');
-  // It would empty the patch that `git diff` makes.
-  await shell(sandbox, 'git config diff.external true');
 
   const child = await titled(rig, 'Fix it');
   const copy = child.workspace.id;
   assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, copy].sort());
-  assert.match(rig.bodies.find((body) => body.includes('a copy of that agent')) ?? '', /committed or not/);
-  assert.equal(await shell(copy, FILES), files);
-  const branch = await shell(copy, 'git branch --show-current');
-  assert.match(branch, /^subagent\/fix-it-/);
+  assert.ok(rig.bodies.some((body) => body.includes("what it had not committed isn't there")));
+  assert.equal(await shell(copy, BEGINS), BEGUN);
+  assert.match(await shell(copy, 'git branch --show-current'), /^subagent\/fix-it-/);
   assert.equal(
-    await shell(
-      copy,
-      'git status --short; git log --format=%s; git show --format= --name-status; ls .git | grep MERGE || true',
-    ),
-    [
-      'The uncommitted work of the agent that made this branch. Never push this commit.\nours\nfirst',
-      'M\tboth\nM\tchanged\nD\tdeleted\nM\tstaged\nA\tuntracked',
-    ].join('\n'),
-    'its own work begins after what its parent had not committed, and no merge goes on',
+    await shell(copy, 'git log --format=%s; ls .git ../other/.git | grep -E "MERGE|lock" || true'),
+    'ours\nfirst',
+    'no merge goes on',
   );
-  assert.equal(await shell(copy, 'cd ../other && git status --short && ls .git/*.lock 2>/dev/null || true'), 'M file');
 
   const pull = async () => {
     await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
@@ -400,61 +394,53 @@ test('a subagent on our own server gets a copy with every file of its parent, wh
 
     return rig.lastOutput();
   };
-  const take = (output: string) => /uncommitted: `([^`]+)`/.exec(output)?.[1]?.replaceAll('~/', '../') ?? 'false';
 
-  // Not even the branch that is checked out counts as its work, nor what its parent had.
+  // Not even the branch that is checked out counts as its work.
   assert.match(await pull(), /has committed nothing new/);
-  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> deleted && git commit -qam fixed'));
   const first = await pull();
   assert.match(first, / fixed\n/);
-  assert.doesNotMatch(first, /other branches|The uncommitted work/);
+  assert.doesNotMatch(first, /other branches/);
   await waitFor(() => vm.boxes.get(copy)?.state === 'stopped', Boolean);
+  assert.equal(await whole(), before);
 
-  // Into files that still have the parent's own work uncommitted, a merge under way among it.
-  await shell(sandbox, take(first));
-  assert.equal(await whole(), before.replace('changed:new\n', 'changed:new\nchanged:fixed\n'));
-
-  // And once the parent has committed it. Only what is newer comes.
-  await shell(sandbox, 'git add -A && git commit -qm mine');
-  await rig.run(child.id, 'Go', rig.bash('cd hello && echo more > more && git add more && git commit -qm more'));
-  await shell(sandbox, take(await pull()));
-  assert.equal(await shell(sandbox, 'git status --short; cat changed more'), '?? more\nnew\nfixed\nmore');
-
-  // A branch without what its parent had would undo that.
-  await rig.run(
-    child.id,
-    'Go',
-    rig.bash(`cd hello && git reset -q --hard main && git commit -q --allow-empty -m afresh`),
-  );
-  const apart = await pull();
-  assert.match(
-    apart,
-    /no longer builds on what you had not committed[^]*Leave out the one named "The uncomm[^]* afresh/,
-  );
-  assert.equal(take(apart), 'false');
+  await shell(sandbox, 'git checkout -q HEAD deleted && git add -A && git commit -qm mine');
+  await shell(sandbox, 'git merge -q --no-edit $(git branch --list "subagent/*" --format="%(refname:short)")');
+  assert.equal(await shell(sandbox, 'cat changed deleted untracked'), 'new\nold\nfixed\nnew');
 });
 
-test('without uncommitted work the commits of a subagent in a copy are there to merge', async () => {
+test('a subagent starts also when nobody can say what it lacks, and a changed submodule stops nothing', async () => {
   await using server = await ownServer();
-  const { rig } = server;
+  const { rig, vm } = server;
   const { id, sandbox, shell } = await working(rig);
-  await shell(sandbox, 'git add -A && git commit -qm mine');
+  await shell(
+    sandbox,
+    `git add -A && git commit -qm mine && git -c protocol.file.allow=always submodule --quiet add "$PWD/../other" sub
+      git commit -qm sub && cd sub && git commit -q --allow-empty -m newer && echo x > x`,
+  );
+  rig.setIntercept((request) =>
+    request.body.includes('git clean -nd') ? new Response('from a proxy', { status: 502 }) : vm.intercept(request),
+  );
   await rig.run(id, 'Go', delegate('Fix it'));
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.match(rig.lastOutput(), /could not be checked\.$/);
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
   const child = await titled(rig, 'Fix it');
   await rig.run(child.id, 'Go', rig.bash('cd hello && git commit -q --allow-empty -m fixed'));
   await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
   assert.match(rig.lastOutput(), / fixed$/m);
-  assert.doesNotMatch(rig.lastOutput(), /not committed/);
-  await shell(sandbox, 'git merge -q $(git branch --list "subagent/*" --format="%(refname:short)")');
-  assert.equal(await shell(sandbox, 'git log -2 --format=%s'), 'fixed\nmine');
+
+  // Its files are in the copy, so they aren't missing there.
+  rig.setIntercept(vm.intercept);
+  await rig.run(id, 'Go', delegate('Again'));
+  assert.doesNotMatch(rig.lastOutput(), /last commit/);
 });
 
-test('a copy begins on its own branch with the files as they are, whatever Git was in the middle of', async () => {
+test('a copy begins on its own branch at the last commit, whatever Git was in the middle of', async () => {
   await using server = await ownServer();
   const { rig } = server;
   const { id, sandbox, shell } = await working(rig);
   await shell(sandbox, 'git add -A && git commit -qm mine && git format-patch -1 --stdout feat/other > ../patch');
-  const look = 'cat both; ls';
 
   for (const [start, end] of [
     ['! git rebase -q feat/other', 'git rebase --abort'],
@@ -465,11 +451,11 @@ test('a copy begins on its own branch with the files as they are, whatever Git w
     ['git bisect start HEAD HEAD^1^', 'git bisect reset'],
   ] as const) {
     await shell(sandbox, `${start} >/dev/null 2>&1`);
-    const [status, files] = [await shell(sandbox, 'git status'), await shell(sandbox, look)];
+    const [status, commit] = [await shell(sandbox, 'git status'), await shell(sandbox, 'git rev-parse HEAD')];
     await rig.run(id, 'Go', delegate(start));
     assert.doesNotMatch(rig.lastOutput(), /worktree/, start);
     const copy = (await titled(rig, start)).workspace.id;
-    assert.equal(await shell(copy, look), files, start);
+    assert.equal(await shell(copy, 'git rev-parse HEAD'), commit, start);
     assert.match(
       await shell(copy, 'git status'),
       /^On branch subagent\/\S+\nnothing to commit, working tree clean$/,
@@ -480,10 +466,10 @@ test('a copy begins on its own branch with the files as they are, whatever Git w
   }
 });
 
-test("a copy is found again when the server died before its chat was written, and its parent's work is still apart", async () => {
+test('a copy is found again when the server died before its chat was written', async () => {
   await using server = await ownServer();
   const { rig, vm } = server;
-  const { id, sandbox, shell } = await working(rig);
+  const { id, sandbox } = await working(rig);
   let isDying = true;
   let isPacked = false;
 
@@ -502,13 +488,13 @@ test("a copy is found again when the server died before its chat was written, an
     isDying = false;
   });
   assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(rig.lastOutput(), LEFT_OUT);
   const child = await titled(rig, 'Fix it');
   assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, child.workspace.id].sort());
 
   await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
   await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
-  assert.match(rig.lastOutput(), /The first commit there is what you had not committed[^]* fixed\n/);
-  assert.equal(await shell(sandbox, 'cat changed'), 'new');
+  assert.match(rig.lastOutput(), / fixed\n 1 file changed/);
 });
 
 test("a subagent's sandbox sleeps once its work was taken, never while it works, and wakes in the middle of it", async () => {
@@ -580,9 +566,12 @@ const NONE = {
     ({ shell, sandbox }) =>
       shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied').then(() => undefined),
   ],
-  'what is not committed is too large': [
+  'what GitHub does not have is too large': [
     /because no sandbox of its own could be started: The commits in hello [^]* too much to hand over\./,
-    ({ shell, sandbox }) => shell(sandbox, 'head -c 68000000 /dev/urandom > large').then(() => undefined),
+    ({ shell, sandbox }) =>
+      shell(sandbox, 'head -c 68000000 /dev/urandom > large && git add -A && git commit -qm large').then(
+        () => undefined,
+      ),
   ],
 } satisfies Record<
   string,
@@ -598,7 +587,6 @@ for (const [cause, [told, arrange]] of Object.entries(NONE)) {
     const { rig, vm } = server;
     const own = await working(rig);
     const { id, sandbox, shell, whole } = own;
-    const files = await shell(sandbox, FILES);
     await arrange({ ...server, ...own });
     const before = await whole();
     await rig.run(id, 'Go', delegate('Fix it'));
@@ -612,7 +600,10 @@ for (const [cause, [told, arrange]] of Object.entries(NONE)) {
     assert.equal(child.workspace.id, sandbox);
     assert.equal((await rig.list()).sessions.length, 2);
     const { path } = rig.store(child.id).requireSession().worktree ?? {};
-    assert.equal((await shell(sandbox, `cd ../${path} && ${FILES}`)).replace('large\n', ''), files);
+    const isLarge = cause.includes('large');
+    if (!isLarge) assert.match(rig.lastOutput(), LEFT_OUT);
+    const begins = `cd ../${path} && ${isLarge ? 'git status --porcelain; cat node_modules/package' : BEGINS}`;
+    assert.equal(await shell(sandbox, begins), isLarge ? 'installed' : BEGUN);
     assert.equal(await whole(), before);
   });
 }
@@ -693,7 +684,7 @@ test('a restart while a subagent works in a worktree instead does not hide that 
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.match(
     rig.lastOutput(),
-    /It works in a worktree in your sandbox, because no sandbox of its own could be started\.$/,
+    /It works in a worktree in your sandbox, because no sandbox of its own could be started\.\n/,
   );
 });
 

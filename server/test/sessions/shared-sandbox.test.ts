@@ -45,6 +45,7 @@ async function family(titles: readonly string[] = ['Look around'], settings: Set
   for (const title of titles) {
     await rig.run(id, 'Get help', call('delegate_task', { title, task: 'Look', isolation: 'shared', wait: true }));
     assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    assert.doesNotMatch(rig.lastOutput(), /last commit/);
     children.push(await titled(rig, title));
   }
 
@@ -140,27 +141,35 @@ test('a subagent with a worktree works in a copy of the checkout, and its report
   const identity = 'git config user.name t && git config user.email t@t';
   await rig.sh(
     id,
-    `git init -q app && cd app && ${identity} && echo Rule > AGENTS.md && git add -A && git commit -qm A`,
+    `git init -q app && cd app && ${identity} && echo Rule > AGENTS.md && touch .gitkeep && git add -A && git commit -qm A`,
   );
-  await rig.sh(id, 'cd app && echo local > .git/info/exclude && echo ignored > local && echo Draft >> AGENTS.md');
-  const before = await rig.sh(id, 'cd app && git status --porcelain && sha256sum .git/index');
+  await rig.sh(
+    id,
+    'cd app && echo local > .git/info/exclude && echo ignored > local && echo Draft >> AGENTS.md && touch b c d e f',
+  );
+  const look = 'cd app && GIT_OPTIONAL_LOCKS=0 git status --porcelain && sha256sum .git/index';
+  // Git would note the new time in its index.
+  await rig.sh(id, 'touch -d 2020-01-01 app/.gitkeep');
+  const before = await rig.sh(id, look);
 
   const report = await apart('Fix it');
   const child = await titled(rig, 'Fix it');
   const { path = '', branch } = rig.store(child).requireSession().worktree ?? {};
   assert.match(path, /^app-fix-it-[0-9a-f]{8}$/);
   const first = rig.bodies.find((body) => body.includes(`You work in \`~/${path}\``)) ?? '';
-  assert.match(first, /Rule\\nDraft/);
+  assert.match(first, /Rule/);
+  assert.doesNotMatch(first, /Draft/);
+  assert.match(report, /these changes of yours aren't there: AGENTS\.md, b, c, d, e, and 1 more\.$/);
   assert.match(first, /in a Git worktree of your own/);
 
   await rig.use(child, 'write', { path: 'new.txt', content: 'by the subagent\n' });
-  await rig.use(child, 'edit', { path: 'AGENTS.md', edits: [{ oldText: 'Draft', newText: 'Final' }] });
+  await rig.use(child, 'edit', { path: 'AGENTS.md', edits: [{ oldText: 'Rule', newText: 'Final' }] });
   assert.equal(await rig.use(child, 'read', { path: '~/app/AGENTS.md' }), 'Rule\nDraft\n');
   assert.equal(
     await rig.sh(child, 'git status --short --branch; cat local; echo $PLAIN'),
     `## ${branch}\n M AGENTS.md\n?? new.txt\nignored\nfirst\n`,
   );
-  assert.equal(await rig.sh(id, 'cd app && git status --porcelain && sha256sum .git/index'), before);
+  assert.equal(await rig.sh(id, look), before);
   // The app shows the subagent's files, and its parent's for the parent.
   assert.deepEqual((await rig.session(child)).repos, [{ url: 'https://github.com/octo/app', path, base: true }]);
   assert.match(await (await rig.api(`/v1/sessions/${child}/changes?scope=uncommitted`)).text(), /new\.txt/);
@@ -176,11 +185,12 @@ test('a subagent with a worktree works in a copy of the checkout, and its report
   await waitFor(() => sandboxFile(workspace.id, `${path}/where`));
   await rig.sh(child, 'rm where && git add -A && git commit -qm Work');
 
-  const take = /into your files, uncommitted: `([^`]+)`/.exec(report)?.[1] ?? '';
+  await rig.sh(id, 'cd app && git checkout -q AGENTS.md');
+  const take = /This takes them: `([^`]+)`/.exec(report)?.[1] ?? '';
   await rig.sh(id, take);
   assert.equal(
     await rig.sh(id, 'cd app && cat AGENTS.md new.txt; git log --format=%s'),
-    'Rule\nFinal\nby the subagent\nA\n',
+    'Final\nby the subagent\nWork\nA\n',
   );
 
   // With the worktree gone, nothing that is meant for it reaches another folder. Then it starts where its parent does.
