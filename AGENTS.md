@@ -4,14 +4,15 @@ A personal coding agent: a Bun server that runs one agent per chat, each in its 
 
 ## Where things are
 
-| Path                                           | Holds                                                              | Read before you touch it                   |
-| ---------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------ |
-| `protocol/`                                    | What crosses the wire: schemas, and samples the app's tests decode | [`protocol/AGENTS.md`](protocol/AGENTS.md) |
-| `server/`, `specs/`                            | The server, and models of its risky parts                          | [`server/AGENTS.md`](server/AGENTS.md)     |
-| `ios/`                                         | The app, and the web page that shows code in it (`ios/web`)        | [`ios/AGENTS.md`](ios/AGENTS.md)           |
-| `deploy/`                                      | Deploying, settings, backups, a lost phone                         | [`deploy/README.md`](deploy/README.md)     |
-| [`docs/architecture.md`](docs/architecture.md) | How the server works                                               |                                            |
-| [`docs/decisions.md`](docs/decisions.md)       | What was decided, and why                                          | Before you propose or change a design      |
+| Path                                           | Holds                                                              | Read before you touch it                           |
+| ---------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- |
+| `protocol/`                                    | What crosses the wire: schemas, and samples the app's tests decode | [`protocol/AGENTS.md`](protocol/AGENTS.md)         |
+| `server/`, `specs/`                            | The server, and models of its risky parts                          | [`server/AGENTS.md`](server/AGENTS.md)             |
+| `ios/`                                         | The app, and the web page that shows code in it (`ios/web`)        | [`ios/AGENTS.md`](ios/AGENTS.md)                   |
+| `sandbox-host/`                                | A server of our own that runs each sandbox in a VM                 | [`sandbox-host/AGENTS.md`](sandbox-host/AGENTS.md) |
+| `deploy/`                                      | Deploying, settings, backups, a lost phone                         | [`deploy/README.md`](deploy/README.md)             |
+| [`docs/architecture.md`](docs/architecture.md) | How the server works                                               |                                                    |
+| [`docs/decisions.md`](docs/decisions.md)       | What was decided, and why                                          | Before you propose or change a design              |
 
 Open a folder's rules yourself: not every tool loads them for you.
 

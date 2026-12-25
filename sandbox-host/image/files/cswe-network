@@ -1,0 +1,15 @@
+#!/bin/sh
+# Gives eth0 the address the host put on the kernel's command line. The gateway answers DNS.
+set -eu
+for word in $(cat /proc/cmdline); do
+  case $word in
+    cswe.ip=*) ip=${word#*=} ;;
+    cswe.gw=*) gateway=${word#*=} ;;
+  esac
+done
+echo 1 >/proc/sys/net/ipv6/conf/eth0/disable_ipv6
+ip link set lo up
+ip address replace "$ip" dev eth0
+ip link set eth0 up
+ip route replace default via "$gateway"
+echo "nameserver $gateway" >/etc/resolv.conf

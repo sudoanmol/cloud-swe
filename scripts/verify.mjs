@@ -1,9 +1,9 @@
 // Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one
 // bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check
-// can fail.
+// can fail. One whose first line ends in `Passes.` only has other bounds, and must pass too.
 
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 // What everystate reports when a model breaks a property, as opposed to a model or configuration that does not parse.
 const BROKEN = new Set(['invariant', 'action-property', 'liveness', 'deadlock']);
@@ -27,7 +27,7 @@ for (const config of readdirSync('specs')
   .filter((name) => name.endsWith('.cfg'))
   .toSorted()) {
   const [model, ...rest] = config.split('.');
-  const mustFail = rest.length > 1;
+  const mustFail = rest.length > 1 && !/^.*Passes\.\n/.test(readFileSync(`specs/${config}`, 'utf8'));
 
   const { status, stdout, error } = spawnSync(
     'bun',

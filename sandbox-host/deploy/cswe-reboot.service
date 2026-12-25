@@ -1,0 +1,8 @@
+# Restarts the server for an update that needs it, unless a sandbox is working. cswe-reboot.timer asks again a bit later,
+# and after three days it restarts all the same.
+[Unit]
+Description=Restart for updates
+
+[Service]
+Type=oneshot
+ExecStart=/opt/cswe/current/deploy/reboot-if-idle.sh

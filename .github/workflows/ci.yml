@@ -36,6 +36,53 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
 
+  # The sandbox server's two programs. Each script runs its tests in a container of its own.
+  sandbox-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sandbox-host/host/test.sh
+      - run: sandbox-host/guest/test.sh
+      - run: sandbox-host/deploy/test.sh
+
+  # One small sandbox on a sandbox server installed right here. GitHub's runners can run VMs, but don't promise it.
+  sandbox-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: can
+        run: |
+          if git diff --quiet HEAD^ -- sandbox-host server/scripts/e2b-template .github/workflows/ci.yml; then
+            echo 'Nothing of the sandbox server changed.'
+          elif [[ ! -e /dev/kvm ]]; then
+            echo '::warning title=No VM was tested::This runner has no /dev/kvm. Run sandbox-host/test/torture.py on a test server.'
+          else
+            echo run=yes >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.can.outputs.run
+        name: Install a sandbox server
+        run: |
+          # Docker drops what it doesn't forward itself.
+          sudo systemctl stop docker.socket docker
+          sudo iptables -P FORWARD ACCEPT
+          truncate -s 60G "$RUNNER_TEMP/disk"
+          disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
+          sudo install -d -m 700 /etc/cswe
+          printf '%s\n' 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' 'LOOP_DISK=yes' | sudo tee /etc/cswe/host.env
+          # The installer goes to another machine over SSH. Here that machine is this one.
+          mkdir "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\n[ "$1" = -n ] && shift\nshift\nexec bash -c "$*"\n' >"$RUNNER_TEMP/bin/ssh"
+          chmod +x "$RUNNER_TEMP/bin/ssh"
+          openssl rand -hex 32 | PATH="$RUNNER_TEMP/bin:$PATH" sandbox-host/deploy/deploy.sh here "$disk"
+      - if: steps.can.outputs.run
+        run: sudo python3 sandbox-host/test/torture.py smoke
+      - if: failure() && steps.can.outputs.run
+        run: sudo journalctl -u cswe-host -n 100 --no-pager
+
   leaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

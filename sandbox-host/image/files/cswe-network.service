@@ -1,0 +1,15 @@
+[Unit]
+Description=This sandbox's address
+DefaultDependencies=no
+After=local-fs.target
+Before=network.target shutdown.target
+Wants=network.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/cswe-network
+
+[Install]
+WantedBy=multi-user.target
