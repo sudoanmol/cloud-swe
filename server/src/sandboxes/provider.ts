@@ -2,6 +2,7 @@ import type { Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
+import type { WorkspaceError } from './errors.ts';
 import type { SessionCreation } from './store.ts';
 
 export const RemoteFileInfo = z.strictObject({
@@ -89,6 +90,11 @@ export type CopyRequest = {
   to: SessionCreation['workspaceId'];
   chat: SessionCreation['sessionId'];
   installationId: string;
+  /**
+   * Told what Boat answered to the start, as soon as it has. Our own server tells nothing here: the line asks it every
+   * few seconds anyway.
+   */
+  heard?: (failed?: WorkspaceError) => void;
 };
 
 /** What a new sandbox is made with. */
@@ -98,6 +104,9 @@ export type CreateStamp = {
   /** The same for tries of which one may have made it without a clear answer, and new after a refusal. */
   once: string;
 };
+
+/** Runs a wait that others in line for a sandbox needn't stand behind. */
+export type Aside = <T>(wait: () => Promise<T>) => Promise<T>;
 
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
@@ -110,8 +119,11 @@ export interface Provider {
   inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState>;
   /** Sets the auto-stop deadline to now + ttlSeconds, lower or higher. */
   renew(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
-  /** Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. */
-  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. What it has to wait for
+   * because of this sandbox alone, it waits for in `aside`.
+   */
+  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal, aside: Aside): Promise<void>;
   /** Stops a running sandbox now, with its files and programs, as its deadline would. */
   sleep(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** Irreversible. An already-gone sandbox is a success. */

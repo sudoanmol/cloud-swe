@@ -7,7 +7,8 @@
   says nothing (`away`). An answer to a create can get lost, whether or not it made a sandbox. The provider knows a
   create by its key: asked again with it, it gives the sandbox that the key made, or says that the create still goes on
   (`busy`). A sandbox of a chat in Broken sleeps again after each start. One of a chat in Stuck stays awake after its start
-  and can never be used.
+  and can never be used. That of the chats in Alone the provider refuses to start or make, always, and says it as if it
+  were full.
 
   Promises:
     OneSandbox     no chat ever has two sandboxes
@@ -29,10 +30,12 @@
   others from asking. ClockRunsBehind counts an unanswered ask against every chat in line. NoLook creates without a look
   for what an earlier create made, and KeyPerAsk takes a new key also after an unclear answer. StartsForever lets a
   sandbox that never comes up ask again without an end. StuckHoldsUp takes a sandbox that has its start and can't be used
-  for an answer of the provider, so its chat keeps its place before the others.
+  for an answer of the provider, so its chat keeps its place before the others. RefusedHoldsUp
+  lets the first in line keep its place for as long as it is refused, also when that is because of its own sandbox.
 
-  Left out: how long nobody asks after a refusal, the longest wait, a stopped run, and a shortage's reason. They end or
-  delay a wait and make nothing. A refusal that is final ends a wait like patience does.
+  Left out: how long nobody asks after a refusal, how long a sandbox rests whose starts came to nothing, the longest wait,
+  a stopped run, and a shortage's reason: here every refusal may be about one sandbox. They end or delay a wait, or let
+  somebody else ask sooner, and make nothing. A refusal that is final ends a wait like patience does. A chat in Alone has only the longest wait to end it, so nothing is promised to it here.
 
   A chat in line looks once in every interval whether it may ask, and one whose create still goes on, or whose sandbox
   can't be used yet, stays aside for a whole one. So whoever may ask again and again does ask (strong fairness).
@@ -45,9 +48,9 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  Chats, Broken, Stuck,
-  MaxSilent, MaxTurns, MaxLost, MaxMiss, MaxRestarts,
-  ApartHoldsUp, ClockRunsBehind, NoLook, KeyPerAsk, StartsForever, StuckHoldsUp
+  Chats, Broken, Stuck, Alone,
+  MaxSilent, MaxFirst, MaxTurns, MaxLost, MaxMiss, MaxRestarts,
+  ApartHoldsUp, ClockRunsBehind, NoLook, KeyPerAsk, StartsForever, StuckHoldsUp, RefusedHoldsUp
 
 VARIABLES
   mode,      \* what the provider does: "up", "full" or "away"
@@ -60,10 +63,11 @@ VARIABLES
   silent,    \* unanswered asks that count against it
   own,       \* unanswered asks it made itself
   starts,    \* starts it got
+  refused,   \* asks of it in a row that got none; after MaxFirst of them it asks by itself and holds nobody up
   boxes,     \* <<chat, key>> of each sandbox
   busy       \* <<chat, key>> of each create that made nothing and still seems to go on
 
-vars == <<mode, left, place, st, apart, may, key, silent, own, starts, boxes, busy>>
+vars == <<mode, left, place, st, apart, may, key, silent, own, starts, refused, boxes, busy>>
 
 Min(a, b) == IF a < b THEN a ELSE b
 Orders == {o \in [Chats -> 1..Cardinality(Chats)] : \A c, d \in Chats : c # d => o[c] # o[d]}
@@ -79,6 +83,7 @@ Init ==
   /\ silent = [c \in Chats |-> 0]
   /\ own = [c \in Chats |-> 0]
   /\ starts = [c \in Chats |-> 0]
+  /\ refused = [c \in Chats |-> 0]
   /\ boxes = {}
   /\ busy = {}
 
@@ -89,20 +94,28 @@ FreshKey(c) == CHOOSE k \in 0..3 : <<c, k>> \notin boxes \cup busy /\ \A j \in 0
 Ahead(c) == {d \in Chats \ {c} :
   /\ st[d] = "line"
   /\ apart[d] => ApartHoldsUp
+  /\ refused[d] = MaxFirst => RefusedHoldsUp
   /\ apart[c] \/ st[c] = "asks" \/ place[d] < place[c]}
 
-(* The provider said something, so nobody's silence goes on, but for those whose sandbox is the matter. *)
-Heard ==
-  /\ silent' = [d \in Chats |-> IF apart[d] THEN silent[d] ELSE 0]
-  /\ own' = [d \in Chats |-> IF apart[d] THEN own[d] ELSE 0]
+(* What the provider does for c. *)
+For(c) == IF c \in Alone /\ mode = "up" THEN "full" ELSE mode
 
-NotHeard == UNCHANGED <<silent, own>>
+(* The provider said something to c, so nobody's silence goes on, but for the others whose sandbox may be the matter. *)
+Heard(c) ==
+  LET goesOn(d) == apart[d] \/ (d # c /\ refused[d] = MaxFirst)
+  IN /\ silent' = [d \in Chats |-> IF goesOn(d) THEN silent[d] ELSE 0]
+     /\ own' = [d \in Chats |-> IF goesOn(d) THEN own[d] ELSE 0]
+
+(* c asked and got nothing. *)
+Refused(c) == refused' = [refused EXCEPT ![c] = Min(@ + 1, MaxFirst)]
+
+NotHeard == UNCHANGED <<silent, own, refused>>
 
 Joins(c) ==
   /\ st' = [st EXCEPT ![c] = "line"]
   /\ apart' = [apart EXCEPT ![c] = FALSE]
 
-(* No answer: c keeps its place, until its patience is over. *)
+(* No answer: c waits on, until its patience is over. *)
 Unanswered(c) ==
   LET count == [d \in Chats |-> IF d = c \/ (ClockRunsBehind /\ st[d] = "line") THEN Min(silent[d] + 1, MaxSilent) ELSE silent[d]]
   IN /\ silent' = count
@@ -112,10 +125,12 @@ Unanswered(c) ==
           ELSE IF count[d] >= MaxSilent THEN "ended"
           ELSE IF d = c THEN "line" ELSE st[d]]
      /\ apart' = [apart EXCEPT ![c] = FALSE]
+     /\ Refused(c)
 
 (* c's sandbox gets a start. If it never comes up, c asks again from its old place, once. *)
 Starts(c) ==
-  /\ Heard
+  /\ Heard(c)
+  /\ refused' = [refused EXCEPT ![c] = 0]
   /\ starts' = [starts EXCEPT ![c] = Min(@ + 1, 2)]
   /\ st' = [st EXCEPT ![c] =
        IF c \notin Broken \cup Stuck THEN "got" ELSE IF starts[c] + 1 >= 2 /\ ~StartsForever THEN "ended" ELSE "line"]
@@ -124,34 +139,35 @@ Starts(c) ==
 (* c's sandbox has its start, and still can't be used. That is no start, and says nothing of the provider. *)
 Unusable(c) ==
   /\ c \in Stuck
-  /\ UNCHANGED starts
-  /\ IF StuckHoldsUp THEN Joins(c) /\ Heard
+  /\ UNCHANGED <<starts, refused>>
+  /\ IF StuckHoldsUp THEN Joins(c) /\ Heard(c)
      ELSE /\ silent' = [silent EXCEPT ![c] = Min(@ + 1, MaxSilent)]
           /\ own' = [own EXCEPT ![c] = Min(@ + 1, MaxSilent)]
           /\ st' = [st EXCEPT ![c] = IF silent[c] + 1 >= MaxSilent THEN "ended" ELSE "line"]
           /\ apart' = [apart EXCEPT ![c] = silent[c] + 1 < MaxSilent]
 
 Create(c) ==
-  \/ /\ mode = "full"
-     /\ Heard
+  \/ /\ For(c) = "full"
+     /\ Heard(c)
+     /\ Refused(c)
      /\ Joins(c)
      /\ may' = [may EXCEPT ![c] = FALSE]
      /\ key' = [key EXCEPT ![c] = FreshKey(c)]
      /\ UNCHANGED <<left, starts, boxes, busy>>
-  \/ /\ mode = "up"
+  \/ /\ For(c) = "up"
      /\ <<c, key[c]>> \in busy
      /\ apart' = [apart EXCEPT ![c] = TRUE]
      /\ st' = [st EXCEPT ![c] = "line"]
      /\ NotHeard
      /\ UNCHANGED <<left, may, key, starts, boxes, busy>>
-  \/ /\ mode = "up"
+  \/ /\ For(c) = "up"
      /\ <<c, key[c]>> \notin busy
      /\ boxes' = boxes \cup {<<c, key[c]>>}
      /\ Starts(c)
      /\ may' = [may EXCEPT ![c] = TRUE]
      /\ UNCHANGED <<left, key, busy>>
   \* The answer gets lost, and with it whether there is a sandbox now.
-  \/ /\ mode = "up"
+  \/ /\ For(c) = "up"
      /\ <<c, key[c]>> \notin busy
      /\ left.lost > 0
      /\ left' = [left EXCEPT !.lost = @ - 1]
@@ -187,10 +203,11 @@ Asks(c) ==
        \/ /\ Has(c) /\ ~NoLook
           /\ c \in Broken /\ mode = "full" /\ Ahead(c) = {}
           /\ Joins(c)
-          /\ Heard
+          /\ Heard(c)
+          /\ Refused(c)
           /\ UNCHANGED <<left, may, key, starts, boxes, busy>>
-       \* It finds nothing, or misses what there is.
-       \/ /\ Has(c) => NoLook \/ left.miss > 0
+       \* It finds nothing, or misses what there is, or what it finds sleeps.
+       \/ /\ Has(c) => NoLook \/ left.miss > 0 \/ c \in Broken
           /\ Ahead(c) # {}
           /\ Joins(c)
           /\ NotHeard
@@ -215,18 +232,18 @@ Turns ==
   /\ left.turns > 0
   /\ left' = [left EXCEPT !.turns = @ - 1]
   /\ mode' \in {"full", "away"} \ {mode}
-  /\ UNCHANGED <<place, st, apart, may, key, silent, own, starts, boxes, busy>>
+  /\ UNCHANGED <<place, st, apart, may, key, silent, own, starts, refused, boxes, busy>>
 
 Recovers ==
   /\ mode # "up"
   /\ mode' = "up"
-  /\ UNCHANGED <<left, place, st, apart, may, key, silent, own, starts, boxes, busy>>
+  /\ UNCHANGED <<left, place, st, apart, may, key, silent, own, starts, refused, boxes, busy>>
 
 (* The provider lets go of the key of a create that made nothing. *)
 KeyFree ==
   /\ busy # {}
   /\ \E b \in busy : busy' = busy \ {b}
-  /\ UNCHANGED <<mode, left, place, st, apart, may, key, silent, own, starts, boxes>>
+  /\ UNCHANGED <<mode, left, place, st, apart, may, key, silent, own, starts, refused, boxes>>
 
 Restarts ==
   /\ left.restarts > 0
@@ -237,6 +254,7 @@ Restarts ==
   /\ silent' = [c \in Chats |-> 0]
   /\ own' = [c \in Chats |-> 0]
   /\ starts' = [c \in Chats |-> 0]
+  /\ refused' = [c \in Chats |-> 0]
   /\ UNCHANGED <<mode, may, key, boxes, busy>>
 
 Next ==
@@ -254,5 +272,5 @@ TypeOK ==
 
 OneSandbox == \A c \in Chats : Cardinality({b \in boxes : b[1] = c}) <= 1
 OwnPatience == [][\A c \in Chats \ (Broken \cup Stuck) : st[c] # "ended" /\ st'[c] = "ended" => own'[c] = MaxSilent]_vars
-Served == \A c \in Chats : st[c] = "line" ~> (st[c] \in {"got", "ended"} \/ <<c, key[c]>> \in busy)
+Served == \A c \in Chats \ Alone : st[c] = "line" ~> (st[c] \in {"got", "ended"} \/ <<c, key[c]>> \in busy)
 ====

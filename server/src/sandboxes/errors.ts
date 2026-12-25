@@ -69,3 +69,22 @@ export const WORKSPACE_API_ERROR = {
 
 /** The shortage that an error code tells of, if it does. */
 export const shortageOf = (code: ApiErrorCode) => SHORTAGES.find((shortage) => WORKSPACE_API_ERROR[shortage] === code);
+
+/** Why a sandbox can't run: the provider has no room, it is gone for good, the provider won't start it,
+ * nobody answered, or it has its start and can't be used yet. */
+export type Refusal = Shortage | 'expired' | 'refused' | 'unavailable' | 'not_ready';
+
+/** Why one that could not be made can't run. */
+export function refusalOf(code: ApiErrorCode): Refusal {
+  if (code === 'sandbox_refused') return 'refused';
+  if (code === 'sandbox_not_ready') return 'not_ready';
+
+  return shortageOf(code) ?? 'unavailable';
+}
+
+/** What a failed call to the provider means for a sandbox that was to run. */
+export function refusedBy({ reason }: WorkspaceError): Refusal {
+  if (reason === 'expired' || reason === 'unavailable' || isShortage(reason)) return reason;
+
+  return reason === 'invalid_response' ? 'unavailable' : 'refused';
+}

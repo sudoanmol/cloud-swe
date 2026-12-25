@@ -592,14 +592,21 @@ const COPY_RETRY_MS = 3000;
  * Asks for a sandbox with the files of a save, and again when it may have been made without an answer: with the same key,
  * Boat gives the one that it made. Giving up doesn't end this, or nobody would know what to delete.
  */
-async function startFrom(env: ProviderKeys, name: string, wanted: object) {
+async function startFrom(env: ProviderKeys, name: string, wanted: object, heard: CopyRequest['heard']) {
   const since = Date.now();
 
   for (;;) {
     try {
-      return await make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS));
+      const box = await make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS));
+      heard?.();
+
+      return box;
     } catch (error) {
-      if (error instanceof WorkspaceError && madeNothing(error)) throw error;
+      if (error instanceof WorkspaceError && madeNothing(error)) {
+        heard?.(error);
+        throw error;
+      }
+
       // Boat may still be at work on it.
       if (Date.now() - since > COPY_ANSWER_MS) throw new WorkspaceError('uncertain');
       await setTimeout(COPY_RETRY_MS);
@@ -617,8 +624,10 @@ const copying = oneAtATime();
  * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again. Also returns the
  * containers that may be in the save.
  */
-const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, wanted: object, signal: AbortSignal) =>
+const saveAndStart = (env: ProviderKeys, request: CopyRequest, wanted: object, signal: AbortSignal) =>
   copying('copy', async () => {
+    const { from, installationId, heard } = request;
+
     const checkStarts = () => {
       if (Date.now() < scarceUntil) throw new WorkspaceError('no_starts');
       signal.throwIfAborted();
@@ -637,7 +646,7 @@ const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, 
       checkStarts();
       const containers = new Set([...before.names, ...after.names]);
 
-      return { id: (await startFrom(env, name, wanted)).id, containers };
+      return { id: (await startFrom(env, name, wanted, heard)).id, containers };
     } finally {
       // What was started from it doesn't need it any more. One that stays is deleted by the next sweep.
       void dropSave(env, name)
@@ -719,7 +728,7 @@ export const boat: Provider = {
   async renew(env, sandboxId, ttlSeconds, signal) {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
-  async resume(env, sandboxId, ttlSeconds, signal) {
+  async resume(env, sandboxId, ttlSeconds, signal, aside) {
     const next = watch(() => look(env, sandboxId, signal), signal);
     let box = await next();
     const state = stateOf(box);
@@ -742,11 +751,14 @@ export const boat: Provider = {
         if (code === 'sandbox_resuming') break;
         if (!STILL_SAVES.includes(code)) throw error;
 
-        // It is no reason to wait in line. A save that fails shows only now, and the sandbox then has its last one.
-        do {
-          await setTimeout(1000, undefined, { signal });
-          box = await next();
-        } while (box.state === 'archiving');
+        // It is no reason to wait in line, nor for others to. A save that fails shows only now, and the sandbox then has
+        // its last one.
+        await aside(async () => {
+          do {
+            await setTimeout(1000, undefined, { signal });
+            box = await next();
+          } while (box.state === 'archiving');
+        });
       }
     }
 

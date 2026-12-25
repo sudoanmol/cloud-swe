@@ -227,6 +227,7 @@ export class Provisioner {
     let sandboxId = found;
 
     if (sandboxId === null) {
+      if (room.rests(workspaceId)) return failure('sandbox_not_ready');
       const blocked = room.blocked(workspaceId);
 
       if (blocked) return refused(blocked);
@@ -268,15 +269,16 @@ export class Provisioner {
   /** Waits for a new sandbox that still starts, and wakes one that an earlier try made and nobody has used since. */
   private async untilItRuns(made: Pick<WorkspaceEntry, 'provider' | 'sandboxId' | 'id' | 'sessionId'>) {
     const room = this.rooms[made.provider];
-    const wait = () => room.aside(made.id, () => waitForWorkspace(this.env, made));
+    const wait = () => room.untilUp(made.id, () => waitForWorkspace(this.env, made));
     let state = await wait();
 
     if (state === 'stopped') {
+      if (room.rests(made.id)) return failure('sandbox_not_ready');
       const blocked = room.blocked(made.id);
 
       if (blocked) return failure(WORKSPACE_API_ERROR[blocked]);
       const { active } = sandboxTtls(this.env, made.provider);
-      const failed = await resumeWorkspace(this.env, made, active);
+      const failed = await resumeWorkspace(this.env, made, active, (wait) => room.aside(made.id, wait));
       room.heard(made.id, failed ?? undefined);
 
       if (failed) return failure(WORKSPACE_API_ERROR[failed.reason]);
