@@ -76,6 +76,14 @@ def available():
             return int(line.split()[1]) * 1024
 
 
+def their_limit():
+    """What all sandboxes together may use, how often they were at that limit, and how often it ended a program."""
+    group = Path("/sys/fs/cgroup/cswe.slice")
+    most, events = (group / "memory.max").read_text().strip(), (group / "memory.events").read_text().split()
+    expect(most != "max", "nothing limits what all sandboxes may use")
+    return int(most), *(int(events[events.index(what) + 1]) for what in ("max", "oom_kill"))
+
+
 def journal(since):
     return run("journalctl", "-u", "cswe-host", "-u", "cswe-vm@*", "--since", f"@{int(since)}", "--no-pager", "-o", "cat")
 
@@ -671,15 +679,20 @@ def watch_memory(seconds, boxes):
     return lowest
 
 
-def case_growing(count=5):
-    """5 and 7: several start right after each other and all grow at once, faster than an idle one falls asleep."""
+def case_growing():
+    """5 and 7: several start right after each other and all grow at once, into the swap."""
+    before = available()
+    count = max(5, int((before / GB + 10) / 6.5) + 1)
     idle = Sandbox()
     idle.idle()
     boxes = []
+    most, reached, killed = their_limit()
 
     def one():
         box = Sandbox()
         boxes.append(box)
+        # What a VM that woke hasn't changed counts as a file's, not as its own.
+        box.pause()
         box.work(1800)
 
     together([one] * count)
@@ -692,21 +705,34 @@ def case_growing(count=5):
     say(f"{count} grew by {each:.1f} GB each; lowest free memory {lowest >> 20} MB; the idle one is {idle.state()}")
     for box, boot in zip(boxes, boots):
         expect(box.state() == "running" and box.boot_id() == boot, "a working sandbox slept or died")
+    expect(idle.state() == "stopped", "they swapped, and an idle one was awake")
+    expect(their_limit()[1] > reached, "they never reached their limit, so this showed nothing")
+    expect(their_limit()[2] == killed, "a program was ended while there was swap")
+    expect(lowest > before - most - GB // 2, f"they left the server {lowest >> 20} MB, not {(before - most) >> 20}")
     gaps = [box.gap() for box in boxes]
     say("the longest silence of a program:", max(gaps), "s")
     expect(max(gaps) < 15, "so slow that the app calls a command lost")
+    # Its image is written while the others leave no memory for it.
+    asleep, boot = boxes.pop(), boots.pop()
+    began = time.time()
+    asleep.pause()
+    say(f"one of them slept beside the others in {time.time() - began:.0f}s")
     for box in boxes:
         box.check()
     for box in boxes:
         box.delete()
+    asleep.work()
+    expect(asleep.boot_id() == boot, "it booted")
+    asleep.check()
+    asleep.delete()
     idle.work()
     idle.check()
     idle.delete()
 
 
-def case_out(rounds=(True, False)):
-    """6: all memory and swap used up, with an idle sandbox and then with none."""
-    for with_idle in rounds:
+def case_out(rounds=((True, False), (False, False), (True, True))):
+    """6: all memory and swap used up, with an idle sandbox and then with none. Then by the sandboxes, within their limit."""
+    for with_idle, by_them in rounds:
         since = time.time()
         boxes = [Sandbox() for _ in range(3)]
         boots = [box.boot_id() for box in boxes]
@@ -718,21 +744,25 @@ def case_out(rounds=(True, False)):
             boxes[0].idle()
             time.sleep(4)
         disk = Filler(leave=22 * GB)
-        hog = Hog(leave=2 * GB)
-        swap = subprocess.Popen([sys.executable, "-c", "import os,time\nopen('/proc/self/oom_score_adj','w').write('-1000')\nheld=[]\n"
+        _, reached, _ = their_limit()
+        hog = None if by_them else Hog(leave=2 * GB)
+        among_them = ["systemd-run", "--quiet", "--scope", "--slice=cswe.slice"] if by_them else []
+        swap = subprocess.Popen([*among_them, sys.executable, "-c", "import os,time\nopen('/proc/self/oom_score_adj','w').write('-1000')\nheld=[]\n"
                                  "while True:\n held.append(os.urandom(64<<20))\n time.sleep(0.05)\n"])
         try:
             wait_for("a VM to die", lambda: any(ended(box) for box in boxes), 600)
         finally:
             swap.kill()
             swap.wait()
-            hog.end()
+            if hog:
+                hog.end()
             disk.end()
         time.sleep(5)
         died = [box for box in boxes if ended(box)]
         expect(len(died) == 1, len(died), "died")
         expect(not with_idle or died == [boxes[0]], "a working one died, and the idle one lives")
         expect("Started cswe-host" not in journal(since), "the service ended")
+        expect(not by_them or their_limit()[1] > reached, "they never reached their limit")
         died[0].work()
         for box, boot in zip(boxes, boots):
             expect((box.boot_id() == boot) == (box not in died), "the wrong one booted")
@@ -915,7 +945,7 @@ def case_order():
     time.sleep(5)
     since = time.time()
     busy.grow(6)
-    hogs = [Hog(leave=5 * GB)]
+    hogs = [Hog(leave=7 * GB)]
     try:
         wait_for("caches to be cleared", lambda: "caches cleared" in journal(since), 60)
         time.sleep(5)
@@ -1177,7 +1207,7 @@ def main():
         case ["memory", *names]:
             todo = [(name, CASES[name]) for name in names or CASES]
         case ["quick"]:
-            todo = [("work", case_work), ("rounds", lambda: case_rounds(4)), ("out", lambda: case_out([False]))]
+            todo = [("work", case_work), ("rounds", lambda: case_rounds(4)), ("out", lambda: case_out([(False, False)]))]
         case ["end", ("reboot" | "cut") as how]:
             return end(how)
         case ["ended"]:

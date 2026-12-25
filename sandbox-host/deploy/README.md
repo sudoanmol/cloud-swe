@@ -72,6 +72,7 @@ Two files beside it are read by the installer: `/etc/cswe/mirror` names an Ubunt
 
 ## Known limits
 
+- All sandboxes together may use the server's memory but 4 GB, which stays for its own programs (deploy again after you add memory). Beyond that they swap among themselves, up to 16 GB, and get slow. When that is full too, one of them loses its running programs, an idle one first.
 - If the machine dies, no chat can run commands, and work that wasn't pushed is gone.
 - Sandboxes that are awake can fill the disk to the last byte. Then what runs in them can't write any more. Deleting one still works, and is the way out.
 - Only the app server that made a sandbox deletes it once nobody has used it for long. If that app server's database is lost, its sandboxes stay until the disk is nearly full, or you delete them.

@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	// Memory that stays free for this server's own programs.
-	hostReserve = 3 << 30
+	// Memory that stays available while a new sandbox starts. All of them together may use the server's memory but 4 GB
+	// (../deploy/install.sh), and swap among themselves beyond that. These are more, so that room is made before.
+	hostReserve = 5 << 30
 	// Below these, file caches are cleared, and idle sandboxes put to sleep.
-	clearBelow = 6 << 30
-	sleepBelow = 3 << 30
+	clearBelow = 8 << 30
+	sleepBelow = hostReserve
 	// A sandbox takes a while to use the memory it will use. Until then, what it may still take is counted.
 	settling = 6 * time.Minute
 )

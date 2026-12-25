@@ -576,14 +576,14 @@ func TestNeededMemory(t *testing.T) {
 		recent      []start
 		want        int64
 	}{
-		{"nothing else", 3 * gb, 0, nil, 6 * gb},
-		{"a wake that held more", 3 * gb, 5 * gb, nil, 8 * gb},
-		{"a wake that held less", 3 * gb, gb, nil, 6 * gb},
-		{"one that started and uses nothing yet", 3 * gb, 0, []start{{0, 0}}, 9 * gb},
-		{"one that uses a part", 3 * gb, 0, []start{{0, 2 * gb}}, 7 * gb},
-		{"one that uses more than was counted", 3 * gb, 0, []start{{0, 6 * gb}}, 6 * gb},
-		{"one that woke and held more", 3 * gb, 0, []start{{5 * gb, gb}}, 10 * gb},
-		{"several at once", 3 * gb, 0, []start{{0, 0}, {0, gb}, {0, 3 * gb}}, 11 * gb},
+		{"nothing else", 3 * gb, 0, nil, 8 * gb},
+		{"a wake that held more", 3 * gb, 5 * gb, nil, 10 * gb},
+		{"a wake that held less", 3 * gb, gb, nil, 8 * gb},
+		{"one that started and uses nothing yet", 3 * gb, 0, []start{{0, 0}}, 11 * gb},
+		{"one that uses a part", 3 * gb, 0, []start{{0, 2 * gb}}, 9 * gb},
+		{"one that uses more than was counted", 3 * gb, 0, []start{{0, 6 * gb}}, 8 * gb},
+		{"one that woke and held more", 3 * gb, 0, []start{{5 * gb, gb}}, 12 * gb},
+		{"several at once", 3 * gb, 0, []start{{0, 0}, {0, gb}, {0, 3 * gb}}, 13 * gb},
 	} {
 		if got := needed(test.count, test.held, test.recent); got != test.want {
 			t.Errorf("%s: %d GB, not %d", test.name, got/gb, test.want/gb)
@@ -604,14 +604,14 @@ func TestStepsWhenMemoryIsShort(t *testing.T) {
 		{8, 9, 9, false, true, false, waiting},
 		{8, 9, 9, false, false, true, sleepOne},
 		{8, 9, 9, false, false, false, full},
-		// Sandboxes grow: caches go below 6, and idle ones sleep below 3.
-		{6, 6, 3, true, true, true, enough},
-		{5, 6, 3, true, true, true, clearing},
-		{5, 6, 3, false, true, true, enough},
-		{2, 6, 3, true, true, true, clearing},
-		{2, 6, 3, false, true, true, waiting},
-		{2, 6, 3, false, false, true, sleepOne},
-		{2, 6, 3, false, false, false, full},
+		// Sandboxes grow: caches go below 8, and idle ones sleep below 5.
+		{8, 8, 5, true, true, true, enough},
+		{7, 8, 5, true, true, true, clearing},
+		{7, 8, 5, false, true, true, enough},
+		{4, 8, 5, true, true, true, clearing},
+		{4, 8, 5, false, true, true, waiting},
+		{4, 8, 5, false, false, true, sleepOne},
+		{4, 8, 5, false, false, false, full},
 	} {
 		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.falling, test.haveIdle); got != test.want {
 			t.Errorf("%+v: %s", test, got)
