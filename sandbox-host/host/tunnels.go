@@ -37,7 +37,7 @@ type tunnels struct {
 	certificate string
 	routes      *http.ServeMux
 	// How often a tunnel that is up is asked whether it is alive, how long it has to answer, and how long one may be down
-	// before it is given up.
+	// before it is given up, or connected early without being opened. A sandbox mostly starts in seconds.
 	asks, silence, patience time.Duration
 
 	mu  sync.Mutex
@@ -99,7 +99,7 @@ func newTunnels(x *proxy, key ssh.Signer, certificate string) *tunnels {
 	x.book.most, x.book.mostAll = tunnelMost, tunnelMostAll
 	// A sandbox is some way off. At 25 ms, 256 KB gave a sixth of the speed.
 	x.window = 1 << 20
-	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]int64{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}, asks: 5 * time.Second, silence: 10 * time.Second, patience: 3 * time.Minute}
+	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]*held{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}, asks: 5 * time.Second, silence: 10 * time.Second, patience: 3 * time.Minute}
 	handle(s.routes, "GET /v1/identity", s.identity)
 	s.handle("PUT /v1/sandboxes/{id}/early", s.early)
 	s.handle("PUT /v1/sandboxes/{id}", s.open)
@@ -148,7 +148,16 @@ func (s *tunnels) early(w http.ResponseWriter, r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t := s.all[id]; t == nil || t.address != request.Address {
-		s.replace(id, request.Address)
+		early := s.replace(id, request.Address)
+		time.AfterFunc(s.patience, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			select {
+			case <-early.pinned:
+			default:
+				s.drop(early)
+			}
+		})
 	}
 	answer(w, http.StatusOK, object{})
 	return nil
@@ -227,7 +236,6 @@ func (s *tunnels) delete(w http.ResponseWriter, r *http.Request) error {
 	t := s.all[r.PathValue("id")]
 	s.mu.Unlock()
 	if t != nil {
-		t.end()
 		s.forget(t)
 	}
 	answer(w, http.StatusOK, object{})
@@ -248,9 +256,14 @@ func (s *tunnels) replace(id, address string) *tunnel {
 
 // forget lets go of all that is kept for a tunnel that ended, unless another one has its place.
 func (s *tunnels) forget(t *tunnel) {
-	t.end()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.drop(t)
+}
+
+// drop is forget for a caller that holds the lock.
+func (s *tunnels) drop(t *tunnel) {
+	t.end()
 	if s.all[t.id] == t {
 		delete(s.all, t.id)
 		s.proxy.book.drop(t.id, true)

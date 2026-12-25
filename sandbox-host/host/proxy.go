@@ -299,7 +299,7 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 			defer x.book.answered(conn.id, given)
 			// Read for every request. A host that has lost its rule meanwhile isn't ours to answer for.
 			headers := x.book.find(conn.id, conn.host)
-			if headers == nil || unanswered[r.Method] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
+			if headers == nil || unanswered[strings.ToUpper(r.Method)] || hostName(strings.TrimSuffix(r.Host, ":443")) != conn.host {
 				http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 				return
 			}
@@ -310,7 +310,8 @@ func (x *proxy) server(roots *x509.CertPool) *http.Server {
 	}
 }
 
-// Methods for tunnels and for tests of the way there, which no program in a sandbox needs.
+// Methods for tunnels and for tests of the way there, which no program in a sandbox needs. A server may take them in small
+// letters too.
 var unanswered = map[string]bool{http.MethodConnect: true, http.MethodTrace: true, "TRACK": true}
 
 type (

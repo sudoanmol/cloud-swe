@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -22,6 +23,8 @@ const (
 	maxBodyBytes = 1 << 20
 	// The longest a short command may run.
 	maxExec = 10 * time.Minute
+	// The longest output of one, in characters.
+	maxStdout = 4 << 20
 )
 
 type server struct {
@@ -506,6 +509,10 @@ func runCommand(find finder, w http.ResponseWriter, r *http.Request) error {
 	ran, err := g.ask(r.Context(), timeout+10*time.Second, call, nil)
 	if err != nil {
 		return err
+	}
+	// The helper cuts what is longer (../guest/src/serve/commands.rs).
+	if utf8.RuneCountInString(ran.Stdout) > maxStdout {
+		return errTooLarge
 	}
 	answer(w, http.StatusOK, object{"exitCode": ran.ExitCode, "stdout": ran.Stdout})
 	return nil
