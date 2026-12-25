@@ -1,6 +1,6 @@
 # Decisions in force
 
-What was decided, why, and the owner's words where they said it. [`architecture.md`](architecture.md) says how the result works.
+What was decided, and why. [`architecture.md`](architecture.md) says how the result works.
 
 **One entry per decision, true today.** When a decision changes, rewrite its entry with the new date in the same commit as the code, and delete an entry that no longer holds. Git keeps the old text. Don't add a second entry about the same thing.
 
@@ -16,8 +16,8 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## Where it runs
 
 - **One Bun process on the owner's VPS, over SQLite and local files** (2026-12-21, the owner's choice). It is also the simplest "one authority per session": the port is bound before any chat's work starts, so a second server stops before it touches one. The cost: when that machine is down so is the server, and backups are ours to make.
-- **Reachable from the tailnet only** (2026-12-21, the owner chose "Leave it out" for a public address). Nothing outside calls it.
-- **The agent's loop is our own, over pi-ai** (2026-12-23, the owner's choice; it was Pi Durable). What a request costs is decided inside the loop: what goes into it, when it is cached, and when a summary is made. pi-ai stays for talking to the providers, their prices and which errors are temporary. The cost: recovery, compaction and queueing are ours to get right, which `specs/` and the harness tests check.
+- **Reachable from the tailnet only** (2026-12-21). Nothing outside calls it.
+- **The agent's loop is our own, over pi-ai** (2026-12-23), not Pi Durable. What a request costs is decided inside the loop: what goes into it, when it is cached, and when a summary is made. pi-ai stays for talking to the providers, their prices and which errors are temporary. The cost: recovery, compaction and queueing are ours to get right, which `specs/` and the harness tests check.
 - **The provider's cache is kept while a command runs, and old output is shortened only once it is lost** (2026-12-24). A lost cache was the largest avoidable cost in the benchmark's traces: with commands of 6 to 12 minutes, keeping it cost $0.05 and saved about $0.85 in one pass. Over the owner's earlier chats that have a pause of more than 5 minutes, shortening then would have saved about 7% (4.5 to 8%). Shortening while the cache is there costs more than it saves. Tried in the same benchmark and dropped, because they changed nothing: `grep` and `glob` tools, a hint to make calls together, both ends of long output, notes on repeated failures, pointers to equal results, syntax checks after an edit and line numbers.
 - **A summary is asked for over the chat itself while the provider has that in its cache** (2026-12-24), as OpenCode does, and with low effort as before. At a median size of 368,000 tokens, the owner's earlier chats would have paid about a fifth for it: about 2% of all they cost. In one real chat the provider read 98% of the request from its cache, and the agent then answered ten questions as well as after a summary made from text. Only models that can change effort in the middle of a chat do it, which is Claude and some of OpenAI's. In a short chat it costs a cent or two more, because it covers all of it. Dropped: folding old calls as well as their results, which would save about 1% more.
 - **Skills are copied to the server by a script** (2026-12-23), not read from the owner's private repository: for that the GitHub App would need access to it, and then an agent in any sandbox could change them.
@@ -25,11 +25,11 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **Every commit is flushed to disk, `synchronous = FULL`** (2026-12-21). SQLite's usual setting can lose the newest commits when the power goes. A command's record could then vanish after the command was sent, and it would run again (`specs/Commands.CommitLost.cfg`). A commit takes about 1 ms instead of 0.02.
 - **After a restart only chats with work left are opened, and one hourly sweep deletes what outlived its keep** (2026-12-21). No timer is stored, because whatever it watched is.
 - **Bun runs everything; Node runs only the Docker sandbox double,** as E2B does (2026-12-19, 2026-12-21).
-- **Exact dependency versions, at least 7 days old, except pi-ai's** (2026-12-21): "I think we can lapse the seven day rule for all of the major high trust dependencies like Pi". New models reach the app only through a pi-ai release.
+- **Exact dependency versions, at least 7 days old, except pi-ai's** (2026-12-21), because it is trusted. New models reach the app only through a pi-ai release.
 
 ## Sandboxes and commands
 
-- **Two sandbox providers: E2B, and a server of our own with a VM per sandbox** (2026-12-23). E2B is the default until the owner says otherwise, and its code goes only in a pull request that waits for that word: "no automatic delete. agent removes it in its branch but no merge until i confirm". A chat keeps the sandbox provider it began on, so switching loses no files. Docker stands in for both in tests.
+- **Two sandbox providers: E2B, and a server of our own with a VM per sandbox** (2026-12-23). E2B is the default until the owner says otherwise. Its code is removed only in a pull request that the owner confirms before it is merged, never automatically. A chat keeps the sandbox provider it began on, so switching loses no files. Docker stands in for both in tests.
 - **Our own server is one physical machine and one program** (2026-12-23), on Cloud Hypervisor, SQLite and systemd: one user, no fleet. Firecracker was passed over because it doesn't promise that a sleeping VM survives an upgrade. The cost: when the machine dies, no chat can run commands and work that wasn't pushed is gone.
 - **On our own server every sandbox is the same size** (2026-12-23): 4 CPU threads and up to 8 GB of memory. The server gives memory as it is used, so a choice of sizes would save nothing.
 - **There a sandbox stays awake for an hour after a run, and one that works is never put to sleep to make room** (2026-12-23). The one idle longest sleeps first. A chat that finds no room waits instead of failing, because nothing was started and asking again is safe.
@@ -49,16 +49,16 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 
 ## GitHub
 
-- **Full autonomy: the agent uses `gh` for everything and nobody approves** (2026-11-28), "like Devin". What limits it is the GitHub App's permissions, the repositories picked at install, and GitHub's own branch rules.
+- **Full autonomy: the agent uses `gh` for everything and nobody approves** (2026-11-28). What limits it is the GitHub App's permissions, the repositories picked at install, and GitHub's own branch rules.
 - **Commits are by the app's bot, with the owner as co-author** (2026-11-02). The agent's work and the owner's are told apart, and the credit still counts. A Git hook adds the line, so it doesn't depend on the agent.
 - **Pull requests merge with a merge commit** (2026-11-02), as the owner does it, unless asked otherwise.
-- **GitHub's token and the network secrets are added outside the sandbox** (2026-12-21): "alrighty lets get this done then". Programs work unchanged, whatever they use. E2B does it for its sandboxes, and a proxy on our own server for ours. Accepted costs: at E2B, E2B holds the finished header values; an environment's network secrets cover 7 hosts in all, which with GitHub's three is E2B's limit; and a sandbox reaches one GitHub account's private repositories.
+- **GitHub's token and the network secrets are added outside the sandbox** (2026-12-21). Programs work unchanged, whatever they use. E2B does it for its sandboxes, and a proxy on our own server for ours. Accepted costs: at E2B, E2B holds the finished header values; an environment's network secrets cover 7 hosts in all, which with GitHub's three is E2B's limit; and a sandbox reaches one GitHub account's private repositories.
 
 ## Keys and secrets
 
 - **Three tiers** (2026-10-31): platform credentials and network secrets never enter a sandbox; normal secrets do, and the agent can read them.
-- **The user only enters a key; the agent works out where it goes** (2026-12-21): "I dont want to deal with hosts or headers. I only want to enter the key and want the agent to figure out everything underneath." The user still allows the hosts, once, because that is what stops an agent that was taken over from sending a key to itself. The agent may only use a header made for keys, since servers echo others.
-- **A variable the agent sets is shared with every chat on that environment** (2026-12-21): "i would want 2 for ease of use tbh but idk". Accepted risk: an agent taken over by a web page can set one, such as `BASH_ENV`, that runs its code in the other chats. To close it, keep the agent's variables on its own chat.
+- **The user only enters a key; the agent works out where it goes** (2026-12-21), hosts and headers included. The user still allows the hosts, once, because that is what stops an agent that was taken over from sending a key to itself. The agent may only use a header made for keys, since servers echo others.
+- **A variable the agent sets is shared with every chat on that environment** (2026-12-21), because that is easier to use. Accepted risk: an agent taken over by a web page can set one, such as `BASH_ENV`, that runs its code in the other chats. To close it, keep the agent's variables on its own chat.
 - **Variables reach commands through a file, not through E2B's `envs`** (2026-11-03), because E2B logs command text and `envs`.
 - **Stored secrets are sealed with AES-256-GCM under `MASTER_KEY`** (2026-12-21). A copy of `state.db` holds no usable key. Losing the key means entering them again.
 - **Our own sign-in, about 200 lines** (2026-12-21). One provider and one allowed account leave little of a library in use.
@@ -67,12 +67,12 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 ## Models
 
 - **Claude, Gemini or GPT, each with the account's own API key** (2026-12-21). Test chats run on Sonnet (2026-12-12).
-- **A chat can move to any model at any time, also during a run** (2026-12-24): "I should be able to switch models mid chat. It is not a recommended thing. But it should be a thing." The server holds the whole chat, so there is no handoff step. The next request costs more, because the new model has nothing cached.
-- **A new chat starts on Opus 5.6 at high** (2026-12-21): "pls make the default model opus 5.6 at high". A choice already made in the app is kept, also after an upgrade: "If it's actually honoring what I already had before [...] then let it be" (2026-12-22).
-- **Fable 5.2 is offered** (2026-12-22): "also add fable 5.2 as anthropic models". Opus stays first, because a saved choice that is gone falls back to the first model, and Fable costs twice as much.
-- **Chats compact against 400K tokens** (2026-12-21): "yes make autocompact default to 400k instead of 500k". Every request carries the whole conversation. OpenAI's models keep their own 272K, above which OpenAI charges more for the whole request.
+- **A chat can move to any model at any time, also during a run** (2026-12-24). It should be possible, though it isn't recommended: the next request costs more, because the new model has nothing cached. The server holds the whole chat, so there is no handoff step.
+- **A new chat starts on Opus 5.6 at high** (2026-12-21). A choice already made in the app is kept, also after an upgrade (2026-12-22).
+- **Fable 5.2 is offered** (2026-12-22). Opus stays first, because a saved choice that is gone falls back to the first model, and Fable costs twice as much.
+- **Chats compact against 400K tokens** (2026-12-21), not 500K. Every request carries the whole conversation. OpenAI's models keep their own 272K, above which OpenAI charges more for the whole request.
 - **Compacting by hand needs 40,000 tokens of messages** (2026-12-12), twice what a summary keeps. Below that it would cut less than it keeps.
-- **A small model of the chat's own provider writes the title** (2026-12-12, 2026-12-21): Claude Haiku 5.5, Gemini Helium ("helium is their cheapest fastest model i think") or GPT-6 Luna ("openai is 6 luna"). The first line stands in until then, and a rename always wins. It answers in JSON, because asked for plain text it wrote its reasoning first in 28 of 160 tries.
+- **A small model of the chat's own provider writes the title** (2026-12-12, 2026-12-21): Claude Haiku 5.5, Gemini Helium or GPT-6 Luna. The first line stands in until then, and a rename always wins. It answers in JSON, because asked for plain text it wrote its reasoning first in 28 of 160 tries.
 - **Anthropic's message threads are off** (2026-12-21). They would only save upload, and they leave conversations kept elsewhere.
 - **Images are files on the server and go to the model as base64** (2026-12-21), filled in at request time, newest first, until the provider's limit. An image a model would refuse is stored and shown but replaced by a note (2026-11-30).
 
@@ -99,17 +99,18 @@ What was decided, why, and the owner's words where they said it. [`architecture.
 - **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
 - **The app keeps its first screens' last answers on the phone** (2026-12-14), but never a variable's value, a key or a token. Signing out removes them.
 - **A finished turn folds in place** (2026-12-12), as T3 Code's feed does.
-- **The app says that the sandbox is starting in the chat's header only** (2026-12-23). The words arrive before the sandbox, so a line about it hung under them: "it looks a bit off place", and of four mocks, "i think A is best". A call that needs the sandbox reads "Waiting to run …" until it is ready. Rejected: saying it on the waiting call alone, as the turn's first step, or beside "Working for 3s".
+- **The app says that the sandbox is starting in the chat's header only** (2026-12-23). The words arrive before the sandbox, so a line about it hung under them and looked out of place. Of four mocks this one was picked. A call that needs the sandbox reads "Waiting to run …" until it is ready. Rejected: saying it on the waiting call alone, as the turn's first step, or beside "Working for 3s".
 - **The code viewer's web page is made once and kept** (2026-12-14). A new one per file took 8 s the first time.
 
 ## The code
 
-- **Effect wherever it makes code shorter or safer** (2026-12-23): "use Effect wherever its features help reduce complexity and LOC and help you write better code [...] use your own independant judgement". That is waiting, stopping work that is going on, work side by side, streams, caches and locks. Database code stays plain and synchronous, because a transaction must not wait, and the protocol stays zod.
-- **Agent rules live beside the code they are about** (2026-12-21): "global AGENTS.md only has global rules". The Boundaries stay in the root file, because a rule that loads only sometimes protects nothing.
-- **No blank lines inside a list of one-line statements** (2026-12-22): "make this style a lint rule instead of telling agents to enforce it". The rule fixes itself at commit (`scripts/lint-lists.mjs`). Other spacing is left to the writer.
+- **Effect wherever it makes code shorter or safer** (2026-12-23), as whoever writes it judges best. That is waiting, stopping work that is going on, work side by side, streams, caches and locks. Database code stays plain and synchronous, because a transaction must not wait, and the protocol stays zod.
+- **Agent rules live beside the code they are about** (2026-12-21), and the root file holds only what applies everywhere. The Boundaries stay in the root file, because a rule that loads only sometimes protects nothing.
+- **No blank lines inside a list of one-line statements** (2026-12-22). A lint rule enforces it, not the agents. The rule fixes itself at commit (`scripts/lint-lists.mjs`). Other spacing is left to the writer.
 - **No backward compatibility** until the owner turns it back on (2026-12-01). The database is the exception: a deployed migration is never edited.
 
 ## Decided, not built
 
-- **GitHub's webhook will be the only public address** ([ANM-11](https://linear.app/anmol-hurkat/issue/ANM-11), 2026-12-22): "yeah i want webhook", with "only the ones that desevre to be public are public". Funnel would expose one path to a listener that serves nothing else, and every message must carry GitHub's signature. A change to a pull request then wakes its chat.
+- **ChatGPT and OpenCode Go plans may pay for chats, beside API keys; Claude and Antigravity logins may not** ([ANM-100](https://linear.app/anmol-hurkat/issue/ANM-100), 2026-12-25). OpenAI documents plan use for open-source and self-hosted apps, and OpenCode allows Go in other coding agents. Anthropic and Google restrict theirs, which isn't worth the risk for now. At a plan's limit the chat stops and asks, and never moves to an API key by itself. A plan's login is a platform credential, so it stays on the server.
+- **GitHub's webhook will be the only public address** ([ANM-11](https://linear.app/anmol-hurkat/issue/ANM-11), 2026-12-22). Funnel would expose one path to a listener that serves nothing else, and every message must carry GitHub's signature. A change to a pull request then wakes its chat.
 - **A subagent will be a chat with its own sandbox, and only the orchestrator pushes** ([ANM-7](https://linear.app/anmol-hurkat/issue/ANM-7), 2026-12-03). Worktrees in one sandbox were tried and dropped: every worker shared one machine. One that edits will start from a copy of its parent's disk, with the code reset to the parent's last commit (2026-12-23): installed packages and build caches stay, and running programs are never copied. Our own server can make such a copy.
