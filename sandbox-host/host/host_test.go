@@ -249,11 +249,54 @@ func TestAStartThatFailsLeavesNoOldImage(t *testing.T) {
 	}
 }
 
+func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
+	fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	must(t, os.MkdirAll(p.image(1), 0o700))
+	r, err := h.store.get(first)
+	must(t, err)
+	if err := h.restart(h.box(first), r); err == nil {
+		t.Error("it started")
+	}
+	if _, err := os.Stat(p.image(1)); err != nil {
+		t.Errorf("its VM couldn't be ended, and the image is gone: %v", err)
+	}
+
+	// The slot has another VM by now, and this one's end says nothing about it.
+	fakeSystem(t, "inactive")
+	must(t, h.store.setState(first, running))
+	must(t, h.ended(h.box(first), r, func() bool { return true }))
+	if now, err := h.store.get(first); err != nil || now.state != running {
+		t.Errorf("the end of an earlier VM makes it %s: %v", now.state, err)
+	}
+}
+
+// A create that waited for room records its sandbox just before the delete writes the ID down.
+func TestADeleteFindsWhatACreateJustMade(t *testing.T) {
+	fakeSystem(t, "inactive")
+	s, _ := testServer(t)
+	h := s.host.Load()
+	_, err := h.store.db.Exec(`CREATE TRIGGER late BEFORE INSERT ON deleted WHEN NEW.id = '` + second + `' BEGIN
+		INSERT INTO sandboxes (id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
+		SELECT '` + second + `', installation, slot + 1, state, 0, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
+	must(t, err)
+	must(t, h.delete(context.Background(), second))
+	if _, err := h.store.get(second); !errors.Is(err, errDeleted) {
+		t.Errorf("it is left behind: %v", err)
+	}
+}
+
 func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 	fakeSystem(t, "inactive")
 	for what, end := range map[string]func(*host, *box, record) error{
 		"a delete":                 func(h *host, _ *box, r record) error { return h.delete(context.Background(), r.id) },
 		"a create that was undone": func(h *host, b *box, r record) error { return h.undo(b, r) },
+		// It could not be undone before the restart.
+		"a restart that undoes a create": func(h *host, b *box, r record) error {
+			r.state = deleting
+			return h.settle(b, r)
+		},
 	} {
 		s, _ := testServer(t)
 		h := s.host.Load()
@@ -272,6 +315,11 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		// An ID that was never told to be deleted may be made again, by a caller that waits for this box already.
 		if _, kept := h.boxes[first]; kept != (what != "a delete") {
 			t.Errorf("after %s the box is kept: %v", what, kept)
+		}
+		if what == "a delete" {
+			if got := call(s, "GET", "/v1/sandboxes/"+first, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {
+				t.Errorf("a look at it answers %d and leaves %d boxes", got.Code, len(h.boxes))
+			}
 		}
 	}
 }
