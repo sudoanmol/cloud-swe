@@ -41,9 +41,9 @@ cp "$recipe"/files/* "$release"/bin/cswe-exec* "$recipe/setup.sh" "$data/ca/ca.c
 
 # What setup.sh installs comes from many places and runs as root, so that is root of a container: it has users, processes
 # and devices of its own, and none of this server's. It shares the network, but reaches nothing on the loopback device
-# except the DNS server, and nothing in the sandboxes' network, the tailnet or the provider's own addresses for this
-# server. The files belong to the right users of the image all the same.
-closed='127.0.0.0/8 ::1/128 10.200.0.0/16 100.64.0.0/10 fd7a:115c:a1e0::/48 169.254.0.0/16 fe80::/10'
+# except the DNS server, and nothing in a private network, the sandboxes' and the tailnet included. The files belong to the
+# right users of the image all the same.
+closed='127.0.0.0/8 ::1/128 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10'
 inside() {
   SYSTEMD_NSPAWN_TMPFS_TMP=0 systemd-nspawn --quiet --directory="$root" --private-users=pick --private-users-ownership=map \
     --register=no --as-pid2 --console=pipe --timezone=off --link-journal=no --setenv=LANG=C.UTF-8 --setenv=MIRROR="$mirror" \
