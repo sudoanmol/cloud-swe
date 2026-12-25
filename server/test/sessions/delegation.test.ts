@@ -163,7 +163,7 @@ test('stopping a chat stops its subagents, and nothing of theirs starts it again
   rig.letGo();
   assert.equal((await quiet(rig, id)).run.kind, 'cancelled');
   assert.deepEqual([asked.parent.length, asked.child.length, rig.owes()], [1, 1, false]);
-  assert.deepEqual(rig.deliveries(), ['task delivered']);
+  assert.deepEqual(rig.deliveries(), ['task dropped']);
 });
 
 test('a report that is written when its chat is stopped does not start the chat again', async () => {
@@ -176,7 +176,7 @@ test('a report that is written when its chat is stopped does not start the chat 
   await waitFor(() => rig.deliveries().includes('report pending'), Boolean);
   await rig.cancelled(await rig.cancel(id, run.runId));
   assert.equal((await quiet(rig, id)).run.kind, 'cancelled');
-  assert.deepEqual(rig.deliveries(), ['task delivered', 'report dropped']);
+  assert.deepEqual(rig.deliveries(), ['task dropped', 'report dropped']);
 
   // The agent learns why it never got one.
   rig.setAnswer((body) => (asked.parent.push(body), modelAnswer(model.id)));
@@ -280,7 +280,7 @@ test("stopping a subagent takes back only what is between it and its parent, and
   const task = thread(db, child);
   assert.ok(task);
   closeTask(db, task);
-  assert.deepEqual(rig.deliveries(), ['task delivered', 'message pending', 'message dropped']);
+  assert.deepEqual(rig.deliveries(), ['task dropped', 'message pending', 'message dropped']);
   const [result] = toolResults(await waitFor(() => asked.parent[1]));
   assert.match(result?.output ?? '', /stopped before it reported/);
 

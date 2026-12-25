@@ -312,13 +312,13 @@ export function arriving(db: StateDb, to: string): Delivery[] {
 
 /**
  * Whether what a subagent was last given to do came from its parent at `since` or later: the first message after the last
- * report that its parent has read.
+ * report that its parent has read, and after the last stop (`closeTask`).
  */
 export const isTaskedSince = (db: StateDb, { id, parent }: Thread, since: string): boolean =>
   db.sql
     .query(
       `SELECT 1 WHERE (
-         SELECT min(created_at) FROM thread_deliveries WHERE from_session_id = ?1 AND to_session_id = ?2 AND id > (
+         SELECT min(created_at) FROM thread_deliveries WHERE from_session_id = ?1 AND to_session_id = ?2 AND status <> 'dropped' AND id > (
            SELECT coalesce(max(id), 0) FROM thread_deliveries WHERE from_session_id = ?2 AND to_session_id = ?1
              AND kind = 'report' AND (status <> 'pending' OR ${HANDED_OVER})
          )
@@ -557,11 +557,13 @@ export function closeTask(db: StateDb, { id, parent }: Thread): boolean {
       )
       .run(id, parent);
 
+    // What it had been given is over too, so its next task begins with the next message (`isTaskedSince`).
     db.sql
       .query(
-        "UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE to_session_id = ? AND kind = 'task'",
+        `UPDATE thread_deliveries SET status = 'dropped', call_entry_id = NULL, call_id = NULL
+         WHERE from_session_id = ? AND to_session_id = ?`,
       )
-      .run(id);
+      .run(parent, id);
 
     return owed.changes + dropped.changes > 0;
   });
