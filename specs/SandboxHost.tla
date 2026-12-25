@@ -506,7 +506,7 @@ Recover(b) ==
      \/ /\ st[b] = "starting" /\ vm[b] \in {"none", "loading"}
         /\ Go(b, IF RecordLate THEN "launch" ELSE IF ForgottenFirst THEN "forget" ELSE "giveup")
         /\ UNCHANGED <<st, next, vm, passed, broken>>
-     \/ \* Half a copy is worth nothing, and nobody heard of it.
+     \/ \* Half its files are worth nothing, and nobody heard of it.
         /\ st[b] = "creating"
         /\ st' = [st EXCEPT ![b] = "deleting"] /\ Go(b, "idle")
         /\ UNCHANGED <<next, vm, passed, broken>>

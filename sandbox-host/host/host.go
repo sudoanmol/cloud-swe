@@ -244,7 +244,7 @@ func (h *host) make(ctx context.Context, id, installation string, from *source) 
 		defer from.release()
 		var r record
 		err := h.admit(o, 0, func() (err error) {
-			r, err = h.store.insert(id, installation, from != nil, time.Now(), workingAfterCreate, idleTime)
+			r, err = h.store.insert(id, installation, time.Now(), workingAfterCreate, idleTime)
 			return err
 		})
 		if err != nil {
@@ -283,10 +283,11 @@ func (h *host) begin(waiting context.Context, b *box, what, id string, run func(
 func (h *host) build(b *box, r record, from *source) error {
 	p := h.config.place(r.slot)
 	err := h.makeFiles(p, from)
-	if err == nil && from != nil {
-		// Whole from here on, and after a crash it boots. The sandbox it was made from may go to sleep.
+	// The sandbox it was made from may go to sleep.
+	from.release()
+	if err == nil {
+		// Its files are whole, and no VM has run on them yet. After a crash from here on it boots.
 		err = h.store.setState(r.id, starting)
-		from.release()
 	}
 	if err == nil {
 		err = h.start(b, r)
@@ -410,6 +411,7 @@ func (h *host) boot(ctx context.Context, b *box, p place, r record, vm json.RawM
 	if err := p.vmm(ctx, "vm.boot", nil); err != nil {
 		return err
 	}
+	at("boot: running")
 	b.console.clear()
 	h.watch(r)
 	if err := p.waitForGuest(ctx); err != nil {

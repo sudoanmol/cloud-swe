@@ -111,6 +111,8 @@ class Sandbox:
             except Refused as refused:
                 if refused.code != "no_memory" or time.time() > until:
                     raise
+            except ConnectionError:
+                pass  # The service was killed.
             time.sleep(1)
         slots = run("python3", "-c", "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("
                     "'SELECT slot FROM sandboxes WHERE id = ?', (sys.argv[2],)).fetchone()[0])", str(DATA / "host.db"), self.id)
@@ -445,11 +447,18 @@ def crash_at(step, act, seconds=60):
 
 
 def crashes(*only):
-    """All of them, or only those of one kind: first, later, wake."""
+    """All of them, or only those of one kind: create, first, later, wake."""
+    kinds = only or ["create", "first", "later", "wake"]
+    for step in ["recorded", "running"] if "create" in kinds else []:
+        since = crash_at(f"boot: {step}", lambda: Sandbox())
+        made = Sandbox.all[-1]
+        expect("create done" not in journal(since), "it was made a second time")
+        made.check()
+        say(f"crash at boot: {step}, of a new one: it was made all the same")
+        made.delete()
     box = Sandbox()
     boot = box.boot_id()
-    kinds = only or ["first", "later", "wake"]
-    for first in [kind == "first" for kind in kinds if kind != "wake"]:
+    for first in [kind == "first" for kind in kinds if kind in ("first", "later")]:
         for step in SLEEP:
             crash_at(f"sleep: {step}", box.pause)
             box.work()

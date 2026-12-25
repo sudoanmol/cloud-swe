@@ -15,7 +15,7 @@ import (
 type state string
 
 const (
-	// Being made: nothing in it is anybody's yet, so a create that was cut short starts over.
+	// Its files are being made. A create that is cut short is undone.
 	creating state = "creating"
 	starting state = "starting"
 	running  state = "running"
@@ -43,8 +43,6 @@ type record struct {
 	// When it was last created or started, and the memory it held when it went to sleep before that.
 	startedAt time.Time
 	held      int64
-	// Made from the disk of another sandbox.
-	copied bool
 }
 
 func (r record) working(now time.Time) bool { return now.Before(r.workingUntil) }
@@ -68,7 +66,6 @@ var migrations = []string{
 		image_kernel TEXT NOT NULL DEFAULT '',
 		started_at INTEGER NOT NULL,
 		held INTEGER NOT NULL DEFAULT 0,
-		copied INTEGER NOT NULL,
 		-- What its VM was started as when it last booted, which every image of it since continues.
 		vm TEXT NOT NULL DEFAULT '',
 		-- The headers to set, by host. Secret.
@@ -112,13 +109,13 @@ func openStore(path string) (*store, error) {
 }
 
 const columns = `id, installation, slot, state, created_at, active_at, working_until, awake_until, idle_ms, next_image,
-	used_image, image_kernel, started_at, held, copied`
+	used_image, image_kernel, started_at, held`
 
 func scan(row interface{ Scan(...any) error }) (record, error) {
 	var r record
 	var created, active, working, awake, idle, started int64
 	err := row.Scan(&r.id, &r.installation, &r.slot, &r.state, &created, &active, &working, &awake, &idle, &r.nextImage,
-		&r.usedImage, &r.imageKernel, &started, &r.held, &r.copied)
+		&r.usedImage, &r.imageKernel, &started, &r.held)
 	r.createdAt, r.activeAt, r.startedAt = time.UnixMilli(created), time.UnixMilli(active), time.UnixMilli(started)
 	r.workingUntil, r.awakeUntil = time.UnixMilli(working), time.UnixMilli(awake)
 	r.idle = time.Duration(idle) * time.Millisecond
@@ -160,7 +157,7 @@ func (s *store) all() ([]record, error) {
 
 // insert records a new sandbox in the lowest free slot. Creates call it one at a time. It fails with errDeleted for an ID
 // that was deleted, also while the create waited for room: that must hold in the same statement.
-func (s *store) insert(id, installation string, copied bool, now time.Time, working, idle time.Duration) (record, error) {
+func (s *store) insert(id, installation string, now time.Time, working, idle time.Duration) (record, error) {
 	records, err := s.all()
 	if err != nil {
 		return record{}, err
@@ -174,9 +171,9 @@ func (s *store) insert(id, installation string, copied bool, now time.Time, work
 	}
 	at, until := now.UnixMilli(), now.Add(working)
 	r, err := scan(s.db.QueryRow(`INSERT INTO sandboxes
-		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		SELECT ?1, ?, ?, 'creating', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted WHERE id = ?1) RETURNING `+columns,
-		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds(), copied))
+		(id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		SELECT ?1, ?, ?, 'creating', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted WHERE id = ?1) RETURNING `+columns,
+		id, installation, slot, at, at, at, until.UnixMilli(), until.Add(idle).UnixMilli(), idle.Milliseconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errDeleted
 	}

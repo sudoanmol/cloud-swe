@@ -69,7 +69,7 @@ func TestAnEarlierCallThatWaitsForRoom(t *testing.T) {
 	if now, err := h.create(ended, first, "installation"); !errors.Is(err, errNoMemory) {
 		t.Errorf("a second create answers %q, %v", now, err)
 	}
-	_, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	if now, err := h.create(ended, first, "installation"); now != starting || err != nil {
 		t.Errorf("while it is made, a second create answers %q, %v", now, err)
@@ -90,9 +90,9 @@ func TestOnlyASandboxHasASlot(t *testing.T) {
 
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, "installation", false, now, time.Minute, time.Hour)
+	one, err := s.insert(first, "installation", now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, "installation", false, now, time.Minute, time.Hour)
+	two, err := s.insert(second, "installation", now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -108,7 +108,7 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 		t.Fatalf("a deleted ID is forgotten: %v", err)
 	}
 	// A create may have waited for room since before the delete.
-	if r, err := s.insert(first, "installation", false, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
+	if r, err := s.insert(first, "installation", now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
 	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
@@ -132,7 +132,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 		{"being deleted", -time.Minute, 0, asked, true, false},
 	} {
 		s := testStore(t)
-		_, err := s.insert(first, "installation", false, now, test.work, test.idle)
+		_, err := s.insert(first, "installation", now, test.work, test.idle)
 		must(t, err)
 		must(t, s.setState(first, running))
 		if test.deleted {
@@ -150,7 +150,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 
 func TestAnImageIsUsedOnce(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	_, err := s.insert(first, "installation", false, now, 0, 0)
+	_, err := s.insert(first, "installation", now, 0, 0)
 	must(t, err)
 	must(t, s.setState(first, running))
 	image, err := s.newImage(first)
@@ -181,7 +181,7 @@ func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
 	t.Setenv("PATH", "") // There is no nft.
 	h := &host{config: config{data: t.TempDir(), anyKernel: true}, store: testStore(t), boxes: map[string]*box{}}
 	now := time.Now()
-	_, err := h.store.insert(first, "installation", false, now, 0, 0)
+	_, err := h.store.insert(first, "installation", now, 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	image, err := h.store.newImage(first)
@@ -298,8 +298,8 @@ func TestADeleteFindsWhatACreateJustMade(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
 	_, err := h.store.db.Exec(`CREATE TRIGGER late BEFORE INSERT ON deleted WHEN NEW.id = '` + second + `' BEGIN
-		INSERT INTO sandboxes (id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		SELECT '` + second + `', installation, slot + 1, state, 0, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
+		INSERT INTO sandboxes (id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		SELECT '` + second + `', installation, slot + 1, state, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
 	must(t, err)
 	must(t, h.delete(context.Background(), second))
 	if _, err := h.store.get(second); !errors.Is(err, errDeleted) {
@@ -312,6 +312,10 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 	for what, end := range map[string]func(*host, *box, record) error{
 		"a delete":                 func(h *host, _ *box, r record) error { return h.delete(context.Background(), r.id) },
 		"a create that was undone": func(h *host, b *box, r record) error { return h.undo(b, r) },
+		"a restart in the middle of a create": func(h *host, b *box, r record) error {
+			r.state = creating
+			return h.settle(b, r)
+		},
 		// It could not be undone before the restart.
 		"a restart that undoes a create": func(h *host, b *box, r record) error {
 			r.state = deleting
@@ -358,7 +362,7 @@ func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
 
 	system("inactive")
 	must(t, h.delete(context.Background(), first))
-	next, err := h.store.insert(second, "installation", false, time.Now(), time.Minute, time.Hour)
+	next, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	if next.slot != old.slot {
 		t.Fatalf("slot %d is not given again, but %d", old.slot, next.slot)
@@ -423,7 +427,7 @@ func TestStepsWhenMemoryIsShort(t *testing.T) {
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	c := config{data: t.TempDir()}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
-	_, err := h.store.insert(first, "installation", false, time.Now(), 0, 0)
+	_, err := h.store.insert(first, "installation", time.Now(), 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 
@@ -529,7 +533,7 @@ func testServer(t *testing.T) (*server, place) {
 	must(t, os.Chmod(dir, 0o711))
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	r, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -548,7 +552,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, "installation", false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"
@@ -704,7 +708,7 @@ func TestCleaning(t *testing.T) {
 	}
 
 	s := testStore(t)
-	r, err := s.insert(first, "installation", false, now, 0, 0)
+	r, err := s.insert(first, "installation", now, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -884,7 +888,7 @@ func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	s, err := openStore(path)
 	must(t, err)
 	defer s.db.Close()
-	_, err = s.insert(first, "installation", false, time.Now(), time.Minute, time.Hour)
+	_, err = s.insert(first, "installation", time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	written := func() (times int) {
 		for _, file := range []string{path, path + "-wal"} {

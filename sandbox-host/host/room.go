@@ -68,7 +68,7 @@ func (h *host) needed(held int64) (int64, error) {
 	var recent []start
 	for _, r := range records {
 		// One that is being deleted may still be starting.
-		if r.state != stopped && (r.state == starting || time.Since(r.startedAt) < settling) {
+		if r.state == creating || r.state == starting || r.state != stopped && time.Since(r.startedAt) < settling {
 			recent = append(recent, start{r.held, h.config.place(r.slot).uses()})
 		}
 	}

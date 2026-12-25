@@ -34,11 +34,8 @@ func (h *host) settle(b *box, r record) error {
 	case deleting:
 		return h.erase(b, r)
 	case creating:
-		// Nobody was told that it was ready, so it starts over. What a copy was made from may have changed since.
-		if r.copied {
-			return h.undo(b, r)
-		}
-		return h.build(b, r, nil)
+		// Half its files are worth nothing. No VM has run on them, and nobody was told that it was ready.
+		return h.undo(b, r)
 	case stopped:
 		// Frozen when that was recorded, and not ended yet.
 		if err := p.stopUnit(background); err != nil {
