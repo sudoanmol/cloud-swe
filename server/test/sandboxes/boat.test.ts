@@ -7,7 +7,7 @@ import { installationId, readWorkspace, sessionCreation } from '../../src/sandbo
 import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { call, printed, refusal, waitFor } from '../support/rig.ts';
-import { sandboxFile } from '../support/sandbox-reader.ts';
+import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100' };
@@ -643,4 +643,132 @@ test('sandboxes are listed from every page, and one that is gone is replaced', a
   await rig.run(gone.id, 'go', rig.bash('echo new'));
   assert.match(rig.lastOutput(), /new/);
   assert.equal(readWorkspace(rig.services().db, gone.workspace.id)?.state, 'deleted');
+});
+
+const HELLO = 'https://github.com/octo/hello';
+const delegate = call('delegate_task', { title: 'Fix it', task: 'Work', isolation: 'sandbox', wait: true });
+
+/** What a script prints in a sandbox, past the server. */
+async function shell(workspaceId: string, script: string) {
+  const { code, output } = await sandboxRun(workspaceId, script);
+  assert.equal(code, 0, output);
+
+  return output;
+}
+
+/** A chat with a repository, and a folder of files that have changed in every way since Boat's last save of them. */
+async function working({ rig, double }: Awaited<ReturnType<typeof atBoat>>) {
+  const { id, workspace } = await rig.create();
+  await shell(
+    workspace.id,
+    `set -e
+    git init -q -b main hello && cd hello && git config user.name A && git config user.email a@example.test
+    echo node_modules > .gitignore && echo one > file && git add . && git commit -qm one && cd ..
+    mkdir -p files/moved/deep files/emptied files/folder && cd files
+    echo same > same; echo old > edited; echo old > gone; echo kept > moved/deep/kept; echo x > emptied/x; echo x > folder/x
+    echo x > file; echo x > mode; ln -s same link; touch -d 2020-01-01 edited moved/deep/kept moved/deep moved`,
+  );
+  await double.save(workspace.id);
+  await shell(
+    workspace.id,
+    `set -e
+    cd hello && mkdir node_modules && echo installed > node_modules/package
+    echo two > file && git commit -qam two && echo loose > untracked && cd ../files
+    echo new > edited && touch -d 2020-01-01 edited; rm gone emptied/x; mv moved renamed
+    rm -r folder && echo now > folder; rm file && mkdir file && echo in > file/in; chmod 700 mode; ln -sfn renamed link
+    echo a > -dash; echo b > "$(printf 'new\\nline\\t* ')"; echo c > "$(printf 'not\\377utf8')"; mkdir none; mkfifo pipe`,
+  );
+  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
+
+  return { id, sandbox: workspace.id };
+}
+
+const ALL =
+  "cd files && find . -printf '%P %y %m %s %T@ %l\\n' | sort && find . -type f -print0 | sort -z | xargs -0 sha256sum";
+
+test('a subagent at Boat gets a fork with every file as its parent has it now, not as Boat last saved it', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  await rig.run(id, 'Go', delegate);
+  assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+  assert.match(
+    rig.bodies.find((body) => body.includes('a copy of that agent')) ?? '',
+    /may be missing: install it again/,
+  );
+
+  const [, forked] = double.starts;
+  const copy = forked?.once ?? '';
+  assert.equal(double.boxes.size, 2);
+  assert.ok(double.of(copy));
+  assert.equal(forked?.call, 'fork');
+  const { network: _network, ...wanted } = Object(forked?.body);
+  assert.deepEqual(wanted, {
+    type: 'default',
+    ttlSeconds: 900,
+    labels: { 'cloud-swe-workspace': copy, 'cloud-swe-installation': installationId(rig.services().db) },
+    noEnv: true,
+    keepFiles: true,
+    failFast: true,
+    monitoring: false,
+  });
+
+  assert.equal(await shell(copy, ALL), await shell(sandbox, ALL));
+  const git = 'cd hello && git log --format=%s main && cat file untracked node_modules/package';
+  assert.equal(await shell(copy, git), await shell(sandbox, git));
+  assert.equal(await shell(copy, 'ls /var/tmp | grep cswe-copy || true'), '');
+  await waitFor(() => double.of(copy)?.ttlSeconds === 60, Boolean);
+  assert.equal(double.of(sandbox)?.ttlSeconds, 900);
+});
+
+for (const [cause, told, arrange] of [
+  [
+    'Boat has no machine',
+    /the sandbox service can start none now/,
+    (double) => void (double.refuses = 'no_ready_machine'),
+  ],
+  ['the fork may hold logins', /a copy of yours could not be made/, (double) => void (double.logins = undefined)],
+  ['the answer is lost', /a copy of yours could not be made/, (double) => void (double.loses = true)],
+  ['the fork never starts', /a copy of yours could not be made/, (double) => void (double.fails = true)],
+] satisfies [string, RegExp, (double: ReturnType<typeof boatDouble>) => void][])
+  test(`a subagent works in its parent's sandbox at Boat, and no fork is left, when ${cause}`, async () => {
+    await using server = await atBoat();
+    const { rig, double } = server;
+    const { id, sandbox } = await working(server);
+    arrange(double);
+    await rig.run(id, 'Go', delegate);
+    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
+    assert.match(rig.lastOutput(), told);
+    assert.match(rig.lastOutput(), /from its worktree/);
+    assert.deepEqual(
+      [...double.boxes.values()].map(({ workspaceId }) => workspaceId),
+      [sandbox],
+    );
+    assert.equal(double.starts.filter(({ call: how }) => how === 'fork').length, 1);
+  });
+
+test('a chat that is stopped while Boat makes a fork for it leaves none', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+
+  rig.setIntercept(async (request) => {
+    if (request.path.endsWith('/fork')) {
+      asked.resolve();
+      await answered.promise;
+    }
+
+    return double.intercept(request);
+  });
+  const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate));
+  await asked.promise;
+  await rig.cancelled(await rig.cancel(id, runId));
+  await Bun.sleep(200);
+  answered.resolve();
+  assert.equal((await rig.settled(id)).run.kind, 'cancelled');
+  await waitFor(() => double.starts.length === 2 && double.boxes.size === 1, Boolean);
+  assert.ok(double.of(sandbox));
+  assert.equal((await rig.list()).sessions.length, 1);
 });

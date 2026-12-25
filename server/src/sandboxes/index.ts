@@ -88,7 +88,7 @@ export const canCopy = (provider: WorkspaceProvider) => PROVIDERS[provider].copy
 /** Whether the provider has starts left for what no person asked for. */
 export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
 
-/** Copies a sandbox, which must be awake, at the provider it was made at. */
+/** Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. */
 export const copyWorkspace = (
   env: ProviderKeys,
   from: Made,
@@ -99,6 +99,14 @@ export const copyWorkspace = (
     if (!provider.copy) throw new WorkspaceError('refused');
 
     return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
+  });
+
+/** Deletes the copy that was made for a workspace, if there is one. */
+export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pick<WorkspaceEntry, 'id'>) =>
+  call(copy, '30 seconds', (provider, signal) => {
+    if (!provider.deleteCopy) throw new WorkspaceError('refused');
+
+    return provider.deleteCopy(env, copy.id, signal);
   });
 
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>

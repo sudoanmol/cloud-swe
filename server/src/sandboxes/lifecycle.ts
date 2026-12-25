@@ -9,7 +9,7 @@ import { isShortage, madeNothing, type Shortage, shortageOf, WORKSPACE_API_ERROR
 import {
   canCopy,
   copyWorkspace,
-  deleteWorkspace,
+  deleteCopy,
   hasSpareStart,
   inspectWorkspace,
   openSandbox,
@@ -611,28 +611,25 @@ export class Workspaces {
     const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
-    const copy = {
-      id: workspaceId,
-      sessionId,
-      provider,
-      sandboxId: workspaceId,
-      state: 'running',
-      lastActiveAt,
-    } as const;
-    // The provider remembers the ID of one it deleted, so a late copy doesn't come after this.
-    const givenBack = async () => ((await this.discard(copy)) ? 'unavailable' : 'unknown');
+    const place = { id: workspaceId, sessionId, provider };
+    const givenBack = async () => ((await this.discard(place)) ? 'unavailable' : 'unknown');
 
-    const failed = await tracedWake(
+    const made = await tracedWake(
       from.sessionId,
       'copy',
       () => copyWorkspace(this.env, entry, request, signal),
-      (error) => error?.reason,
+      (result) => (result instanceof WorkspaceError ? result.reason : undefined),
     );
 
-    this.rooms[provider].heard(workspaceId, failed ?? undefined);
+    this.rooms[provider].heard(workspaceId, made instanceof WorkspaceError ? made : undefined);
 
-    if (failed && isShortage(failed.reason)) return failed.reason;
-    if (failed) return madeNothing(failed) ? 'unavailable' : givenBack();
+    if (made instanceof WorkspaceError) {
+      if (isShortage(made.reason)) return made.reason;
+
+      return madeNothing(made) ? 'unavailable' : givenBack();
+    }
+
+    const copy = { ...place, sandboxId: made, state: 'running', lastActiveAt } as const;
 
     try {
       await untilAborted(prepare(openSandbox(this.env, copy)), signal);
@@ -655,8 +652,8 @@ export class Workspaces {
   }
 
   /** Deletes a copy that got no row, and returns whether it is gone. The sweep deletes one this can't reach. */
-  async discard(copy: WorkspaceEntry): Promise<boolean> {
-    return !((await deleteWorkspace(this.env, copy)) instanceof WorkspaceError);
+  async discard(copy: Pick<WorkspaceEntry, 'id' | 'sessionId' | 'provider'>): Promise<boolean> {
+    return !((await deleteCopy(this.env, copy)) instanceof WorkspaceError);
   }
 
   /** Puts a running sandbox to sleep that nobody needs now. If that fails, its deadline does it later. */

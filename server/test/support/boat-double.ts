@@ -5,7 +5,7 @@ import { mock } from 'node:test';
 import { z } from 'zod';
 
 import type { Intercept } from './lifecycle-rig.ts';
-import { sandboxFetch } from './sandbox-reader.ts';
+import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
 import { inside } from './vm-double.ts';
 
 type Box = {
@@ -21,8 +21,9 @@ type Box = {
   sshKey?: string;
   /** The last deadline that was asked for. */
   ttlSeconds?: number;
-  /** Whether Boat has saved its files. */
-  isSaved?: boolean;
+  createdAt: string;
+  /** When Boat last saved its files. */
+  savedAt?: string;
 };
 
 const Headers = z.record(z.string(), z.record(z.string(), z.string()));
@@ -50,15 +51,18 @@ export function boatDouble() {
   const refuse = (status: number, code: string, retryAfterSeconds?: number) =>
     Response.json({ code, error: code, retryAfterSeconds }, { status });
 
-  const shown = ({ id, state, labels, holdsCreatorLogins, isSaved }: Box) => ({
+  const shown = ({ id, state, labels, holdsCreatorLogins, createdAt, savedAt }: Box) => ({
     id,
     state,
     labels,
     holdsCreatorLogins,
     sshEndpoint: state === 'provisioning' ? null : `203.0.113.7:${22_000 + [...boxes.keys()].indexOf(id)}`,
-    createdAt: new Date().toISOString(),
-    snapshotCompletedAt: isSaved ? new Date().toISOString() : null,
+    createdAt,
+    snapshotCompletedAt: savedAt ?? null,
   });
+
+  /** Where the last save of a sandbox's files is, in the Docker double. */
+  const saveOf = (workspaceId: string) => `/var/tmp/boat-save-${workspaceId}`;
 
   /** Starts one, or says why not. */
   const start = (box: Box, body: string) => {
@@ -108,7 +112,12 @@ export function boatDouble() {
     sleep(workspaceId: string, state: 'archiving' | 'archived' | 'error' = 'archived') {
       const box = double.of(workspaceId);
 
-      if (box) Object.assign(box, { state, isSaved: true });
+      if (box) Object.assign(box, { state, savedAt: new Date().toISOString() });
+    },
+    /** Saves a sandbox's files, as Boat does by itself now and then. A fork has those of the last save, or none. */
+    async save(workspaceId: string) {
+      await sandboxRun(workspaceId, `rm -rf ${saveOf(workspaceId)} && cp -a . ${saveOf(workspaceId)}`);
+      Object.assign(double.of(workspaceId) ?? {}, { savedAt: new Date().toISOString() });
     },
     boot(state: 'provisioned' | 'ready' = 'ready') {
       for (const box of boxes.values()) if (box.state.startsWith('provision')) box.state = state;
@@ -133,11 +142,15 @@ export function boatDouble() {
         });
       }
 
-      if (!id) {
+      const box = boxes.get(id);
+
+      if (id && !box) return refuse(404, 'not_found');
+
+      if (!box || (method === 'POST' && action === 'fork')) {
         const once = request.headers.get('idempotency-key');
         const wanted = Create.parse(JSON.parse(body));
         const earlier = made.get(once ?? '');
-        double.starts.push({ call: 'create', once, body: wanted });
+        double.starts.push({ call: box ? 'fork' : 'create', once, body: wanted });
 
         const known = earlier && boxes.get(earlier.id);
 
@@ -149,31 +162,30 @@ export function boatDouble() {
 
         const workspaceId = wanted.labels['cloud-swe-workspace'] ?? '';
 
-        const box: Box = {
+        const fresh: Box = {
           id: `bx_${workspaceId.slice(0, 8)}`,
           workspaceId,
           state: 'archived',
+          createdAt: new Date().toISOString(),
           labels: wanted.labels,
           holdsCreatorLogins: undefined,
           inboundAllow: wanted.network.inboundAllow,
         };
 
-        const answer = start(box, body);
+        const answer = start(fresh, body);
 
         if (!answer.ok) return answer;
         await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
-        boxes.set(box.id, box);
-        if (once) made.set(once, { body, id: box.id });
+        if (box)
+          await sandboxRun(workspaceId, `! [ -d ${saveOf(box.workspaceId)} ] || cp -a ${saveOf(box.workspaceId)}/. .`);
+        boxes.set(fresh.id, fresh);
+        if (once) made.set(once, { body, id: fresh.id });
 
         if (!double.loses) return answer;
         double.loses = false;
 
         return new Response('from a proxy', { status: 502 });
       }
-
-      const box = boxes.get(id);
-
-      if (!box) return refuse(404, 'not_found');
 
       switch (`${method} ${action}`) {
         case 'PATCH ':
@@ -193,7 +205,7 @@ export function boatDouble() {
 
           return start(box, body);
         case 'POST stop':
-          Object.assign(box, { state: 'archived', isSaved: true });
+          Object.assign(box, { state: 'archived', savedAt: new Date().toISOString() });
 
           return Response.json({ sandbox: shown(box) }, { status: 202 });
         case 'PUT network':

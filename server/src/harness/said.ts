@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
 import { cutText } from '../lib/text.ts';
+import type { WorkspaceProvider } from '../sandboxes/store.ts';
 
 // A message to the agent as it is kept: who it is from, its words, and what only the agent reads around them. A client
 // gets the sender as data (`MessageFrom`) and the words alone.
@@ -43,6 +44,8 @@ const REPORT_CHARS = 20_000;
 const SUBAGENT = `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it with \`thread_send\`.`;
 const SHARED = `It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Before you end your turn, stop what you started in the background, unless your task is to leave it running. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const COPY = `You have a sandbox of your own, a copy of that agent's: its files are there as they were, committed or not, and nothing runs in it yet. The base repository is on a branch of your own. Its first commit may be what that agent had not committed: leave that one as it is.`;
+// Boat's fork is of its last save, and only the home folder is brought up to date.
+const FORK = `What that agent installed outside its home folder in the last minutes, with \`apt\` for one, may be missing: install it again if you need it. Its \`/tmp\` isn't there either.`;
 const CLONE = `You have a sandbox of your own. The base repository is in it on a branch of your own, at the other agent's last commit.`;
 const HAND_OVER = `Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
 
@@ -78,11 +81,12 @@ export function taskFrom(
     text,
     hasOwnSandbox,
     hasWorktree = false,
-    isCopy = false,
-  }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; isCopy?: boolean },
+    copiedAt,
+  }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; copiedAt?: WorkspaceProvider },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
-  const own = `${isCopy ? COPY : CLONE} ${HAND_OVER}`;
+  const copy = copiedAt === 'boat' ? `${COPY} ${FORK}` : COPY;
+  const own = `${copiedAt ? copy : CLONE} ${HAND_OVER}`;
 
   return {
     from: { kind: 'task', ...ref },

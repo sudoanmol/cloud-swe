@@ -11,9 +11,18 @@ import { z } from 'zod';
 
 import { untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
+import { bringHome } from './boat-copy.ts';
 import { isRefusal, WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
-import type { HostHeaders, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type {
+  CopyRequest,
+  HostHeaders,
+  ListedSandbox,
+  Provider,
+  ProviderKeys,
+  SandboxApi,
+  WorkspaceState,
+} from './provider.ts';
 import { boatIdleSeconds } from './settings.ts';
 
 /** Where commands are recorded: Boat gives a sandbox a new machine when it wakes, with its files but without /tmp. */
@@ -473,6 +482,59 @@ export async function labelled(env: BoatKey, label: string, value: string, signa
   return boxes.filter((box) => box.labels[label] === value && stateOf(box) !== 'deleted');
 }
 
+/** What every new sandbox is asked for with. */
+async function wantedOf(env: ProviderKeys, workspaceId: string, installationId: string, signal: AbortSignal) {
+  if (!env.BOAT_IDLE_MINUTES) throw new WorkspaceError('configuration');
+  const inboundAllow = [ownAddress ?? (await askAddress(env, signal))];
+
+  return {
+    type: 'default',
+    ttlSeconds: boatIdleSeconds({ BOAT_IDLE_MINUTES: env.BOAT_IDLE_MINUTES }),
+    labels: { [WORKSPACE_LABEL]: workspaceId, [INSTALLATION_LABEL]: installationId },
+    network: { inbound: 'boat-only', inboundAllow },
+    ...START,
+    // Boat would keep the output and processes of what runs in it.
+    monitoring: false,
+  };
+}
+
+/**
+ * Asks for a new sandbox. Asked again with the same key, Boat gives the one that it has made already,
+ * and a new one once that is deleted.
+ */
+const make = async (env: ProviderKeys, path: string, workspaceId: string, wanted: object, signal: AbortSignal) =>
+  One.parse(await ask(env, 'POST', path, signal, wanted, { 'Idempotency-Key': workspaceId })).sandbox;
+
+/**
+ * Makes a sandbox with the files of another one, which must be awake: Boat's fork, and then what has changed in the home
+ * folder since the save that the fork is made from.
+ */
+async function copy(env: ProviderKeys, { from, to, chat, installationId }: CopyRequest, signal: AbortSignal) {
+  // Asked before the fork, whose save is this one or a newer one.
+  const parent = await look(env, from, signal);
+  // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
+  const wanted = { ...(await wantedOf(env, to, installationId, signal)), keepFiles: true };
+  // Whoever gives up waits for this answer, a second or two. After it, `deleteCopy` certainly finds what was made.
+  const fork = await make(env, `${pathOf(from)}/fork`, to, wanted, AbortSignal.timeout(CALL_MS));
+  // After a restart it may be the fork of an earlier try, from before that save.
+  const saved = Math.min(
+    Date.parse(parent.snapshotCompletedAt ?? parent.createdAt ?? ''),
+    Date.parse(fork.createdAt ?? ''),
+  );
+
+  if (!Number.isFinite(saved)) throw new WorkspaceError('invalid_response');
+
+  try {
+    if ((await started(env, fork.id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
+    await bringHome(open(env, from), open(env, fork.id, chat), { id: to, saved }, signal);
+
+    return fork.id;
+  } catch (error) {
+    // That would say that nothing was made.
+    throw error instanceof WorkspaceError && error.reason === 'refused' ? new WorkspaceError('unavailable') : error;
+  }
+}
+
 export const boat: Provider = {
   // Boat keeps the key of a create for a day only. After that, or when a setting has changed since, the label finds it.
   async recover(env, { workspaceId }, signal) {
@@ -489,25 +551,14 @@ export const boat: Provider = {
     return null;
   },
   async create(env, { workspaceId }, installationId, signal) {
-    if (!env.BOAT_SNAPSHOT || !env.BOAT_IDLE_MINUTES) throw new WorkspaceError('configuration');
-    const inboundAllow = [ownAddress ?? (await askAddress(env, signal))];
-
+    if (!env.BOAT_SNAPSHOT) throw new WorkspaceError('configuration');
     const wanted = {
       from: env.BOAT_SNAPSHOT,
       name: `cloud-swe-${workspaceId}`,
-      type: 'default',
-      ttlSeconds: boatIdleSeconds({ BOAT_IDLE_MINUTES: env.BOAT_IDLE_MINUTES }),
-      labels: { [WORKSPACE_LABEL]: workspaceId, [INSTALLATION_LABEL]: installationId },
-      network: { inbound: 'boat-only', inboundAllow },
-      ...START,
-      // Boat would keep the output and processes of what runs in it.
-      monitoring: false,
+      ...(await wantedOf(env, workspaceId, installationId, signal)),
     };
 
-    // Asked again with the same key, Boat gives the sandbox that it has made already, and a new one once that is deleted.
-    const once = { 'Idempotency-Key': workspaceId };
-
-    return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, once)).sandbox.id;
+    return (await make(env, '/sandboxes', workspaceId, wanted, signal)).id;
   },
   async list(env, installationId, signal) {
     return (await labelled(env, INSTALLATION_LABEL, installationId, signal)).map(
@@ -556,6 +607,10 @@ export const boat: Provider = {
     await closeTunnel(env, sandboxId, signal);
   },
   delete: remove,
+  copy,
+  async deleteCopy(env, workspaceId, signal) {
+    for (const { id } of await labelled(env, WORKSPACE_LABEL, workspaceId, signal)) await remove(env, id, signal);
+  },
   hasSpareStart: () => Date.now() >= scarceUntil,
   open,
   started,

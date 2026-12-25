@@ -88,7 +88,7 @@ export interface SandboxApi {
   hasHeaders?(): boolean;
 }
 
-/** A copy to make: the ID of the sandbox it is made from, and its own. */
+/** A copy to make: the ID of the sandbox it is made from, and the workspace and chat it is for. */
 export type CopyRequest = {
   from: string;
   to: SessionCreation['workspaceId'];
@@ -129,11 +129,13 @@ export interface Provider {
    */
   hasSpareStart?: () => boolean;
   /**
-   * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
-   * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service
-   * can't copy.
+   * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there, and returns
+   * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`. Missing where the
+   * service can't copy.
    */
-  copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<void>;
+  copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
+  /** Deletes what a copy made for this workspace, if it made one, however far it came. */
+  deleteCopy?(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
 }
 
 export const fileLimit = (maxBytes = MAX_FILE_BYTES) => Math.min(maxBytes, MAX_TRANSFER_BYTES);

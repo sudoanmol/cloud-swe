@@ -287,7 +287,7 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
     from: parent,
     to: id,
     mode: 'followUp',
-    said: taskFrom(db, parent, { ...task, isCopy: copy !== undefined }),
+    said: taskFrom(db, parent, { ...task, copiedAt: copy?.provider }),
     call,
   });
 
