@@ -43,7 +43,7 @@ export type SandboxRequest = {
   bytes: Uint8Array<ArrayBuffer>;
   host: string;
   authorization: string | null;
-  idempotencyKey: string | null;
+  headers: Headers;
 };
 
 /** Returning a response replaces the sandbox's own answer; `forward` sends the request on first. */
@@ -105,7 +105,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       bytes,
       host: url.hostname,
       authorization: request.headers.get('authorization'),
-      idempotencyKey: request.headers.get('idempotency-key'),
+      headers: request.headers,
     };
 
     log.push(entry);

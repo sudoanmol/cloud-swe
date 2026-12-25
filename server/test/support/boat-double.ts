@@ -115,7 +115,7 @@ export function boatDouble() {
       }
 
       if (!id) {
-        const once = request.idempotencyKey;
+        const once = request.headers.get('idempotency-key');
         const wanted = Create.parse(JSON.parse(body));
         const earlier = made.get(once ?? '');
         double.starts.push({ call: 'create', once, body: wanted });
@@ -161,6 +161,7 @@ export function boatDouble() {
         case 'PATCH ':
           return Response.json({ sandbox: shown(box) });
         case 'DELETE ':
+          if (request.headers.get('x-ascii-confirm-delete') !== id) return refuse(409, 'delete_confirmation_required');
           boxes.delete(id);
           await sandboxFetch(box.workspaceId, '', { method: 'DELETE' });
 
@@ -212,7 +213,8 @@ export function boatDouble() {
     const { method, body } = request;
     const [, , what, id = '', route = ''] = request.path.split('/');
 
-    if (what === 'identity') return Response.json({ sshKey: 'ssh-ed25519 of-the-tunnels', certificate: '' });
+    if (what === 'identity')
+      return Response.json({ sshKey: 'ssh-ed25519 of-the-tunnels', certificate: 'of-the-authority' });
     const box = boxes.get(id);
 
     if (method === 'DELETE') {

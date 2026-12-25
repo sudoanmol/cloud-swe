@@ -30,7 +30,7 @@ const INSTALLATION_LABEL = 'cloud-swe-installation';
  * What every start of a sandbox says. `noEnv` keeps the logins of the account's owner out. With `failFast` Boat answers at
  * once when it has no machine, instead of making the request wait in a line that this server knows nothing of.
  */
-const START = { noEnv: true, failFast: true };
+export const START = { noEnv: true, failFast: true };
 const BoatId = z.string().regex(/^bx_[a-z0-9]{8}$/);
 
 const Box = z.object({
@@ -45,7 +45,7 @@ const Box = z.object({
 
 type Box = z.infer<typeof Box>;
 
-const One = z.object({ sandbox: Box });
+export const One = z.object({ sandbox: Box });
 const Page = z.object({ sandboxes: z.array(Box), pageInfo: z.object({ nextCursor: z.string().nullable() }) });
 const Login = z.object({
   hostKey: z.string().min(1),
@@ -53,7 +53,7 @@ const Login = z.object({
   machineIp: z.string().nullish(),
 });
 const Address = z.object({ address: z.ipv4() });
-const Identity = z.object({ sshKey: z.string().min(1) });
+const Identity = z.object({ sshKey: z.string().min(1), certificate: z.string().min(1) });
 const Refused = z.object({ code: z.string() });
 
 /** Boat's own word for why it didn't do something. */
@@ -89,27 +89,29 @@ function reasonFor(status: number, code: string | undefined): WorkspaceError['re
   return isRefusal(status) ? 'refused' : 'unavailable';
 }
 
-function keyOf({ BOAT_API_KEY }: ProviderKeys) {
+type BoatKey = Pick<ProviderKeys, 'BOAT_API_KEY'>;
+
+function keyOf({ BOAT_API_KEY }: BoatKey) {
   if (!BOAT_API_KEY) throw new WorkspaceError('configuration');
 
   return BOAT_API_KEY;
 }
 
-/** One call to Boat's API. `repeatKey` makes a repeated create find the sandbox that the first one made. */
-async function ask(
-  env: ProviderKeys,
+/** One call to Boat's API. */
+export async function ask(
+  env: BoatKey,
   method: Method | 'PATCH',
   path: string,
   signal: AbortSignal,
   body?: object,
-  repeatKey?: string,
+  headers?: Record<string, string>,
 ): Promise<unknown> {
   const response = await fetch(API + path, {
     method,
     headers: {
       Authorization: `Bearer ${keyOf(env)}`,
       'Content-Type': 'application/json',
-      ...(repeatKey && { 'Idempotency-Key': repeatKey }),
+      ...headers,
     },
     body: body && JSON.stringify(body),
     signal,
@@ -123,13 +125,13 @@ async function ask(
   throw new BoatError(reasonFor(response.status, code), response.status, code);
 }
 
-const pathOf = (sandboxId: string) => {
+export const pathOf = (sandboxId: string) => {
   if (!BoatId.safeParse(sandboxId).success) throw new WorkspaceError('invalid_response');
 
   return `/sandboxes/${sandboxId}`;
 };
 
-const look = async (env: ProviderKeys, sandboxId: string, signal: AbortSignal) =>
+const look = async (env: BoatKey, sandboxId: string, signal: AbortSignal) =>
   One.parse(await ask(env, 'GET', pathOf(sandboxId), signal)).sandbox;
 
 /** `running` is said of a sandbox that Boat calls ready, before anything of ours has reached it. */
@@ -168,7 +170,13 @@ async function inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal
 }
 
 /** One call to the service that holds the tunnels, on this machine. */
-async function tunnels(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: object) {
+async function tunnels(
+  env: Pick<ProviderKeys, 'TUNNELS_SOCKET'>,
+  method: Method,
+  path: string,
+  signal: AbortSignal,
+  body?: object,
+) {
   if (!env.TUNNELS_SOCKET) throw new WorkspaceError('configuration');
 
   return fetch(`http://tunnels/v1${path}`, {
@@ -216,9 +224,13 @@ const letIn = async (env: ProviderKeys, sandboxId: string, signal: AbortSignal) 
   await ask(env, 'PUT', `${pathOf(sandboxId)}/network`, signal, { inbound: 'boat-only', inboundAllow });
 };
 
+/** What the tunnels' service logs in with, and the certificate that a sandbox must know. */
+export const readIdentity = async (env: Pick<ProviderKeys, 'TUNNELS_SOCKET'>, signal: AbortSignal) =>
+  Identity.parse(await (await tunnels(env, 'GET', '/identity', signal)).json());
+
 /** The address of a sandbox and the key it proves itself with, from Boat and never from the sandbox. */
 async function login(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
-  const { sshKey } = Identity.parse(await (await tunnels(env, 'GET', '/identity', signal)).json());
+  const { sshKey } = await readIdentity(env, signal);
 
   const { hostKey, sshEndpoint, machineIp } = Login.parse(
     await ask(env, 'POST', `${pathOf(sandboxId)}/sshkey`, signal, { key: sshKey }),
@@ -257,11 +269,13 @@ async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | u
 
 const starting = singleFlight<WorkspaceState>();
 
-/**
- * Waits for a sandbox that Boat starts, and opens its tunnel. The connection is made as soon as there is a machine, and
- * nothing is done over it until Boat calls the sandbox ready.
- */
-async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
+/** Waits for a sandbox that Boat starts. `reachable` is called with its address once it has a machine, before it is ready. */
+export async function untilReady(
+  env: BoatKey,
+  sandboxId: string,
+  signal: AbortSignal,
+  reachable?: (address: string) => void,
+) {
   for (let early = false, unanswered = 0; ; await setTimeout(LOOK_MS, undefined, { signal })) {
     let box: Box;
 
@@ -279,10 +293,7 @@ async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | un
     if (state === 'starting') {
       if (early || !box.sshEndpoint || box.state === 'provisioning') continue;
       early = true;
-      // Only to save time, so what becomes of it doesn't matter.
-      void tunnels(env, 'PUT', `/sandboxes/${sandboxId}/early`, signal, { chat, address: box.sshEndpoint }).catch(
-        () => undefined,
-      );
+      reachable?.(box.sshEndpoint);
       continue;
     }
 
@@ -291,15 +302,28 @@ async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | un
     // Boat puts the logins of whoever owns the account into a sandbox unless it is told not to. The agent must never get
     // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason.
     if (box.holdsCreatorLogins !== false) {
-      logEvent('Sandbox with logins deleted', { chat, sandbox: sandboxId, provider: 'boat' }, 'error');
-      await remove(env, sandboxId, signal);
+      logEvent('Sandbox with logins deleted', { sandbox: sandboxId, provider: 'boat' }, 'error');
+      await erase(env, sandboxId, signal);
       throw new WorkspaceError('refused');
     }
 
-    await openTunnel(env, sandboxId, chat, signal);
-
     return state;
   }
+}
+
+/**
+ * Waits for a sandbox that Boat starts, and opens its tunnel. The connection is made as soon as there is a machine, and
+ * nothing is done over it until Boat calls the sandbox ready.
+ */
+async function untilOpen(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
+  const state = await untilReady(env, sandboxId, signal, (address) => {
+    // Only to save time, so what becomes of it doesn't matter. Without a sandbox it is given up after a while.
+    void tunnels(env, 'PUT', `/sandboxes/${sandboxId}/early`, signal, { chat, address }).catch(() => undefined);
+  });
+
+  if (state === 'running') await openTunnel(env, sandboxId, chat, signal);
+
+  return state;
 }
 
 const started = (env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) =>
@@ -333,13 +357,18 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
   };
 }
 
+/** Deletes a sandbox and its files, unless it is gone. */
+export async function erase(env: BoatKey, sandboxId: string, signal: AbortSignal) {
+  await ask(env, 'DELETE', pathOf(sandboxId), signal, undefined, { 'X-Ascii-Confirm-Delete': sandboxId }).catch(
+    (error) => {
+      if (!(error instanceof WorkspaceError && error.reason === 'expired')) throw error;
+    },
+  );
+}
+
 async function remove(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
   headersOf.delete(sandboxId);
-
-  await ask(env, 'DELETE', pathOf(sandboxId), signal).catch((error) => {
-    if (!(error instanceof WorkspaceError && error.reason === 'expired')) throw error;
-  });
-
+  await erase(env, sandboxId, signal);
   await closeTunnel(env, sandboxId, signal);
 }
 
@@ -389,7 +418,10 @@ export const boat: Provider = {
       monitoring: false,
     };
 
-    return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, workspaceId)).sandbox.id;
+    // Asked again with the same key, Boat gives the sandbox that it has made already.
+    const once = { 'Idempotency-Key': workspaceId };
+
+    return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, once)).sandbox.id;
   },
   async list(env, installationId, signal) {
     return (await labelled(env, INSTALLATION_LABEL, installationId, signal)).map(
