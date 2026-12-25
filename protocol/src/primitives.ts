@@ -5,7 +5,8 @@ export const OperationId = z.uuid().brand<'OperationId'>();
 export const RunId = z.uuid().brand<'RunId'>();
 export const WorkspaceId = z.uuid().brand<'WorkspaceId'>();
 export const EntryId = z.string().min(1).max(256).brand<'EntryId'>();
-export const ToolCallId = z.string().min(1).max(256).brand<'ToolCallId'>();
+// OpenAI's joins two IDs of its own, and says of neither how long it can be.
+export const ToolCallId = z.string().min(1).max(1024).brand<'ToolCallId'>();
 export const Timestamp = z.iso.datetime();
 export const Cursor = z.string().min(1).max(512).brand<'Cursor'>();
 

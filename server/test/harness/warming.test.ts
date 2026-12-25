@@ -7,7 +7,7 @@ import { saveBackground, StoredBackgroundCommand } from '../../src/commands/back
 import { prepared } from '../../src/commands/state.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
-import { providers } from '../support/providers.ts';
+import { providers, type Said } from '../support/providers.ts';
 import { call, waitFor } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
@@ -17,8 +17,9 @@ const PROMPT = `Build it ${'word '.repeat(40_000)}`;
 const Sent = z.looseObject({ max_tokens: z.number(), messages: z.array(z.unknown()) });
 
 /** A chat on Claude whose one command runs until `finish`. Its messages are long enough for the cache to matter. */
-async function building(text = PROMPT) {
-  const world = providers({ calls: [call('build', {})] }, ...Array.from({ length: 20 }, () => ({ text: 'Done' })));
+async function building(text = PROMPT, ...then: Said[]) {
+  const rest = Array.from({ length: 20 }, () => ({ text: 'Done' }));
+  const world = providers({ calls: [call('build', {})] }, ...then, ...rest);
   answerFetch(world.outbound);
   const done = Promise.withResolvers<void>();
 
@@ -113,6 +114,22 @@ test('a cache is kept for an hour at most', async () => {
   for (let waited = 0; waited < 90; waited += 4.5) await rig.wait(4.5 * MINUTE);
 
   assert.equal(rig.sent().length, 1 + 13);
+});
+
+test('one error does not end it, and two in a row do', async () => {
+  const failed = { status: 529 };
+  await using rig = await building(PROMPT, failed, { text: 'Done' }, failed, failed);
+  await rig.wait(4.5 * MINUTE);
+  assert.equal(rig.sent().length, 2);
+  await rig.wait(5000);
+  assert.equal(rig.sent().length, 3, 'it is tried again before the cache is lost');
+
+  await rig.wait(4.5 * MINUTE);
+  await rig.wait(5000);
+  assert.equal(rig.sent().length, 5);
+  await rig.wait(5000);
+  await rig.wait(10 * MINUTE);
+  assert.equal(rig.sent().length, 5);
 });
 
 test('nothing is sent again when that would cost more than it saves', async () => {
