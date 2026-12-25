@@ -59,7 +59,7 @@ export const MIGRATIONS = [
 
   CREATE INDEX sessions_parent ON sessions (parent_session_id) WHERE parent_session_id IS NOT NULL;
 
-  -- A rewind starts a new conversation that shares its parent's entries up to and including forked_after_entry_id. The model and effort are read before every model request.
+  -- A rewind starts a new conversation that shares its parent's entries up to and including forked_after_entry_id. The model and effort are read before every model request. folded_at is the newest entry when what the model reads of old output last changed.
   CREATE TABLE conversations (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -68,15 +68,15 @@ export const MIGRATIONS = [
     provider TEXT NOT NULL,
     model_id TEXT NOT NULL,
     effort TEXT NOT NULL,
-    last_fold_request INTEGER NOT NULL DEFAULT 0,
+    folded_at INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   ) STRICT;
 
   CREATE INDEX conversations_session ON conversations (session_id, id);
 
   -- The transcript, only ever added to. Only a tool_result names the call it answers: a call ID alone can come again in a
-  -- later message. folded_json is a shorter version of the content for the model. search_text is what the user or the
-  -- agent said, without secrets, on entries of the active conversation only.
+  -- later message. folded_text is what the model reads in place of an old tool output. search_text is what the user or
+  -- the agent said, without secrets, on entries of the active conversation only.
   CREATE TABLE entries (
     id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -87,7 +87,7 @@ export const MIGRATIONS = [
     content_json TEXT NOT NULL,
     model_meta_json TEXT,
     usage_json TEXT,
-    folded_json TEXT,
+    folded_text TEXT,
     search_text TEXT,
     created_at TEXT NOT NULL
   ) STRICT;

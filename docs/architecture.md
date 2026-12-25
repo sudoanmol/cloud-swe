@@ -58,14 +58,14 @@ A job looks every 5 seconds while a command nobody waits for is open. `specs/Com
 
 ```text
 created -> running <-> paused -> deleted
-                deadline   message   7 days without activity
+                deadline   tool call   7 days without activity
 ```
 
 - **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
 - **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`. The next message, tool call or app read tries again. After a clear refusal it needs a new slot. A clone that fails, or that a crash cut off, is left to the agent's `git_clone`.
 - **Creation:** E2B has no idempotency key, so each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
-- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused at its plan's 1-hour limit. After the run it has about 6 minutes left.
-- **Paused:** a message, a tool call, or opening files or changes wakes it. A background command's output or stop does not.
+- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused under a command at its plan's 1-hour limit. After the run it has about 6 minutes left.
+- **Paused:** a tool that needs the sandbox, or opening files or changes, wakes it. A message alone doesn't, so a question, an MCP call or a to-do list costs no sandbox time and works while the cap is full. Nor does a background command's output or stop in the app.
 - **Deleted:** the sweep deletes one after 7 days without activity. The next message gets a new, empty one, and the model is told once which repositories and commands went with the old.
 - **The cap:** `MAX_SANDBOXES` running at once. A slot is taken in the same transaction as the check. When the cap looks full, the stored states are first corrected against E2B. `specs/SandboxCap.tla` checks this. Known limit: E2B resumes a paused sandbox on any file or command call, so one that pauses just before such a call can pass the cap by one.
 - **Orphans:** each installation stamps its sandboxes with an ID of its own, and the sweep deletes only those, when no row points to them.
@@ -79,14 +79,17 @@ created -> running <-> paused -> deleted
 - **The calls of one answer run side by side,** and each result is saved as its call ends. After a restart, a call that is safe to repeat runs again; for any other the model is told that it was cut off. `bash` is safe because it finds its command by ID.
 - **An answer that is empty, only thinks or was cut at the output limit** never ends a run as done. A notice, or the results of the calls that were cut, asks the model to go on, twice in a row at most, and then the run fails (`harness/unfinished.ts`).
 - **An overloaded model** is asked again up to 30 times over about 26 minutes. The count and the next try are saved, so a restart goes on with them. Any answer sets the count back. A billing error fails at once.
-- **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are, and so does the newest answer with its results, which the model hasn't read yet, unless there is nothing older to summarize. A summary waits for calls that still run. The chat's present model writes it, and when the chat is too long even for that, the longest parts are shortened first, but never the summary before.
+- **A long conversation** is summarized before the request that would not fit, or after the provider refuses one as too long. The newest 20,000 tokens or so stay as they are, and so does the newest answer with its results, which the model hasn't read yet, unless there is nothing older to summarize. A summary waits for calls that still run. The chat's present model writes it. It is asked at the end of the chat itself while the provider has that in its cache, which costs a tenth of the price or less. Otherwise, or when the answer hasn't the headings of a summary, it is given the chat as text, with long output cut, and the longest parts are shortened first when that is still too long, but never the summary before (`harness/compactor.ts`).
+- **Old tool output is folded** when the provider has lost the chat from its cache, after 5 minutes without a request (30 with OpenAI, which keeps it for longer) or with another model, because all of it is written again then anyway. It is also tried when a chat got too long, and spares it the summary if that is enough, judged by how many tokens the provider counts for such text. Of a long result the model then reads a few lines, and where the rest is; the app still shows everything (`harness/fold.ts`). The newest four results stay whole. So do those that a summary kept, until the model has answered over them or the chat is still too long, and what can't be read again: the answer of any tool that may have changed something, any answer of an MCP server, of which only the newest are stored in full, and all that came from a sandbox that was replaced, because its files are gone.
+- **While a command runs,** a chat on Claude is kept in that cache: the last request is sent again every four and a half minutes with an answer of one token, for an hour at most (`harness/warming.ts`). After an error it is tried once more, just before the cache is lost. An idle chat isn't kept there.
 - **The model can change at any time,** also during a run: the next request uses the new one. pi-ai rewrites the history for it at each request, so nothing is handed over. Messages, calls, results, images and summaries stay, and a call of a tool by a name that a provider would refuse is sent with one that it takes; the earlier model's thinking is left out, because no other model can use it.
 - **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
 
 ## What the agent is told
 
-The system prompt is the same all through a chat, so the model's cache holds. What the agent learns on the way is added at the end of the transcript, as a `notice` or with a tool's result (`server/src/guidance/`):
+The system prompt is the same all through a chat, so the model's cache holds. What the agent learns on the way is added at the end of the transcript, as a `notice` or with a tool's result (`server/src/guidance/`, and `prompts/index.ts` for the environment):
 
+- **The environment:** the names of its variables and network secrets, and again when they change.
 - **The base repository:** its address and folder, before the first answer, unless the agent cloned it itself.
 - **`AGENTS.md`:** the one at the top of the base repository once its clone is there, and those of deeper folders with the first file tool that touches a file under them, or the first `bash` command that names the folder. At most 32 KB of each. The first answer never waits for them.
 - **Skills:** a list of names and when to use each, at most 12 KB. The `skill` tool loads the text of one. They come from `.agents/skills` of the chat's repositories, and from the owner's own, which [`deploy/skills.sh`](../deploy/skills.sh) copies to `<DATA_DIR>/skills`. The owner's wins a name. One that is only text needs no sandbox; the other files of one are copied into the sandbox, and only there do its scripts run.
@@ -143,6 +146,7 @@ agent.run                 from the message to the end of the run
   gen_ai.chat             one request to a model: tokens, cost, time to the first token
   tool.<name>             one tool call; of an MCP server's tool, tool.mcp.<server>.<tool>
   agent.compaction        a summary, with its own gen_ai.chat
+  cache.warming           the last request again, to keep its prompt cache while a command runs
 ```
 
 What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.

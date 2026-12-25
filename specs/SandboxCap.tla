@@ -40,9 +40,11 @@
   SandboxCap.cfg takes about half a minute with two boxes (12 million states). Three boxes with
   Max = 2 take far longer; run them by hand.
 
-  Last confirmed against the code on 2026-12-23. ResumeApply checks the cap for a resume that read the
+  Last confirmed against the code on 2026-12-24. A message only looks at its sandbox (InspectRead); the
+  first tool that needs it is what resumes it. A keep-alive tick of a run resumes a box stored stopped only
+  while a command is open, which is fewer steps than here. ResumeApply checks the cap for a resume that read the
   box stopped only when its entry is stored stopped, as takeSlot() does. RenewSend also covers a
-  run's final keep-alive tick, which renews an entry stored stopped.
+  run's final keep-alive tick, which can still find the box paused since it looked.
   Provisioning is Provisioner.provision(): the intent and its marker are written in the admission's
   transaction, then come holdSlot(), the provider's create and adoptWorkspace(). A session's first sandbox
   is made in the background. A message, a tool call, an app read, a repeated creation or the server's next
@@ -388,7 +390,7 @@ KeepFails(b) ==
 \* only under the cap, and no run starts. The read runs (a SandboxCall) and then sets the deadline to
 \* the idle TTL with E2B's setTimeout. Nothing holds the box in between: it may pause, an inspect may
 \* give its slot away and another box may take it before the renew lands. A run's final keep-alive
-\* tick (keepAlive 'finished') sends the same renew whatever the entry's state, stopped included.
+\* tick (keepAlive 'finished') sends the same renew, and the box can have paused since the tick looked.
 RenewSend(b) ==
   /\ renew[b] = "idle"
   /\ stored[b] \in {"running", "stopped"}

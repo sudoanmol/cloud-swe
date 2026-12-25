@@ -15,7 +15,7 @@ import { keepImages } from '../images/capture.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
 import { mcpTools } from '../mcp/tools.ts';
-import { systemPrompt } from '../prompts/index.ts';
+import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
 import { toolsOf } from '../tools/registry.ts';
@@ -47,8 +47,8 @@ export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: str
   ...(environment ? secretValues(db, environment) : []),
 ];
 
-/** `changed` runs whenever something a client sees may have changed. */
-export function sessionHost(deps: SessionDeps, id: string, changed: () => void): SessionHost {
+/** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
+export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
   const { env, db, credentials, mcp, workspaces } = deps;
   const store = new SessionStore(db, id);
   const secrets = () => knownSecrets(deps, store.session()?.environment);
@@ -59,7 +59,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
   const trace = new SessionTrace(id, secrets);
   const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
   const reconciler = commandReconciler(env, () => tools, changed);
-  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler };
+  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, reconciler, woken };
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
   const withMcp = [...own, ...mcpTools(tools)];
@@ -77,8 +77,8 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void):
 
       return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
     },
-    systemPrompt: () => systemPrompt(store),
-    notices: (conversation, context) => guidance.due(conversation, context),
+    systemPrompt: systemPrompt(id),
+    notices: (conversation, context) => [...environmentDue(store, context), ...guidance.due(conversation, context)],
     keepImages: keepImages(attachments),
     trace,
     changed,

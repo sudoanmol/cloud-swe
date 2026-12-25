@@ -53,7 +53,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
     Promise.reject(new Error('This chat has no attachments')),
   );
 
-  const runner = await runnerRig([look], models);
+  const runner = await runnerRig([look], { models });
 
   const rig = {
     ...runner,

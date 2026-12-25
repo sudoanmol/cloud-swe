@@ -9,9 +9,10 @@ import {
   encodeEntry,
   type Entry,
   type EntryBody,
-  type EntryColumns,
   spokenText,
+  type StoredEntry,
 } from './entries.ts';
+import type { Fold } from './fold.ts';
 
 /** The model and effort a conversation runs at. */
 export type RunModel = { provider: ModelProvider; id: string; effort: ThinkingEffort };
@@ -36,9 +37,7 @@ const LINE = `WITH RECURSIVE line (id, parent, below, upto) AS (
 const IN_LINE = 'line JOIN entries e ON e.conversation_id = line.id AND e.id <= line.upto';
 
 const COLUMNS =
-  'e.id, e.kind, e.assistant_entry_id, e.tool_call_id, e.content_json, e.model_meta_json, e.usage_json, e.created_at';
-
-type StoredEntry = EntryColumns & { id: number; created_at: string };
+  'e.id, e.kind, e.assistant_entry_id, e.tool_call_id, e.content_json, e.model_meta_json, e.usage_json, e.folded_text, e.created_at';
 
 export const noUsage = (): SessionUsage => ({
   input: 0,
@@ -70,8 +69,8 @@ export class Transcript {
     const { lastInsertRowid } = this.#db.sql
       .query(
         `INSERT INTO conversations
-           (session_id, parent_conversation_id, forked_after_entry_id, provider, model_id, effort, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           (session_id, parent_conversation_id, forked_after_entry_id, provider, model_id, effort, created_at, folded_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, coalesce((SELECT folded_at FROM conversations WHERE id = ?2), 0))`,
       )
       .run(
         this.#session,
@@ -209,6 +208,28 @@ export class Transcript {
 
       return { ...body, id: Number(lastInsertRowid), createdAt };
     });
+  }
+
+  /** The newest entry when what the model reads of the conversation's old output last changed, or 0. */
+  foldedAt(conversation: number): number {
+    const row = this.#db.sql
+      .query<{ at: number }, [number, string]>(
+        'SELECT folded_at AS at FROM conversations WHERE id = ? AND session_id = ?',
+      )
+      .get(conversation, this.#session);
+
+    return row?.at ?? 0;
+  }
+
+  /** Shows the model less of some old results from now on. */
+  fold(conversation: number, folds: readonly Fold[]) {
+    const { sql } = this.#db;
+    const save = sql.query('UPDATE entries SET folded_text = ? WHERE id = ? AND session_id = ?');
+    for (const { id, text } of folds) save.run(text, id, this.#session);
+
+    sql
+      .query('UPDATE conversations SET folded_at = ? WHERE id = ? AND session_id = ?')
+      .run(this.newest(conversation, 'assistant')?.id ?? 0, conversation, this.#session);
   }
 
   /** Whether a call still has no result, in whichever conversation made it. */

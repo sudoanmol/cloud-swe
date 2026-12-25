@@ -100,7 +100,7 @@ test('a question survives a restart and a stopped sandbox, and its first answer 
     rig.bodies.at(-1) ?? '',
     /User has answered your questions: \\"Which cache\?\\"=\\"Memcached\\"\. \\"Which checks\?\\"=\\"Lint, Test\\"\. user notes: fast ones\. global note: ship today\./,
   );
-  assert.ok(rig.requests('POST', /\/resume$/).length >= 1, 'the answer resumes the stopped sandbox');
+  assert.equal(await rig.boxState(session.workspace.id), 'stopped', 'an answer needs no sandbox');
 
   // The person's message carries its mark; the answer, which the server writes, carries none.
   const { entries } = await rig.history(session.id);
@@ -198,20 +198,12 @@ test('an answer the session refuses is delivered later by the job, with no clien
   await using rig = await lifecycleRig({ SANDBOX_STATE_CACHE_MS: '200', DELIVERY_INTERVAL_MS: '500' });
 
   const session = await rig.create();
-
   const [question] = (await rig.run(session.id, 'Add caching', ask())).questions;
   assert.ok(question);
+  await rig.sandbox(session.workspace.id, '', undefined, 'DELETE');
 
-  await rig.sandbox(session.workspace.id, '/stop', '{}');
-  await waitFor(
-    () => rig.session(session.id),
-    (current) => current.workspace.state === 'stopped',
-  );
-
-  // The sandbox will not resume, so the session refuses the answer's message.
-  rig.setIntercept(({ path }) =>
-    path.endsWith('/resume') ? new Response('sandbox unreachable', { status: 503 }) : undefined,
-  );
+  // The deleted sandbox can't be replaced, so the session refuses the answer's message.
+  rig.setIntercept(({ method }) => (method === 'PUT' ? new Response('no', { status: 400 }) : undefined));
   const before = rig.bodies.length;
 
   const answered = await rig.api(`/v1/sessions/${session.id}/questions/${question.id}`, { decline: true });
@@ -348,7 +340,7 @@ test('todos reach clients live and survive a restart and compaction', async () =
 
   assert.equal(compacted.session.compactionFailure, null);
   assert.ok(
-    rig.bodies.some((body) => body.includes('context summarization assistant')),
+    rig.bodies.some((body) => body.includes('structured context checkpoint summary')),
     'a summary request reached the model',
   );
   assert.deepEqual(compacted.session.todos, expected);

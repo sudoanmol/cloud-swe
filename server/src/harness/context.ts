@@ -59,11 +59,11 @@ const estimateAll = (entries: readonly Entry[]) => entries.reduce((tokens, entry
 
 /**
  * How large a request over the context is: what the provider counted for the newest answer since the last summary, and
- * an estimate of what came after it.
+ * an estimate of what came after it. It counts no answer from before `foldedAt`, when the context was still longer.
  */
-export function contextTokens(entries: readonly Entry[]): number {
+export function contextTokens(entries: readonly Entry[], foldedAt = 0): number {
   const [head] = entries;
-  const since = head?.kind === 'compaction' ? head.id : 0;
+  const since = Math.max(foldedAt, head?.kind === 'compaction' ? head.id : 0);
 
   const measured = entries.findLastIndex(
     (entry) => isAssistant(entry) && entry.id > since && calculateContextTokens(entry.message.usage) > 0,

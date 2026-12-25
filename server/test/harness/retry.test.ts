@@ -128,7 +128,7 @@ test("a stop keeps what the model had written, and none of its provider's own wo
       return stream;
     },
   });
-  await using rig = await runnerRig([], models);
+  await using rig = await runnerRig([], { models });
   const { runId } = rig.send();
   await waitFor(() => rig.isWriting(), Boolean);
   await rig.stop(runId);

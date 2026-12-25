@@ -1,5 +1,6 @@
 import { promptView } from '../environments/environments.ts';
 import { branchSuffix } from '../git/repos.ts';
+import type { Entry, Notice } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import environmentNotes from './environment.md' with { type: 'text' };
 import system from './system.md' with { type: 'text' };
@@ -16,7 +17,7 @@ export const toolDescriptions = {
   write: write.trim(),
 };
 
-/** The session's environment, by name only: values never enter the prompt. */
+/** The session's environment, by name only: the model never gets a value. */
 function environmentSection(store: SessionStore): string | undefined {
   const { environment: name } = store.requireSession();
 
@@ -46,14 +47,24 @@ function environmentSection(store: SessionStore): string | undefined {
 
 const section = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
 
-/** What each request to the model starts with. It is written afresh, so a change to the environment shows on the next. */
-export function systemPrompt(store: SessionStore): string {
+/** What each request to the model starts with. It never changes in a session, or the model's cache would be lost. */
+export const systemPrompt = (sessionId: string): string =>
+  section('cloud-swe', system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix(sessionId)));
+
+/** The environment, when the model hasn't been told of it, or it changed since. */
+export function environmentDue(store: SessionStore, context: readonly Entry[]): Notice[] {
   const environment = environmentSection(store);
 
-  return [
-    section('cloud-swe', system.trim().replaceAll('{{SESSION_SHORT_ID}}', branchSuffix(store.id))),
-    ...(environment === undefined ? [] : [section('environment', environment)]),
-  ].join('\n\n');
+  if (environment === undefined) return [];
+  const text = section('environment', environment);
+  const told = context.flatMap((entry) =>
+    entry.kind === 'notice' && entry.notice.source === 'environment' ? [entry.notice.text] : [],
+  );
+  const last = told.at(-1);
+
+  if (last?.endsWith(text)) return [];
+
+  return [{ source: 'environment', text: last ? `The environment changed. It is now:\n${text}` : text }];
 }
 
 /** The system prompt of the request that titles a session from its first message (`writeTitle` in `server/src/sessions/title.ts`). */
