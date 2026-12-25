@@ -47,6 +47,7 @@ nonisolated enum ApiErrorCode: String, Hashable, Sendable, Decodable {
     case sandboxNoMemory = "sandbox_no_memory"
     case sandboxNoMachine = "sandbox_no_machine"
     case sandboxNoStarts = "sandbox_no_starts"
+    case sandboxTooMany = "sandbox_too_many"
     case sandboxDeleted = "sandbox_deleted"
     case sandboxUnreachable = "sandbox_unreachable"
     case sandboxCreationUnconfirmed = "sandbox_creation_unconfirmed"

@@ -31,6 +31,10 @@ nonisolated struct Workspace: Hashable, Sendable, Decodable {
             case machine
             /// Boat allows no more starts for now.
             case starts
+            /// Boat allows no more at once.
+            case limit
+            /// The sandboxes’ provider gives no answer.
+            case answer
         }
 
         let `for`: Open<Shortage>

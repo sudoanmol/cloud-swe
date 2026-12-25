@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -17,11 +18,52 @@ func (h *host) recover() error {
 		b := h.box(r.id)
 		b.changing <- struct{}{}
 		// Nobody is told that it runs before that is known.
-		end, _ := b.quiet()
+		end, _ := b.quiet(recovery)
 		go func() {
 			defer b.release()
 			defer end()
 			h.logged("recovery", r.id, h.settle(b, r))
+		}()
+	}
+	return nil
+}
+
+// settleAgain does what an earlier try left undone: a VM that didn't end in time, or files that didn't go. While nobody
+// holds a sandbox it runs and has a VM, or it is stopped and has none. Everything else is work that somebody gave up.
+func (h *host) settleAgain() error {
+	records, err := h.store.all()
+	if err != nil {
+		return err
+	}
+	unsettled := func(r record) bool {
+		hasVM := h.config.place(r.slot).hasVM()
+		return !(r.state == running && hasVM || r.state == stopped && !hasVM)
+	}
+	for _, r := range records {
+		if !unsettled(r) {
+			continue
+		}
+		b := h.box(r.id)
+		if !b.tryAcquire() {
+			continue
+		}
+		// One may need minutes, and the others shouldn't wait for it.
+		go func() {
+			defer b.release()
+			// Somebody may have been done with it just now.
+			now, err := h.store.get(r.id)
+			if errors.Is(err, errDeleted) || errors.Is(err, errGone) {
+				h.forget(r.id)
+				return
+			}
+			if err == nil {
+				// No start may begin after the end of this process has.
+				if !unsettled(now) || h.closing.Load() {
+					return
+				}
+				err = h.settle(b, now)
+			}
+			h.logged("another try", r.id, err)
 		}()
 	}
 	return nil
@@ -34,11 +76,8 @@ func (h *host) settle(b *box, r record) error {
 	case deleting:
 		return h.erase(b, r)
 	case creating:
-		// Nobody was told that it was ready, so it starts over. What a copy was made from may have changed since.
-		if r.copied {
-			return h.undo(b, r)
-		}
-		return h.build(b, r, nil)
+		// Half its files are worth nothing. No VM has run on them, and nobody was told that it was ready.
+		return h.undo(b, r)
 	case stopped:
 		// Frozen when that was recorded, and not ended yet.
 		if err := p.stopUnit(background); err != nil {
@@ -47,11 +86,8 @@ func (h *host) settle(b *box, r record) error {
 		return p.tidy(r.nextImage)
 	}
 
-	ended, err := p.unitEnded(background)
-	if err != nil {
-		return err
-	}
-	if !ended {
+	// If systemd can't say, its VM may be there.
+	if ended, err := p.unitEnded(background); err != nil || !ended {
 		// Halfway through a sleep or a wake it may be frozen, or busy with its image.
 		ctx, cancel := context.WithTimeout(background, saveWithin)
 		defer cancel()
@@ -70,13 +106,7 @@ func (h *host) settle(b *box, r record) error {
 		r.usedImage = 0
 		return h.restart(b, r)
 	}
-	if err := p.stopUnit(background); err != nil {
-		return err
-	}
-	if err := h.store.setState(r.id, stopped); err != nil {
-		return err
-	}
-	return p.tidy()
+	return h.giveUp(p, r)
 }
 
 // tend looks after the sandboxes for as long as this process runs.
@@ -85,7 +115,7 @@ func (h *host) tend() {
 		for !h.closing.Load() {
 			// Often, because sandboxes can fill the disk fast.
 			wait := 10 * time.Second
-			if err := h.clean(time.Now()); err != nil {
+			if err := errors.Join(h.store.checkpoint(), h.settleAgain(), h.clean(time.Now())); err != nil {
 				slog.Error("cleaning failed", "error", err)
 				wait = time.Minute
 			}

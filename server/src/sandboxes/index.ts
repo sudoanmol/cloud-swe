@@ -7,7 +7,15 @@ import { boat, BOAT_RECORDS } from './boat.ts';
 import { docker } from './docker.ts';
 import { e2b } from './e2b.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
-import type { CopyRequest, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type {
+  CopyRequest,
+  CreateStamp,
+  ListedSandbox,
+  Provider,
+  ProviderKeys,
+  SandboxApi,
+  WorkspaceState,
+} from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
@@ -43,28 +51,22 @@ const call = <A>(
     Effect.runPromise,
   );
 
-/**
- * Creates the creation's sandbox at `at`, unless an earlier try made it and only its answer was lost: E2B has no
- * idempotency key. The sandbox is stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever
- * lists by. `isNew`: the provider made it now.
- */
-export async function provisionWorkspace(
+const madeFor = (at: WorkspaceProvider, { workspaceId, sessionId }: SessionCreation) => ({
+  provider: at,
+  id: workspaceId,
+  sessionId,
+});
+
+/** The sandbox that an earlier try made for the creation, if only its answer was lost. Look before every create. */
+export const findWorkspace = (env: ProviderKeys, at: WorkspaceProvider, creation: SessionCreation) =>
+  call(madeFor(at, creation), '5 seconds', (provider, signal) => provider.recover(env, creation, signal));
+
+export const createWorkspace = (
   env: ProviderKeys,
   at: WorkspaceProvider,
   creation: SessionCreation,
-  installationId: string,
-) {
-  const made = { provider: at, id: creation.workspaceId, sessionId: creation.sessionId };
-  const known = await call(made, '5 seconds', (provider, signal) => provider.recover(env, creation, signal));
-
-  if (known instanceof WorkspaceError) return known;
-  if (known !== null) return { sandboxId: known, isNew: false };
-
-  return call(made, '30 seconds', async (provider, signal) => ({
-    sandboxId: await provider.create(env, creation, installationId, signal),
-    isNew: true,
-  }));
-}
+  stamp: CreateStamp,
+) => call(madeFor(at, creation), '30 seconds', (provider, signal) => provider.create(env, creation, stamp, signal));
 
 /**
  * Every sandbox at a provider stamped with this installation's ID, across all pages, or a failure: never part of the list. The stamp is
@@ -107,9 +109,9 @@ export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<Workspa
 export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
   call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
 
-/** Boat wakes a sandbox only once it is saved, which can take minutes. */
+/** Boat wakes a sandbox only once it is saved, which takes as long as its files need. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
-  call(made, made.provider === 'boat' ? '5 minutes' : '30 seconds', (provider, signal) =>
+  call(made, made.provider === 'boat' ? '10 minutes' : '30 seconds', (provider, signal) =>
     provider.resume(env, made.sandboxId, ttlSeconds, signal),
   );
 
@@ -142,7 +144,6 @@ export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<W
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */
 export type Sandbox = SandboxApi & {
   id: string;
-  /** The folder for the records of commands (`commandPrefix`). */
   records: string;
   /** The absolute directory every command starts in, asked for once per sandbox. */
   root(): Promise<string>;
@@ -159,6 +160,9 @@ async function findRoot(api: SandboxApi): Promise<string> {
   return path.replace(/(.)\/$/, '$1');
 }
 
+/** The folder for the records of commands in a sandbox. */
+export const recordsAt = (provider: WorkspaceProvider | undefined) => (provider === 'boat' ? BOAT_RECORDS : '/tmp');
+
 /** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(
   env: ProviderKeys,
@@ -169,7 +173,7 @@ export function openSandbox(
   return {
     ...api,
     id,
-    records: provider === 'boat' ? BOAT_RECORDS : '/tmp',
+    records: recordsAt(provider),
     root() {
       const known = roots.get(id);
 

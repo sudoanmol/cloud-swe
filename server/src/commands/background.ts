@@ -32,6 +32,7 @@ import {
   saveCommand,
   writeCancelMarker,
 } from './records.ts';
+import type { Planned } from './shell-input.ts';
 import {
   type CommandEvent,
   isOpenRecord,
@@ -110,14 +111,14 @@ function move(
 }
 
 /**
- * Starts `input` once for this tool call. The ID comes from the call, so a replay finds the saved record and never
- * dispatches again; a start whose receipt was lost is resolved by a later refresh, never by running it twice.
- * `input` is asked for only by the first. `blocked` when a tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
+ * Starts a command once for this tool call. The ID comes from the call, so a replay finds the saved record and never
+ * dispatches again; a start whose receipt was lost is resolved by a later refresh, never by running it twice. Only the
+ * first asks for a `plan`: a replay answers at once, also when the sandbox sleeps or can't be reached. `blocked` when a
+ * tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
  */
 export async function startBackground(
   host: ToolHost,
-  sandbox: Sandbox,
-  asked: () => Promise<ShellInput>,
+  plan: () => Promise<Planned>,
   call: ToolCallContext,
   { wakes, warn }: { wakes: boolean; warn: (diagnostic: Diagnostic) => void },
 ): Promise<Row | 'blocked' | 'limit'> {
@@ -126,16 +127,15 @@ export async function startBackground(
   const existing = readBackground(store, id);
 
   if (existing) {
-    return isOpenRow(existing)
-      ? refreshBackground(host, sandbox, id).then(
-          (refreshed) => refreshed.row ?? existing,
-          () => existing,
-        )
-      : existing;
+    const place = isOpenRow(existing) ? store.place() : undefined;
+    const { sandbox } = place ? await host.workspaces.running(place.sessionId, place.workspaceId) : {};
+    if (sandbox) await refreshBackground(host, sandbox, id).catch(() => undefined);
+
+    return readBackground(store, id) ?? existing;
   }
 
   if (hasUnresolvedCommands(host)) return 'blocked';
-  const input = await asked();
+  const { sandbox, input } = await plan();
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, sandbox, warn);

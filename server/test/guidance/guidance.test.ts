@@ -138,7 +138,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     touch,
     /** The chat is a subagent with this worktree, which was looked at when it was made. */
     async worksIn(path: string) {
-      const worktree = { path, clone: 'app', branch: 'subagent/fix', hasSnapshot: true };
+      const worktree = { path, clone: 'app', branch: 'subagent/fix' };
       store.saveSession({ ...store.requireSession(), worktree });
       await learnRepo(store, sandbox, path);
     },
@@ -285,7 +285,7 @@ test('a subagent with a worktree to work in gets the instructions and skills the
 
   execFileSync('sh', ['-c', 'cd beside && git init -q && git add -A'], { cwd: rig.root });
   await rig.worksIn('beside');
-  assert.match(rig.repository().join(), /^You work in `~\/beside`.*Leave that checkout alone.*never push/);
+  assert.match(rig.repository().join(), /^You work in `~\/beside`.*Leave that checkout alone/);
   rig.summarize(rig.says('Go on').id);
   const due = rig.due().join('\n');
   assert.match(due, /path="~\/beside\/AGENTS.md">\nTop, changed\./);

@@ -8,37 +8,20 @@
 # The archive holds the image and the certificate authority built into it, with its private key. The repo's caches can be
 # read by anyone who opens a pull request, which is safe: that authority is made on a throwaway runner, and only the VMs of
 # such runs trust it. Never pack a server that holds anybody's sandboxes.
+#
+# A saved image is never replaced. To throw a bad one away, take its key from the job's log:
+#   gh cache delete <key> --ref refs/pull/<number>/merge   (or --ref refs/heads/main)
 set -euo pipefail
 
 data=/srv/cswe
-
-# install.sh formats the disk and builds the image in one go, leaving no moment in between to put an image there. So
-# restore formats the disk itself, and install.sh then finds it ready. These are install.sh's own commands, and this stops
-# when one of them changes there. It doesn't notice a new command beside them.
-format=(cryptsetup luksFormat --batch-mode --type luks2 --key-file -)
-open=(cryptsetup open --type luks2 --key-file - --allow-discards)
-mkfs=(mkfs.xfs -q -m reflink=1 /dev/mapper/cswe)
-mount=(mount -o 'noatime,uquota' /dev/mapper/cswe)
-for command in "${format[*]} \"\$device\"" "${open[*]} \"\$device\" cswe" "${mkfs[*]}" "${mount[*]} \"\$data\""; do
-  grep -qF -- "$command" sandbox-host/deploy/install.sh || {
-    echo "install.sh no longer runs \`$command\`: make $0 format the disk the same way." >&2
-    exit 1
-  }
-done
 
 case $1 in
   restore)
     disk=$2
     archive=$3
-    sudo apt-get install -y -qq cryptsetup xfsprogs >/dev/null
-    key=$(openssl rand -hex 32)
-    printf %s "$key" | sudo "${format[@]}" "$disk"
-    printf %s "$key" | sudo "${open[@]}" "$disk" cswe
-    sudo "${mkfs[@]}"
-    sudo cryptsetup config "$disk" --label cswe-data
+    # As install.sh does it, which then finds the disk ready and the image on it.
     sudo mkdir -p "$data"
-    sudo "${mount[@]}" "$data"
-    sudo udevadm trigger --settle "$disk"
+    openssl rand -hex 32 | sudo sandbox-host/deploy/format.sh "$disk" cswe-data "$data"
     zstd -dc "$archive" | sudo tar -C "$data" --sparse -xf -
     ;;
   pack)

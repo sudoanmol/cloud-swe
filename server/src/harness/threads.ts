@@ -8,7 +8,7 @@ import { cutText } from '../lib/text.ts';
 import { answers, type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
-import { SessionStore, SUBAGENT, TAKEN, WORKER, type Worktree } from './session-store.ts';
+import { SessionStore, SUBAGENT, WORKER, type Worktree } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
 import type { ToolCallContext } from './tools.ts';
 
@@ -71,10 +71,10 @@ export type NewTask = {
 };
 
 /**
- * A subagent, whether its parent has changes it doesn't get, because they aren't committed, and why it works in a
- * worktree when it was to have a sandbox of its own.
+ * A subagent, and in words for its parent: why it works in a worktree when it was to have a sandbox of its own, and what
+ * it doesn't have because that isn't committed.
  */
-export type Delegated = { id: string; isPartial: boolean; instead?: string };
+export type Delegated = { id: string; instead?: string; leftOut?: string };
 
 /** What the rest of the server does for chats that work together (sessions/registry.ts). */
 export type Threads = {
@@ -102,14 +102,13 @@ export function thread(db: StateDb, id: string): Thread | undefined {
   return row ? threadOf(row) : undefined;
 }
 
-/** A chat's own subagents, or those it made since a time, oldest first. */
-export const subagents = (db: StateDb, id: string, since = ''): Thread[] =>
+/** A chat's own subagents, oldest first. */
+export const subagents = (db: StateDb, id: string): Thread[] =>
   db.sql
-    .query<ThreadRow, [string, string]>(
-      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? AND record ->> 'createdAt' >= ?
-       ORDER BY record ->> 'createdAt', id`,
+    .query<ThreadRow, [string]>(
+      `SELECT ${COLUMNS} FROM sessions WHERE parent_session_id = ? ORDER BY record ->> 'createdAt', id`,
     )
-    .all(id, since)
+    .all(id)
     .map(threadOf);
 
 /** The chats that work in the sandbox made for `id`: that one and the subagents that share it. */
@@ -311,6 +310,22 @@ export function arriving(db: StateDb, to: string): Delivery[] {
   });
 }
 
+/**
+ * Whether what a subagent was last given to do came from its parent at `since` or later: the first message after the last
+ * report that its parent has read, and after the last stop (`closeTask`).
+ */
+export const isTaskedSince = (db: StateDb, { id, parent }: Thread, since: string): boolean =>
+  db.sql
+    .query(
+      `SELECT 1 WHERE (
+         SELECT min(created_at) FROM thread_deliveries WHERE from_session_id = ?1 AND to_session_id = ?2 AND status <> 'dropped' AND id > (
+           SELECT coalesce(max(id), 0) FROM thread_deliveries WHERE from_session_id = ?2 AND to_session_id = ?1
+             AND kind = 'report' AND (status <> 'pending' OR ${HANDED_OVER})
+         )
+       ) >= ?3`,
+    )
+    .get(parent, id, since) !== null;
+
 /** Drops the messages on their way to a chat that is being archived. */
 export const dropMessages = (db: StateDb, id: string) =>
   db.sql
@@ -375,25 +390,12 @@ function leftRunning(db: StateDb, { id, role }: Thread): string {
 /** The worktree a subagent works in. */
 export const worktreeOf = (db: StateDb, id: string) => new SessionStore(db, id).requireSession().worktree;
 
-/**
- * How a parent takes the work on a branch that begins with what it had not committed, without getting that again. Unlike
- * `git diff`, `diff-tree` follows no setting for colors or another diff program, which would make the patch useless.
- */
-export function takeRest(clone: string, branch: string): string {
-  const taken = TAKEN + branch;
-  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff-tree -p --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
-
-  return `The first commit there is what you had not committed, so don't merge or push the branch. This puts the rest into your files, uncommitted: \`${diff}\`.`;
-}
-
 /** How the work in a subagent's worktree gets into its parent's checkout, also what came since the last time. */
 export function takeFrom(worktree: Worktree | null): string {
   if (!worktree) return '';
-  const { path, clone, branch, hasSnapshot } = worktree;
-  const taken = TAKEN + branch;
-  const how = hasSnapshot ? takeRest(clone, branch) : `This takes them: \`cd ~/${clone} && git merge ${branch}\`.`;
+  const { path, clone, branch } = worktree;
 
-  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. ${how} What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -D ${branch} && git update-ref -d ${taken}\`. Git refuses while something there isn't committed: look at it first.`;
+  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. This takes them: \`cd ~/${clone} && git merge ${branch}\`. If changes of yours are in the way, commit them first: a stash is shared with every worktree. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -d ${branch}\`. Git refuses while something there isn't committed or merged: look at it first.`;
 }
 
 /** What a subagent that stopped leaves its parent to take over. */
@@ -555,11 +557,13 @@ export function closeTask(db: StateDb, { id, parent }: Thread): boolean {
       )
       .run(id, parent);
 
+    // What it had been given is over too, so its next task begins with the next message (`isTaskedSince`).
     db.sql
       .query(
-        "UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE to_session_id = ? AND kind = 'task'",
+        `UPDATE thread_deliveries SET status = 'dropped', call_entry_id = NULL, call_id = NULL
+         WHERE from_session_id = ? AND to_session_id = ?`,
       )
-      .run(id);
+      .run(parent, id);
 
     return owed.changes + dropped.changes > 0;
   });

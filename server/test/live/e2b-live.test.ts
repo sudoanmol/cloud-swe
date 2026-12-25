@@ -15,7 +15,6 @@ import {
   deleteWorkspace,
   inspectWorkspace,
   listSandboxes,
-  provisionWorkspace,
   openSandbox,
   renewWorkspace,
   resumeWorkspace,
@@ -32,6 +31,7 @@ import {
   checkSandboxListing,
   commandExited,
   newCommand,
+  provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
 

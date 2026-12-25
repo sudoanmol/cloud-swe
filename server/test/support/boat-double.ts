@@ -47,6 +47,8 @@ export function boatDouble() {
   const boxes = new Map<string, Box>();
   const tunnels = new Map<string, z.infer<typeof Opened>>();
   const made = new Map<string, { body: string; id: string }>();
+  /** Until when Boat takes the key of a create that made nothing for one that still goes on. */
+  const keys = new Map<string, number>();
   const refuse = (status: number, code: string, retryAfterSeconds?: number) =>
     Response.json({ code, error: code, retryAfterSeconds }, { status });
 
@@ -64,7 +66,7 @@ export function boatDouble() {
   const start = (box: Box, body: string) => {
     if (box.state === 'archiving') return refuse(409, 'sandbox_stopping');
 
-    if (double.refuses) return refuse(503, double.refuses, double.retryAfter);
+    if (double.refuses) return refuse(double.status, double.refuses, double.retryAfter);
     box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
     box.state = double.boots ? 'provisioning' : double.fails ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
@@ -82,14 +84,21 @@ export function boatDouble() {
     address: '192.0.2.1',
     /** What Boat says of the logins of the account's owner, in a sandbox that starts. */
     logins: false as boolean | undefined,
-    /** The code that every start is refused with. */
+    /** The code that every start is refused with, and the status with it. */
     refuses: '',
+    status: 503,
+    /** Whether nothing gets an answer that says anything. */
+    away: false,
     /** The seconds it then says to wait. */
     retryAfter: 0.05,
     /** What it says of the starts that are left, after a start. */
     left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
+    /** Whether the next create makes nothing, and doesn't say so. */
+    drops: false,
+    /** How long the key of a create that made nothing stays taken. */
+    keyMs: 120_000,
     /** Whether a start takes until `boot`. */
     boots: false,
     /** Whether what starts fails while Boat sets it up. */
@@ -116,6 +125,7 @@ export function boatDouble() {
     intercept: (async (request): Promise<Response | undefined> => {
       if (request.host === 'tunnels') return tunnel(request);
       if (request.host !== 'boat.dev') return undefined;
+      if (double.away) return new Response('from a proxy', { status: 502 });
       if (request.authorization !== 'Bearer boat-test-key') return refuse(401, 'unauthorized');
       const { method, body } = request;
       const [, , , , id = '', action = ''] = request.path.split('/');
@@ -147,6 +157,20 @@ export function boatDouble() {
             ? Response.json({ sandbox: shown(known) }, { status: 202 })
             : refuse(409, 'idempotency_key_reused');
 
+        if (once && (keys.get(once) ?? 0) > Date.now()) return refuse(409, 'idempotency_in_progress');
+
+        const nothing = (answer: Response) => {
+          if (once) keys.set(once, Date.now() + double.keyMs);
+
+          return answer;
+        };
+
+        if (double.drops) {
+          double.drops = false;
+
+          return nothing(new Response('from a proxy', { status: 502 }));
+        }
+
         const workspaceId = wanted.labels['cloud-swe-workspace'] ?? '';
 
         const box: Box = {
@@ -160,7 +184,7 @@ export function boatDouble() {
 
         const answer = start(box, body);
 
-        if (!answer.ok) return answer;
+        if (!answer.ok) return nothing(answer);
         await sandboxFetch(workspaceId, '', { method: 'PUT', body: '{}' });
         boxes.set(box.id, box);
         if (once) made.set(once, { body, id: box.id });
