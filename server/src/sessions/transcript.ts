@@ -260,10 +260,17 @@ export class TranscriptWindow {
   }
 }
 
+/** A call as clients see it, or none when they can't take it, such as one with an unusable tool name. */
+function activity(shown: unknown): ToolActivity[] {
+  const parsed = ToolActivity.safeParse(shown);
+
+  return parsed.success ? [parsed.data] : [];
+}
+
 /** The calls being made: those running, those of the answer being written, and commands that outlived their call. */
 function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands: Commands): ToolActivity[] {
-  const running = calls.map(({ ref, name, arguments: args, output, details }) =>
-    ToolActivity.parse({
+  const running = calls.flatMap(({ ref, name, arguments: args, output, details }) =>
+    activity({
       toolCallId: ref.callId,
       name,
       arguments: args,
@@ -274,14 +281,12 @@ function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands
 
   const asked = message.flatMap((block) =>
     block.kind === 'tool_call'
-      ? [
-          ToolActivity.parse({
-            toolCallId: block.toolCallId,
-            name: block.name,
-            arguments: block.arguments,
-            outcome: { kind: 'pending' },
-          }),
-        ]
+      ? activity({
+          toolCallId: block.toolCallId,
+          name: block.name,
+          arguments: block.arguments,
+          outcome: { kind: 'pending' },
+        })
       : [],
   );
 
@@ -289,8 +294,8 @@ function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands
 
   const outlived = [...commands]
     .filter(([key]) => !made.has(key))
-    .map(([, command]) =>
-      ToolActivity.parse({
+    .flatMap(([, command]) =>
+      activity({
         toolCallId: command.call.callId,
         name: 'bash',
         arguments: null,

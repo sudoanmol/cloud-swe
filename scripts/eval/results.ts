@@ -16,7 +16,6 @@ export const Result = z.object({
   model: z.string(),
   effort: ThinkingEffort,
   commit: z.string(),
-  tag: z.string(),
   variant: z.string(),
   settings: z.array(z.string()),
   /** Null when the tests could not run: the benchmark itself failed, or the provider refused the key. */
@@ -122,7 +121,7 @@ const plain = (value: number) => show(value, (one) => one.toFixed(1));
 const between = (values: number[], format: (value: number) => string) =>
   values.length < 2 ? 'one pass' : `${format(Math.min(...values))} to ${format(Math.max(...values))}`;
 
-/** The rows of one column of the table: every number of one tag, variant, setting, model, effort and commit. */
+/** The rows of one column of the table: every number of one variant, setting, model, effort and commit. */
 function column(results: Result[]): [string, string][] {
   const scored = results.filter(({ reward }) => reward !== null);
   const wins = scored.filter(solved);
@@ -140,7 +139,10 @@ function column(results: Result[]): [string, string][] {
     ['Cost per solved task (the score)', dollars(costOf(scored) / wins.length)],
     ['Pass@1', `${percent(rate(scored))} (${wins.length}/${scored.length})`],
     ['Total cost', dollars(costOf(results))],
-    ['Not scored: the benchmark, its downloads or the key failed', String(results.length - scored.length)],
+    [
+      'Not scored: the benchmark, its downloads, the key or the provider failed',
+      String(results.length - scored.length),
+    ],
     ['Ended by the time limit', String(results.filter(({ ended }) => ended === 'timeout').length)],
     ['Tests that ran out of time', String(results.filter(({ testsTimedOut }) => testsTimedOut).length)],
     ['Input read from the cache', percent(read / (input + read + written))],
@@ -195,8 +197,8 @@ export async function readResults(files: readonly string[]): Promise<Result[]> {
 
 /** Everything as text: one column for each harness and setting, then each task's own numbers. */
 export function report(results: readonly Result[]): string {
-  const groups = Map.groupBy(results, ({ tag, variant, settings, model, effort, commit }) =>
-    [tag, variant, ...settings, `${model} ${effort}`, commit].join(' · '),
+  const groups = Map.groupBy(results, ({ variant, settings, model, effort, commit }) =>
+    [variant, ...settings, `${model} ${effort}`, commit].join(' · '),
   );
 
   const names = [...groups.keys()];

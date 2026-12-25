@@ -94,7 +94,11 @@ function mayStart(entries: readonly Entry[], index: number): boolean {
     .some((later) => isResult(later) && later.call.entryId === calling);
 }
 
-/** Which entry is the first that a summary keeps, by its place in the context. Undefined when there is nothing to cut. */
+/**
+ * Which entry is the first that a summary keeps, by its place in the context. Undefined when there is nothing to cut. The
+ * newest answer stays when anything older can go: the model has not read its results yet, and a summary holds little of
+ * them.
+ */
 export function selectCut(entries: readonly Entry[]): number | undefined {
   // An earlier summary is always part of the next one.
   const start = entries[0]?.kind === 'compaction' ? 1 : 0;
@@ -108,11 +112,12 @@ export function selectCut(entries: readonly Entry[]): number | undefined {
 
   if (index === -1) return undefined;
   const allowed = entries.flatMap((_, at) => (at >= start && mayStart(entries, at) ? [at] : []));
-  const cut = allowed.find((at) => at >= index) ?? allowed.at(-1);
+  const newest = entries.findLastIndex(isAssistant);
+  const read = allowed.filter((at) => at <= newest);
 
-  return cut !== undefined && entries.slice(start, cut).some((entry) => !isRepeatable(entry) && modelMessage(entry))
-    ? cut
-    : undefined;
+  return [read, allowed]
+    .map((places) => places.find((at) => at >= index) ?? places.at(-1))
+    .find((cut) => entries.slice(start, cut ?? start).some((entry) => !isRepeatable(entry) && modelMessage(entry)));
 }
 
 /** Whether a summary by hand would make the context noticeably smaller. */

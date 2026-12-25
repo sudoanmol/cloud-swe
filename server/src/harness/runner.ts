@@ -11,7 +11,7 @@ import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequ
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
 import { failureFromDetail } from './failures.ts';
-import { CACHE_MS, foldsDue } from './fold.ts';
+import { cacheLifetime, foldsDue } from './fold.ts';
 import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
 import type { Live } from './live.ts';
 import type { SessionStore } from './session-store.ts';
@@ -61,7 +61,7 @@ export class Runner {
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
-  // The request of the newest answer, for as long as its prompt cache can be kept.
+  // The last request that the provider answered, for as long as its prompt cache can be kept.
   #lastRequest: SentRequest | undefined;
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
@@ -126,9 +126,7 @@ export class Runner {
 
     try {
       const { conversationId } = store.requireSession();
-      const compaction = inputs.compaction(conversationId);
-      if (compaction) inputs.endCompaction(compaction, 'failed', FAULT);
-      this.#fail(conversationId, FAULT);
+      this.#fail(conversationId, FAULT, inputs.compaction(conversationId));
     } catch (error) {
       logFault('A broken run could not be ended', error, store.id);
     }
@@ -140,10 +138,14 @@ export class Runner {
     const conversation = transcript.requireConversation(store.requireSession().conversationId);
     // A restart may have come between the cancellation and the end of its run.
     this.#endIfCancelled(conversation.id);
+    const [first] = inputs.running(conversation.id);
+    // Also before a summary, which would cut between a call and its result.
+    const calls = first ? this.#openCalls(conversation.id, first) : [];
+
+    if (first && calls.length > 0) return this.#runCalls(conversation, first, calls);
     const compaction = inputs.compaction(conversation.id);
 
     if (compaction) return this.#compact(conversation, compaction);
-    const [first] = inputs.running(conversation.id);
 
     if (!first) {
       this.#host.live.clear();
@@ -151,10 +153,6 @@ export class Runner {
 
       return undefined;
     }
-
-    const calls = this.#openCalls(conversation.id, first);
-
-    if (calls.length > 0) return this.#runCalls(conversation, first, calls);
 
     return this.#ask(conversation, first);
   }
@@ -179,7 +177,9 @@ export class Runner {
         });
 
       if (live.message && live.message.content.length > 0) {
-        const message: AssistantMessage = { ...live.message, stopReason: 'aborted' };
+        // A request that failed as it was stopped leaves the provider's own words here.
+        const { errorMessage: _errorMessage, ...written } = live.message;
+        const message: AssistantMessage = { ...written, stopReason: 'aborted' };
         transcript.append(conversation, { kind: 'assistant', message }, new Date(message.timestamp).toISOString());
       }
 
@@ -196,8 +196,8 @@ export class Runner {
     this.#host.changed();
   }
 
-  /** The run ends without an answer. Messages waiting behind it stay, until the next one starts a run. */
-  #fail(conversation: number, failure: Failure) {
+  /** The run ends without an answer, and so does `compaction`. Messages behind it stay, until the next one starts a run. */
+  #fail(conversation: number, failure: Failure, compaction?: Compaction) {
     const { store, inputs, transcript, live } = this.#host;
     const running = inputs.running(conversation);
     const [first] = running;
@@ -206,6 +206,7 @@ export class Runner {
       // Only a fault leaves calls behind, and one without a result would wait for ever.
       for (const { ref, asked } of first ? this.#openCalls(conversation, first) : [])
         transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
+      if (compaction) inputs.endCompaction(compaction, 'failed', failure);
       inputs.settle(running, 'failed', failure);
     });
 
@@ -357,8 +358,7 @@ export class Runner {
    */
   #context(conversation: number, model: Model<Api>, now: number): Entry[] | undefined {
     const { store, inputs, transcript, notices } = this.#host;
-    const isTooLong = (entries: readonly Entry[], foldedAt = transcript.foldedAt(conversation)) =>
-      contextTokens(entries, foldedAt) > model.contextWindow - RESERVE_TOKENS;
+    const most = model.contextWindow - RESERVE_TOKENS;
 
     return store.transaction(() => {
       inputs.placeSteers(conversation);
@@ -368,13 +368,14 @@ export class Runner {
       );
 
       const entries = [...context, ...added];
+      const isTooLong = contextTokens(entries, transcript.foldedAt(conversation)) > most;
 
       const folds = foldsDue(entries, {
-        model: model.id,
+        model,
         now,
         warmedAt: this.#lastRequest?.usedAt ?? 0,
         // It would be summarized otherwise.
-        isCold: isTooLong(entries),
+        isCold: isTooLong,
         replacedAfter: store.requireSession().workspace.after,
       });
 
@@ -383,8 +384,8 @@ export class Runner {
 
       // A summary that didn't help enough is not followed by another.
       const isShortened = transcript.newest(conversation, 'user', 'assistant', 'compaction')?.kind === 'compaction';
-      // What the provider counted was longer than what is left after folding.
-      const isStillTooLong = folds.length > 0 ? isTooLong(folded, Infinity) : isTooLong(entries);
+      // The provider counted the chat before it was folded. What is left is estimated, and as much too low as before.
+      const isStillTooLong = folds.length > 0 ? contextTokens(folded, Infinity) * density(entries) > most : isTooLong;
 
       if (isStillTooLong && !isShortened && selectCut(entries) !== undefined) return undefined;
       if (folds.length > 0) transcript.fold(conversation, folds);
@@ -446,7 +447,9 @@ export class Runner {
     return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) => {
       const { input, cacheRead, cacheWrite } = message.usage;
       const promptTokens = input + cacheRead + cacheWrite;
-      this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
+      // A provider that refused the request may never have read it.
+      if (message.stopReason !== 'error')
+        this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
       this.#keepAnswer(conversation, first, message, answeredAt);
     });
   }
@@ -505,10 +508,13 @@ export class Runner {
     return changed();
   }
 
-  /** Whether a summary can still help a request the model refused as too long: not when the last one was for the same. */
+  /**
+   * Whether a summary can still help a request the model refused as too long: not when the last one was for the same, and
+   * nothing came after it.
+   */
   #mayShorten(conversation: number): boolean {
     const { transcript } = this.#host;
-    const last = transcript.newest(conversation, 'assistant', 'compaction');
+    const last = transcript.newest(conversation, 'user', 'assistant', 'compaction');
     const isRepeat = last?.kind === 'compaction' && last.compaction.reason === 'overflow';
 
     return !isRepeat && selectCut(transcript.context(conversation)) !== undefined;
@@ -525,7 +531,7 @@ export class Runner {
 
     if (!last || last.promptTokens === 0 || reason === 'overflow') return undefined;
     if (last.model.provider !== model.provider || last.model.id !== model.id) return undefined;
-    if (now - last.usedAt > CACHE_MS) return undefined;
+    if (now - last.usedAt > cacheLifetime(model.provider)) return undefined;
 
     // Elsewhere a summary's low effort would change how the request begins, and the cache would be lost.
     const keepsCache =
@@ -548,9 +554,9 @@ export class Runner {
     const model = models.getModel(conversation.model.provider, conversation.model.id);
 
     const fail = (failure: Failure) => {
+      if (compaction.reason !== 'manual') return this.#fail(conversation.id, failure, compaction);
       inputs.endCompaction(compaction, 'failed', failure);
-      if (compaction.reason === 'manual') changed();
-      else this.#fail(conversation.id, failure);
+      changed();
     };
 
     if (firstKept === undefined || !model) {
