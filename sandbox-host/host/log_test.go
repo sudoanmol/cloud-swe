@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// logInto sends the log to a buffer until the test ends, the way it goes to the journal.
 // A logged log can be read while something still writes to it.
 type logged struct {
 	mu   sync.Mutex
@@ -40,6 +39,7 @@ func (l *logged) Reset() {
 	l.text.Reset()
 }
 
+// logInto sends the log to a buffer until the test ends, the way it goes to the journal.
 func logInto(t *testing.T) *logged {
 	var log logged
 	old := slog.Default()

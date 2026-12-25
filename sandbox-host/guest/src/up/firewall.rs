@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 
 use super::redirect::PORT;
 
-/// What gets no secret header is everything else, such as a service that systemd starts: only `user.slice` is turned. To
-/// others, UDP is refused, so that a browser doesn't go around the redirector with QUIC. A restore either does all of
+/// What gets no secret header is everything else, such as a service that systemd starts: only `user.slice` is turned. A
+/// container on the machine's own network counts there only when Docker puts its containers below `user.slice`. To others, UDP is refused, so that a browser doesn't go around the redirector with QUIC. A restore either does all of
 /// this or nothing, and empties a chain of ours that is there already. The jumps to it are then there twice, which
 /// changes nothing.
 fn rules() -> String {

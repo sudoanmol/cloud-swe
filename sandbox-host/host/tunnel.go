@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net"
 	"slices"
@@ -39,8 +40,14 @@ type tunnel struct {
 	hosts []string
 	port  uint32
 	// Nil while the tunnel is down. Closed is what up is while it isn't.
-	client *ssh.Client
+	client *line
 	up     chan struct{}
+}
+
+// A line is the connection of a tunnel that is up.
+type line struct {
+	ssh.Conn
+	in *incoming
 }
 
 const (
@@ -63,6 +70,7 @@ var (
 	errHostKey  = errors.New("another host key")
 	errSetup    = errors.New("not set up")
 	errLost     = errors.New("connection lost")
+	errStuck    = errors.New("connection doesn't end")
 )
 
 // pin says which host key the sandbox has, and returns false when the tunnel is for another one.
@@ -97,7 +105,7 @@ func (s *tunnels) keep(t *tunnel) {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "down", "reason", err)
 			said = err
 		}
-		if time.Since(lastUp) > patience {
+		if time.Since(lastUp) > patience || err == errStuck {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "given up", "reason", err)
 			return
 		}
@@ -123,10 +131,15 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 	}
 	defer conn.Close()
 	defer context.AfterFunc(t.ctx, func() { conn.Close() })()
+	in := s.unread.from(conn)
+	defer s.unread.forget(in)
 
 	var seen ssh.PublicKey
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	transport, offered, requests, err := ssh.NewClientConn(conn, t.address, &ssh.ClientConfig{
+	secure, offered, requests, err := ssh.NewClientConn(in, t.address, &ssh.ClientConfig{
+		// The sandbox's end changes the session's keys. If this one began it and got no answer, the library would wait for
+		// ever, also after the connection has closed.
+		Config:            ssh.Config{RekeyThreshold: math.MaxInt64},
 		User:              "user",
 		Auth:              []ssh.AuthMethod{ssh.PublicKeys(s.key)},
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
@@ -150,9 +163,22 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 	_ = conn.SetDeadline(time.Time{})
 	broken := make(chan struct{})
 	go func() {
-		_ = transport.Wait()
+		_ = secure.Wait()
 		close(broken)
 	}()
+	defer func() {
+		conn.Close()
+		select {
+		case <-broken:
+		case <-time.After(10 * time.Second):
+			// What it holds stays, so there is no next try before somebody asks for the sandbox.
+			err = errStuck
+		}
+	}()
+	// Both are read from the start and to the end, or the library stands still.
+	go ssh.DiscardRequests(requests)
+	var proven atomic.Bool
+	go s.receive(t.id, in, offered, &proven)
 	select {
 	case <-t.pinned:
 	case <-broken:
@@ -165,13 +191,8 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		return false, errHostKey
 	}
 
-	// The library gets none of the channels that the sandbox opens.
-	none := make(chan ssh.NewChannel)
-	client := ssh.NewClient(transport, none, requests)
-	go func() {
-		s.receive(t.id, offered)
-		close(none)
-	}()
+	proven.Store(true)
+	client := &line{secure, in}
 	if err := t.begin(client); err != nil {
 		return false, err
 	}
@@ -203,7 +224,7 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 }
 
 // begin asks for the one way back, and has the sandbox use it.
-func (t *tunnel) begin(client *ssh.Client) error {
+func (t *tunnel) begin(client *line) error {
 	t.telling.Lock()
 	defer t.telling.Unlock()
 	defer time.AfterFunc(setupTime, func() { client.Close() }).Stop()
@@ -234,7 +255,7 @@ func (t *tunnel) begin(client *ssh.Client) error {
 }
 
 // tell gives the sandbox the port and the hosts, and returns once it goes by them. The caller holds telling.
-func (t *tunnel) tell(client *ssh.Client) error {
+func (t *tunnel) tell(client *line) error {
 	defer time.AfterFunc(setupTime, func() { client.Close() }).Stop()
 	t.mu.Lock()
 	line, err := json.Marshal(map[string]any{"port": t.port, "hosts": append([]string{}, t.hosts...)})
@@ -242,22 +263,42 @@ func (t *tunnel) tell(client *ssh.Client) error {
 	if err != nil {
 		return err
 	}
-	session, err := client.NewSession()
+	channel, requests, err := client.OpenChannel("session", nil)
 	if err != nil {
 		return errLost
 	}
-	defer session.Close()
-	session.Stdin = bytes.NewReader(append(line, '\n'))
-	if session.Run(upCommand) != nil {
+	defer channel.Close()
+	well := make(chan bool, 1)
+	go func() {
+		status := []byte("none")
+		// To the end, whatever comes: the library stands still when nobody reads these. Its own Run stops too early.
+		for r := range requests {
+			if r.Type == "exit-status" {
+				status = r.Payload
+			}
+			_ = r.Reply(false, nil)
+		}
+		well <- bytes.Equal(status, make([]byte, 4))
+	}()
+	if ok, err := channel.SendRequest("exec", true, ssh.Marshal(struct{ Command string }{upCommand})); !ok || err != nil {
+		return errSetup
+	}
+	if _, err := channel.Write(append(line, '\n')); err != nil {
+		return errSetup
+	}
+	_ = channel.CloseWrite()
+	if !<-well {
 		return errSetup
 	}
 	return nil
 }
 
-// setHosts makes these the hosts whose connections come here. While the tunnel is down, they are told when it is back.
-func (t *tunnel) setHosts(hosts []string) error {
+// setHosts makes the hosts that have a rule now the ones whose connections come here. While the tunnel is down, they are
+// told when it is back.
+func (t *tunnel) setHosts(book *ruleBook) error {
 	t.telling.Lock()
 	defer t.telling.Unlock()
+	hosts := book.hosts(t.id)
 	t.mu.Lock()
 	client, same := t.client, slices.Equal(t.hosts, hosts)
 	t.hosts = hosts
@@ -274,7 +315,7 @@ func (t *tunnel) setHosts(hosts []string) error {
 }
 
 // wait returns the connection as soon as there is one.
-func (t *tunnel) wait(ctx context.Context) (*ssh.Client, error) {
+func (t *tunnel) wait(ctx context.Context) (*line, error) {
 	for {
 		t.mu.Lock()
 		client, up := t.client, t.up
@@ -294,11 +335,13 @@ func (t *tunnel) wait(ctx context.Context) (*ssh.Client, error) {
 
 // receive takes the channels that the sandbox opens until the connection ends. There is one kind: a connection to a
 // host with a rule, from the port that begin asked for. Nothing else is accepted, such as a shell, an agent of keys or a
-// connection to this server.
-func (s *tunnels) receive(id string, offered <-chan ssh.NewChannel) {
+// connection to this server, and nothing at all before the sandbox is proven to be the right one.
+func (s *tunnels) receive(id string, in *incoming, offered <-chan ssh.NewChannel, proven *atomic.Bool) {
 	var open atomic.Int64
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
 	for one := range offered {
-		if one.ChannelType() != "forwarded-tcpip" {
+		if one.ChannelType() != "forwarded-tcpip" || !proven.Load() {
 			_ = one.Reject(ssh.Prohibited, "")
 			continue
 		}
@@ -318,7 +361,7 @@ func (s *tunnels) receive(id string, offered <-chan ssh.NewChannel) {
 		}()
 		go func() {
 			// For a host without a rule nobody answers. The sandbox connects to those itself.
-			if untouched := s.proxy.take(id, piped(channel)); untouched != nil {
+			if untouched := s.proxy.take(ctx, id, piped(channel, in.reader(channel))); untouched != nil {
 				untouched.Close()
 			}
 		}()
@@ -326,14 +369,16 @@ func (s *tunnels) receive(id string, offered <-chan ssh.NewChannel) {
 }
 
 // piped gives a channel what a connection has: deadlines, and a Close that ends every call at once.
-func piped(channel ssh.Channel) net.Conn {
+func piped(channel ssh.Channel, reader io.Reader) net.Conn {
 	ours, theirs := net.Pipe()
 	go func() {
-		_, _ = io.Copy(theirs, channel)
+		_, _ = io.Copy(theirs, reader)
 		theirs.Close()
 	}()
 	go func() {
 		_, _ = io.Copy(channel, theirs)
+		// The other side may have stopped reading because it has answered already.
+		_, _ = io.Copy(io.Discard, theirs)
 		theirs.Close()
 		channel.Close()
 	}()
@@ -362,11 +407,11 @@ func (t *tunnel) dialHelper(ctx context.Context) (*guestConn, error) {
 	if err != nil {
 		return nil, errLost
 	}
-	conn := piped(channel)
+	conn := piped(channel, client.in.reader(channel))
 	return &guestConn{Conn: conn, reader: bufio.NewReader(conn)}, nil
 }
 
-func openSocket(ctx context.Context, client *ssh.Client) (ssh.Channel, error) {
+func openSocket(ctx context.Context, client *line) (ssh.Channel, error) {
 	type opened struct {
 		channel ssh.Channel
 		err     error

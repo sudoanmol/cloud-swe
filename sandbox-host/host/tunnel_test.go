@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +44,9 @@ type machine struct {
 	// Whether its helper is there. Being told starts it.
 	helper bool
 	calls  []guestCall
+	// What it does instead of what it is told, and whether its helper refuses to write.
+	odd     func(ssh.Channel)
+	refuses bool
 }
 
 type told struct {
@@ -126,6 +130,14 @@ func (m *machine) session(channel ssh.Channel, requests <-chan *ssh.Request) {
 			m.t.Errorf("a session asks for %s %q", r.Type, run.Command)
 			return
 		}
+		m.mu.Lock()
+		odd := m.odd
+		m.mu.Unlock()
+		if odd != nil {
+			go ssh.DiscardRequests(requests)
+			odd(channel)
+			return
+		}
 		var line told
 		if err := json.NewDecoder(channel).Decode(&line); err != nil {
 			m.t.Error(err)
@@ -152,6 +164,10 @@ func (m *machine) help(channel ssh.Channel) {
 	m.mu.Unlock()
 	switch call.Op {
 	case "write":
+		if m.refuses {
+			_, _ = io.WriteString(channel, `{"ok":false,"error":"invalid","message":"no"}`+"\n")
+			return
+		}
 		n, _ := io.CopyN(io.Discard, reader, *call.Length)
 		if n == *call.Length {
 			_, _ = io.WriteString(channel, `{"ok":true}`+"\n")
@@ -201,7 +217,7 @@ func (m *machine) dial() (net.Conn, error) {
 		return nil, err
 	}
 	go ssh.DiscardRequests(requests)
-	return piped(channel), nil
+	return piped(channel, channel), nil
 }
 
 // A tunnelBench is a bench whose sandboxes are machines.
@@ -337,7 +353,11 @@ func TestNothingHappensBeforeTheHostKeyIsRight(t *testing.T) {
 	eventually(t, "the early connection", connected(m))
 	time.Sleep(100 * time.Millisecond)
 	nothing("a sandbox with an unknown key", m)
-	if w := b.ask("GET", "one/file?path=/a", ""); w.Code == http.StatusOK {
+	soon, end := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer end()
+	read := httptest.NewRecorder()
+	b.tunnels.routes.ServeHTTP(read, httptest.NewRequestWithContext(soon, "GET", "/v1/sandboxes/one/file?path=/a", nil))
+	if read.Code == http.StatusOK {
 		t.Error("a file was read over it")
 	}
 	nothing("a sandbox with an unknown key", m)
@@ -465,8 +485,116 @@ func TestStuckUploadsHoldUpNoOtherTunnel(t *testing.T) {
 			response.Body.Close()
 		}
 	}
-	b.ask("DELETE", "one", "")
+	// Those that are left are of HTTP/2 and before.
+	_, times := one.lastTold()
+	one.cut()
+	eventually(t, "the tunnel comes back", func() bool { _, now := one.lastTold(); return now > times })
 	eventually(t, "the uploads end with the tunnel", func() bool { return b.bench.open("one") == (load{}) })
+}
+
+func ends(t *testing.T) {
+	t.Helper()
+	eventually(t, "the connection ends", func() bool {
+		stacks := make([]byte, 4<<20)
+		return !strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "(*tunnels).connect(")
+	})
+}
+
+func TestWhatASandboxAnswersWhenItIsTold(t *testing.T) {
+	status := func(payload string) func(ssh.Channel) {
+		return func(channel ssh.Channel) { _, _ = channel.SendRequest("exit-status", false, []byte(payload)) }
+	}
+	for what, odd := range map[string]func(ssh.Channel){
+		"nothing":        func(ssh.Channel) {},
+		"that it failed": status("\x00\x00\x00\x01"),
+		"half a status":  status("\x00"),
+		"a signal":       func(channel ssh.Channel) { _, _ = channel.SendRequest("exit-signal", false, nil) },
+		"much, and stays": func(channel ssh.Channel) {
+			status("")(channel)
+			for range 100 {
+				_, _ = channel.SendRequest("x", false, nil)
+			}
+			_ = channel.CloseWrite()
+			<-t.Context().Done()
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			b, m := newTunnelBench(t, repeatsKey), newMachine(t)
+			m.odd = odd
+			ctx, stop := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer stop()
+			w := httptest.NewRecorder()
+			text, _ := json.Marshal(object{"address": m.address, "hostKey": hostKeyOf(m), "headers": keyed("x")})
+			b.tunnels.routes.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "PUT", "/v1/sandboxes/one", strings.NewReader(string(text))))
+			if w.Code != http.StatusBadGateway {
+				t.Errorf("open: %d %s", w.Code, w.Body)
+			}
+			b.ask("DELETE", "one", "")
+			ends(t)
+		})
+	}
+}
+
+func TestAnEarlyTunnelTakesNothingAndEnds(t *testing.T) {
+	b, m := newTunnelBench(t, repeatsKey), newMachine(t)
+	b.ask("PUT", "one/early", object{"address": m.address})
+	eventually(t, "the early connection", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.conn != nil })
+	for range 40 {
+		if channel, _, err := m.conn.OpenChannel("forwarded-tcpip", nil); err == nil {
+			t.Error("a channel was accepted")
+			channel.Close()
+		}
+	}
+	b.ask("DELETE", "one", "")
+	ends(t)
+}
+
+func TestWhatTunnelsLeaveUnread(t *testing.T) {
+	b := newTunnelBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }))
+	b.tunnels.unread.most = 8 << 20
+	one, two := b.mustOpen("one", keyed("first")), b.mustOpen("two", keyed("second"))
+	count := func() int {
+		b.tunnels.unread.mu.Lock()
+		defer b.tunnels.unread.mu.Unlock()
+		return int(b.tunnels.unread.all)
+	}
+
+	// What is read counts no more, however much it is.
+	response, err := b.from(two, true).Post("https://api.test/", "", io.LimitReader(readerFunc(func(p []byte) (int, error) { return len(p), nil }), 64<<20))
+	must(t, err)
+	response.Body.Close()
+	if left := count(); left > 1<<20 {
+		t.Errorf("%d bytes count after an upload", left)
+	}
+
+	// Single bytes, which nobody reads: half a megabyte of them takes 24 MB.
+	one.mu.Lock()
+	server := one.conn
+	one.mu.Unlock()
+	cut := make(chan struct{})
+	go func() { _ = server.Wait(); close(cut) }()
+	channel, requests, err := server.OpenChannel("forwarded-tcpip", nil)
+	must(t, err)
+	go ssh.DiscardRequests(requests)
+	for range 1 << 19 {
+		if _, err := channel.Stderr().Write([]byte{0}); err != nil {
+			break
+		}
+	}
+	select {
+	case <-cut:
+	case <-time.After(5 * time.Second):
+		t.Errorf("the tunnel goes on, with %d bytes unread", count())
+	}
+	if response, err := b.from(two, true).Get("https://api.test/"); err != nil {
+		t.Errorf("the other sandbox: %v", err)
+	} else {
+		response.Body.Close()
+	}
+	if _, times := two.lastTold(); times != 1 {
+		t.Error("the other sandbox's tunnel was cut too")
+	}
+	eventually(t, "the tunnel comes back", func() bool { _, times := one.lastTold(); return times == 2 && count() < 1<<20 })
 }
 
 func TestRulesChangeWhileATunnelIsUp(t *testing.T) {
@@ -545,6 +673,12 @@ func TestCallsReachTheHelperThroughTheTunnel(t *testing.T) {
 		if w := b.ask(call.method, call.path, call.request); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != call.want {
 			t.Errorf("%s %s: %d %s", call.method, call.path, w.Code, w.Body)
 		}
+	}
+
+	// The answer comes although nobody reads the rest of the file.
+	m.refuses = true
+	if w := b.ask("PUT", "one/file?path=/a", strings.Repeat("x", 8<<20)); w.Code != http.StatusBadRequest {
+		t.Errorf("a refused file: %d %s", w.Code, w.Body)
 	}
 
 	// The agent ended the helper. It is started again, and the call is made once.

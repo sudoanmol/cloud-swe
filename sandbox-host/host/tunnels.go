@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,19 +18,21 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// What one sandbox may have open through its tunnel, and all of them together. The SSH library holds up to 2 MB that a
-// connection hasn't read, and an open request takes what it takes for a VM (rules.go), with 1 MB of its body. So all of
-// it is about 1.6 GB.
+// What one sandbox may have open through its tunnel, and all of them together. An open request takes what it takes for a VM
+// (rules.go), with 1 MB of its body, which makes 0.9 GB in all. What waits in the SSH library (unread.go) takes 0.7 GB.
 var (
 	tunnelMost    = load{conns: 100, requests: 100, large: 8}
 	tunnelMostAll = load{conns: 400, requests: 400, large: 32}
 )
 
+const mostUnread = 512 << 20
+
 // The tunnels to all sandboxes on somebody else's machines, on the app server. It remembers nothing: after a restart the
 // app server opens each one again.
 type tunnels struct {
-	proxy *proxy
-	key   ssh.Signer
+	proxy  *proxy
+	unread *unread
+	key    ssh.Signer
 	// The authority's certificate, for the image that sandboxes start from.
 	certificate string
 	routes      *http.ServeMux
@@ -96,7 +96,7 @@ func newTunnels(x *proxy, key ssh.Signer, certificate string) *tunnels {
 	x.book.most, x.book.mostAll = tunnelMost, tunnelMostAll
 	// A sandbox is some way off. At 25 ms, 256 KB gave a sixth of the speed.
 	x.window = 1 << 20
-	s := &tunnels{proxy: x, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}}
+	s := &tunnels{proxy: x, unread: &unread{most: mostUnread, by: map[*incoming]int64{}}, key: key, certificate: certificate, routes: http.NewServeMux(), all: map[string]*tunnel{}}
 	handle(s.routes, "GET /v1/identity", s.identity)
 	s.handle("PUT /v1/sandboxes/{id}/early", s.early)
 	s.handle("PUT /v1/sandboxes/{id}", s.open)
@@ -180,7 +180,7 @@ func (s *tunnels) open(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.proxy.book.replace(id, request.Headers)
 	s.mu.Unlock()
-	if err := t.setHosts(slices.Sorted(maps.Keys(request.Headers))); err != nil {
+	if err := t.setHosts(s.proxy.book); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
@@ -212,7 +212,7 @@ func (s *tunnels) setHeaders(w http.ResponseWriter, r *http.Request) error {
 	if t == nil {
 		return errPaused
 	}
-	if err := t.setHosts(slices.Sorted(maps.Keys(request.Headers))); err != nil {
+	if err := t.setHosts(s.proxy.book); err != nil {
 		return err
 	}
 	answer(w, http.StatusOK, object{})

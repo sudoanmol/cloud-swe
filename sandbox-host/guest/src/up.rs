@@ -125,6 +125,7 @@ pub fn keep() -> io::Result<()> {
     let routes = Arc::new(Routes::default());
     redirect::listen(&routes)?;
     firewall::turn_on()?;
+    more_files();
     thread::spawn(serve_forever);
     wait_for_helper()?;
 
@@ -148,7 +149,22 @@ fn take_line(mut stream: &UnixStream, routes: &Routes) -> io::Result<()> {
     BufReader::new(stream.take(MAX_LINE)).read_until(b'\n', &mut line)?;
     let Tunnel { port, hosts } = serde_json::from_slice(&line)?;
     routes.set(port, hosts);
+    // It may have ended a moment ago, and whoever asks calls it next.
+    wait_for_helper()?;
     stream.write_all(b"ok\n")
+}
+
+/// A login may have 1,024 files open, and each connection takes three here. This is as many as in one of our own VMs, for
+/// the agent's programs too.
+fn more_files() {
+    let most = libc::rlimit {
+        rlim_cur: 1 << 20,
+        rlim_max: 1 << 20,
+    };
+    // SAFETY: a plain system call on a struct that outlives it.
+    if let Err(error) = check(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const most) }) {
+        eprintln!("cswe-exec: files: {error}");
+    }
 }
 
 /// Everything this process starts from now on, and itself, is in this control group.
