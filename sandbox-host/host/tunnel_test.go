@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -47,6 +48,8 @@ type machine struct {
 	// What it does instead of what it is told, and whether its helper refuses to write.
 	odd     func(ssh.Channel)
 	refuses bool
+	// What a command printed, instead of "out".
+	prints string
 }
 
 type told struct {
@@ -179,7 +182,8 @@ func (m *machine) help(channel ssh.Channel) {
 	case "start":
 		_, _ = io.WriteString(channel, `{"ok":true}`+"\n"+`{"ended":true}`+"\n")
 	case "exec":
-		_, _ = io.WriteString(channel, `{"ok":true,"exitCode":3,"stdout":"out"}`+"\n")
+		answer, _ := json.Marshal(object{"ok": true, "exitCode": 3, "stdout": cmp.Or(m.prints, "out")})
+		_, _ = channel.Write(append(answer, '\n'))
 	case "mkdir": // Says nothing, and stays.
 		_, _ = io.Copy(io.Discard, reader)
 	}
@@ -219,7 +223,7 @@ func (m *machine) dial() (net.Conn, error) {
 		return nil, err
 	}
 	go ssh.DiscardRequests(requests)
-	return piped(channel, channel), nil
+	return piped(channel, &incoming{unread: &unread{}}), nil
 }
 
 // A tunnelBench is a bench whose sandboxes are machines.
@@ -562,6 +566,30 @@ func TestAnEarlyTunnelTakesNothingAndEnds(t *testing.T) {
 	ends(t)
 }
 
+func TestAnEarlyTunnelThatNobodyOpensEnds(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	b.tunnels.patience = time.Second
+	left, opened := newMachine(t), newMachine(t)
+	b.ask("PUT", "one/early", object{"address": left.address})
+	b.ask("PUT", "two/early", object{"address": opened.address})
+	eventually(t, "the early connection", func() bool { left.mu.Lock(); defer left.mu.Unlock(); return left.conn != nil })
+	if w := b.open("two", opened, keyed("second")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	_ = left.conn.Wait()
+	if w := b.ask("GET", "one/file?path=/a", ""); w.Code != http.StatusConflict {
+		t.Errorf("the tunnel is still there: %d %s", w.Code, w.Body)
+	}
+	time.Sleep(b.tunnels.patience / 2)
+	if got := said(t, b.from(opened, true), "https://api.test/"); got != "second" {
+		t.Errorf("the tunnel that was opened says %q", got)
+	}
+	// It can still be opened.
+	if w := b.open("one", left, keyed("first")); w.Code != http.StatusOK {
+		t.Errorf("open: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestWhatTunnelsLeaveUnread(t *testing.T) {
 	b := newTunnelBench(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/refused" {
@@ -580,7 +608,8 @@ func TestWhatTunnelsLeaveUnread(t *testing.T) {
 
 	// What is read counts no more, however much it is.
 	zeros := readerFunc(func(p []byte) (int, error) { return len(p), nil })
-	response, err := b.from(two, true).Post("https://api.test/", "", io.LimitReader(zeros, 64<<20))
+	client := b.from(two, true)
+	response, err := client.Post("https://api.test/", "", io.LimitReader(zeros, 64<<20))
 	must(t, err)
 	response.Body.Close()
 	if left := count(); left > 1<<20 {
@@ -589,11 +618,24 @@ func TestWhatTunnelsLeaveUnread(t *testing.T) {
 
 	// What the sandbox still sends when this side has closed first is read too.
 	for range 5 {
-		if response, err := b.from(two, false).Post("https://api.test/refused", "", io.LimitReader(zeros, 1<<20)); err == nil {
+		short := b.from(two, false)
+		if response, err := short.Post("https://api.test/refused", "", io.LimitReader(zeros, 1<<20)); err == nil {
 			response.Body.Close()
 		}
+		short.CloseIdleConnections()
 	}
 	eventually(t, "nothing counts after uploads that were refused", func() bool { return count() < 1<<20 })
+
+	// What SSH adds stops counting when no channel is open.
+	if count() == 0 {
+		t.Error("nothing counts while a channel is open")
+	}
+	client.CloseIdleConnections()
+	eventually(t, "nothing counts without a channel", func() bool { return count() == 0 })
+	if w := b.ask("POST", "two/exec", object{"command": "x", "timeoutMs": 1000}); w.Code != http.StatusOK {
+		t.Errorf("exec: %d %s", w.Code, w.Body)
+	}
+	eventually(t, "nothing counts after a call", func() bool { return count() == 0 })
 
 	// The one that holds the most is cut, not the one that passes the limit.
 	fill := func(m *machine, times, size int) {
@@ -634,7 +676,7 @@ func TestWhatTunnelsLeaveUnread(t *testing.T) {
 func TestAConnectionThatEndedTakesWrites(t *testing.T) {
 	ours, theirs := net.Pipe()
 	theirs.Close()
-	in := (&unread{most: 1, by: map[*incoming]int64{}}).from(ours)
+	in := (&unread{most: 1, by: map[*incoming]*held{}}).from(ours)
 	if n, err := in.Write([]byte("four")); n != 4 || err != nil {
 		t.Errorf("wrote %d, %v", n, err)
 	}
@@ -824,6 +866,14 @@ func TestCallsReachTheHelperThroughTheTunnel(t *testing.T) {
 		t.Errorf("%d calls arrived", len(m.calls))
 	}
 	m.mu.Unlock()
+
+	// The most that a command may print, in characters.
+	for size, want := range map[int]int{maxStdout: http.StatusOK, maxStdout + 1: http.StatusRequestEntityTooLarge} {
+		m.prints = strings.Repeat("é", size)
+		if w := b.ask("POST", "one/exec", object{"command": "x", "timeoutMs": 60_000}); w.Code != want {
+			t.Errorf("%d characters: %d", size, w.Code)
+		}
+	}
 
 	// A call ends with its caller, though the sandbox says nothing.
 	ctx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)

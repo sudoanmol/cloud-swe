@@ -215,6 +215,7 @@ func TestRefusedRequests(t *testing.T) {
 		{"GET", "https://stranger.test/", "", http.StatusBadGateway},
 		{"TRACE", "https://api.test/", "", http.StatusMisdirectedRequest},
 		{"TRACK", "https://api.test/", "", http.StatusMisdirectedRequest},
+		{"trace", "https://api.test/", "", http.StatusMisdirectedRequest},
 	} {
 		request, _ := http.NewRequest(test.method, test.url, nil)
 		request.Host = test.host
