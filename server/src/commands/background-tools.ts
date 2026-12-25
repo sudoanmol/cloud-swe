@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Diagnostic } from '../harness/entries.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { backgroundCommandView, describe, isOpenRow, listBackground, readBackground } from './background-store.ts';
@@ -17,7 +17,7 @@ import {
   stopWaitMs,
 } from './background.ts';
 import { outputSlice, type SliceLimit } from './output-slice.ts';
-import { commandParameters, MAX_WAIT_SECONDS, shellInput } from './shell-input.ts';
+import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from './shell-input.ts';
 import { UNRESOLVED } from './state.ts';
 import { commandPrefix } from './supervisor.ts';
 import { heard, readBy } from './wakes.ts';
@@ -60,10 +60,8 @@ export function backgroundTools(host: ToolHost) {
     // The command's ID derives from this call, so a replay finds it and never starts it again.
     replay: 'safe',
     async execute(args, call) {
-      const sandbox = await toolWorkspace(host, call.signal);
-      const input = async () => shellInput(args, (await startOf(host, sandbox)).from);
       const diagnostics: Diagnostic[] = [];
-      const started = await startBackground(host, sandbox, input, call, {
+      const started = await startBackground(host, () => shellPlan(host, args, call), call, {
         wakes: args.wake,
         warn: (warning) => diagnostics.push(warning),
       });

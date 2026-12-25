@@ -1,13 +1,11 @@
 import { z } from 'zod';
 
-import { readCommand } from '../commands/records.ts';
 import { type CommandEnd, runCommand } from '../commands/run.ts';
-import { commandParameters, MAX_WAIT_SECONDS, shellInput } from '../commands/shell-input.ts';
-import { commandPrefix, ShellInput, type ShellProgress } from '../commands/supervisor.ts';
-import { decode } from '../db/state.ts';
+import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from '../commands/shell-input.ts';
+import { commandPrefix, type ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
 
@@ -80,12 +78,9 @@ export const bashTool = (host: ToolHost) =>
     // The call that runs again finds the job it started; it never sends the command a second time.
     replay: 'safe',
     async execute(args, call) {
-      const sandbox = await toolWorkspace(host, call.signal);
-      const saved = readCommand(host.store, call.ref);
-      const input = saved ? decode(ShellInput, saved.intent) : shellInput(args, (await startOf(host, sandbox)).from);
       const warnings: Diagnostic[] = [];
 
-      const end = await runCommand(host, sandbox, input, call, {
+      const end = await runCommand(host, () => shellPlan(host, args, call), call, {
         // A script gets the end: what it leaves behind is stopped with it.
         ...(!call.inScript && { waitMs: args.wait * 1000 }),
         warn: (diagnostic) => warnings.push(diagnostic),

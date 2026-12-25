@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { CommandIdentity } from '../../src/commands/supervisor.ts';
 import { commandSession, lifecycleRig } from '../support/lifecycle-rig.ts';
 import { call, waitFor } from '../support/rig.ts';
-import { commandIdentity, commandProgress, sandboxFile } from '../support/sandbox-reader.ts';
+import { commandIdentity, commandProgress, sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { DockerCommand } from '../support/sandbox-tools.ts';
 
 test('shell receipts survive lost dispatch responses and a restart; timeout and cancellation stop remote work', async () => {
@@ -227,4 +227,66 @@ test('a command is read the moment it ends, and polled as before when its connec
   assert.ok((await readsFor('sleep 1.2; printf dropped')) > 1);
   assert.match(rig.lastOutput(), /dropped/);
   assert.equal(rig.dispatches().length, 2);
+});
+
+test('after a restart, commands that still run are waited for while their sandbox sleeps and nothing can wake it', async () => {
+  let isOut = false;
+  // Long enough that the start of the background command is cut off by the restart as well.
+  await using rig = await lifecycleRig({ BACKGROUND_START_WAIT_MS: '60000' });
+  rig.setIntercept(({ path }) =>
+    isOut && /\/(file|resume)$/.test(path) ? new Response('unreachable', { status: 503 }) : undefined,
+  );
+  const { id, workspace } = await rig.create();
+  const box = workspace.id;
+  assert.equal((await sandboxRun(box, 'git init -q hello')).code, 0);
+
+  /** Three calls whose commands were sent when the server restarts, with the sandbox asleep or gone. */
+  const cutOff = async (action: '/stop' | '') => {
+    const sent = rig.dispatches().length;
+    const calls = [
+      rig.bash('printf x >> runs.txt; sleep 2; cat runs.txt'),
+      call('git_clone', { url: 'https://github.com/octo/hello' }),
+      call('bash_background', { command: 'printf y >> background.txt; sleep 60' }),
+    ];
+    // Nobody hears how they went.
+    isOut = true;
+    await rig.accepted(await rig.send(id, 'Go', undefined, calls));
+    await waitFor(
+      () => rig.dispatches().length,
+      (count) => count === sent + calls.length,
+    );
+    await waitFor(() => sandboxFile(box, 'background.txt'));
+    await waitFor(() => sandboxFile(box, 'runs.txt'));
+    await rig.sandbox(box, action, action ? '{}' : undefined, action ? 'POST' : 'DELETE');
+    // The server has seen it, as it would when the app looks.
+    await rig.services().workspaces.state(id, box, true);
+    await rig.restart();
+
+    return sent + calls.length;
+  };
+
+  const sent = await cutOff('/stop');
+  const asked = rig.bodies.length;
+  await waitFor(
+    () => rig.requests('POST', /\/resume$/).length,
+    (count) => count >= 2,
+  );
+  assert.equal((await rig.session(id)).run.kind, 'running');
+  assert.equal(rig.bodies.length, asked, 'the agent is told nothing yet');
+  isOut = false;
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.deepEqual(
+    rig.results().map(({ output, isError }) => [output.split(/[\n:]/)[0]?.replace(/ [0-9a-f-]{36}/, ''), isError]),
+    [
+      ['x', false],
+      ['Cloned https', false],
+      ['Background command', false],
+    ],
+  );
+  assert.equal(rig.dispatches().length, sent, 'nothing is sent again');
+  assert.equal(await sandboxFile(box, 'background.txt'), 'y');
+
+  await cutOff('');
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(rig.results().at(-3)?.output ?? '', /sandbox was deleted, which ended this command/);
 });

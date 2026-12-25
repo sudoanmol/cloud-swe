@@ -1,9 +1,6 @@
 import { posix } from 'node:path';
 
-import { readCommand } from '../commands/records.ts';
 import { runCommand } from '../commands/run.ts';
-import { ShellInput } from '../commands/supervisor.ts';
-import { decode } from '../db/state.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
 import type { Worktree } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
@@ -105,27 +102,27 @@ export async function makeWorktree(
   host: ToolHost,
   { title, operationId, asking }: { title: string; operationId: string; asking: ToolCallContext },
 ): Promise<Worktree> {
-  const plan = planned(host, title, operationId);
-  const sandbox = await toolWorkspace(host, asking.signal);
-  const home = await sandbox.root();
-  const saved = readCommand(host.store, asking.ref);
+  const worktree = planned(host, title, operationId);
 
-  const input = saved
-    ? decode(ShellInput, saved.intent)
-    : { command: worktreeScript(absolute(home, plan)), cwd: home, timeoutSeconds: COPY_TIMEOUT_SECONDS };
+  const plan = async () => {
+    const sandbox = await toolWorkspace(host, asking.signal);
+    const cwd = await sandbox.root();
+    const command = worktreeScript(absolute(cwd, worktree));
 
-  const { progress, failure } = await runCommand(host, sandbox, input, asking, {
-    warn: () => {},
-    onProgress: () => {},
-  });
+    return { sandbox, input: { command, cwd, timeoutSeconds: COPY_TIMEOUT_SECONDS } };
+  };
+
+  const { progress, failure } = await runCommand(host, plan, asking, { warn: () => {}, onProgress: () => {} });
   const output = progress?.output.trim() ?? '';
 
   if (failure !== undefined || output.split('\n').at(-1) !== MADE)
     throw new Error(`The worktree could not be made. ${failure ?? output.slice(-1000)}`.trim());
 
-  await learnRepo(host.store, sandbox, plan.path).catch(() => undefined);
+  await toolWorkspace(host, asking.signal)
+    .then((sandbox) => learnRepo(host.store, sandbox, worktree.path))
+    .catch(() => undefined);
 
-  return plan;
+  return worktree;
 }
 
 const absolute = (home: string, { clone, path, branch }: Paths) => ({
