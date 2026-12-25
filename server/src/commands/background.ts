@@ -170,7 +170,7 @@ export async function startBackground(
   if (wakes) host.reconciler.watch();
 
   try {
-    await sandbox.dispatch(supervisorCommand(row.record.identity, input, envPath), AbortSignal.timeout(5000));
+    await sandbox.dispatch(supervisorCommand(sandbox, row.record.identity, input, envPath), AbortSignal.timeout(5000));
   } catch {
     // A failed receipt does not mean dispatch failed. A refresh inspects this ID; the command is never sent again.
   }

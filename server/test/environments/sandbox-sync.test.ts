@@ -99,7 +99,7 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
     DOCKER_SANDBOX_TOKEN: 'dummy-test-token',
   } as const;
 
-  const sandbox = openSandbox(env, { ...workspace, provider: 'docker', sandboxId: 'test' });
+  const sandbox = openSandbox(env, { id: workspace.id, provider: 'docker', sandboxId: 'test' });
 
   const host = {
     env,

@@ -17,9 +17,9 @@ import {
   stopWaitMs,
 } from './background.ts';
 import { outputSlice, type SliceLimit } from './output-slice.ts';
+import { logOf } from './records.ts';
 import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from './shell-input.ts';
 import { UNRESOLVED } from './state.ts';
-import { commandPrefix, type ShellProgress } from './supervisor.ts';
 import { heard, readBy } from './wakes.ts';
 
 // The model gets the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
@@ -33,9 +33,6 @@ const stop = (ms: number) =>
 
 const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
-
-/** Where all of its output is, also once the server has forgotten the command. */
-const logOf = ({ identity }: Pick<ShellProgress, 'identity'>) => `${commandPrefix(identity)}.log`;
 
 const idParameter = z.string().describe('The background command ID bash_background returned');
 
@@ -83,7 +80,7 @@ export function backgroundTools(host: ToolHost) {
 
       return {
         output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.${args.wake && isOpenRow(started) ? '\nYou are woken when it ends.' : ''}`,
-        details: { log: logOf(started.record) },
+        details: { log: logOf(host, started.record) },
         diagnostics,
       };
     },
@@ -126,7 +123,7 @@ export function backgroundTools(host: ToolHost) {
       const slice = outputSlice(read.window, read.outputBytes, args.offset, READ);
       const command = backgroundCommandView(read.row);
 
-      const log = logOf(read.row.record);
+      const log = logOf(owner, read.row.record);
 
       const skipped =
         slice.skippedBytes > 0

@@ -50,6 +50,7 @@ async function start(
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, sandbox, warn);
+  await sandbox.connect?.(call.signal);
   // Cancelled, or the server is stopping. With no record, the call that runs again after a restart starts fresh.
   call.signal.throwIfAborted();
 
@@ -69,7 +70,7 @@ async function start(
   const heard = Promise.withResolvers<void>();
 
   try {
-    const command = supervisorCommand(operation.record.identity, input, envPath);
+    const command = supervisorCommand(sandbox, operation.record.identity, input, envPath);
     await sandbox.dispatch(command, AbortSignal.timeout(5000), { ended: heard.resolve, signal: connection });
   } catch {
     // A failed receipt does not mean dispatch failed. Inspect this UUID; never resend the shell command.

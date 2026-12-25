@@ -2,8 +2,8 @@
 (*
   A model of the MAX_SANDBOXES cap.
 
-  Promise: E2B never runs more than Max of this server's sandboxes at once. Our own sandbox server decides by its
-  memory: its sandboxes are never counted (runningCount), so none of them is a box here.
+  Promise: E2B never runs more than Max of this server's sandboxes at once. Our own sandbox server and Boat
+  decide themselves: their sandboxes are never counted (runningCount), so none of them is a box here.
 
   Code it stands for:
     server/src/sessions/create.ts      the admission of a session's sandbox

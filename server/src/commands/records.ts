@@ -7,8 +7,9 @@ import type { CallRef } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { logEvent } from '../lib/errors.ts';
-import type { Sandbox } from '../sandboxes/index.ts';
+import { recordsAt, type Sandbox } from '../sandboxes/index.ts';
 import { FileError } from '../sandboxes/provider.ts';
+import { readWorkspace } from '../sandboxes/store.ts';
 import {
   type CommandEvent,
   CommandRecord,
@@ -135,9 +136,13 @@ export function lastReport({ store }: Pick<ToolHost, 'store'>, { call }: Command
   return row?.ended ? decode(ShellProgress, row.ended) : undefined;
 }
 
+/** Where all of a command's output is, also once the server has forgotten the command or can't reach its sandbox. */
+export const logOf = ({ store }: Pick<ToolHost, 'store'>, { identity }: Pick<ShellProgress, 'identity'>) =>
+  `${commandPrefix({ records: recordsAt(readWorkspace(store.db, identity.workspaceId)?.provider) }, identity)}.log`;
+
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
   try {
-    await sandbox.write(commandPrefix(identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
+    await sandbox.write(commandPrefix(sandbox, identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
   } catch (error) {
     // A missing sandbox runs nothing, so there is nothing left to stop.
     if (!(error instanceof FileError && error.code === 'not_found')) throw error;
@@ -149,7 +154,7 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
   let text: string;
 
   try {
-    text = await sandbox.readText(commandPrefix(identity) + '.json', AbortSignal.timeout(5000));
+    text = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', AbortSignal.timeout(5000));
   } catch (error) {
     if (error instanceof FileError && error.code === 'not_found') return null;
     throw error;

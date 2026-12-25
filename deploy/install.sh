@@ -38,6 +38,56 @@ if [[ ! -f /etc/cloud-swe.env ]]; then
   exit 0
 fi
 
+# Sandboxes at Boat: deploy.sh sends these programs when the settings have a key for it.
+if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env; then
+  tunnels=cloud-swe-tunnels
+  keys=/var/lib/$tunnels
+  id $tunnels >/dev/null 2>&1 || useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $tunnels
+  install -d -m 700 $keys $keys/ca
+
+  # The authority that signs for hosts with a secret header, and the key that opens the tunnels. Sandboxes trust the
+  # authority: with a new one, those that exist would refuse these hosts.
+  if [[ ! -e $keys/ca/key.pem ]]; then
+    (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+      -subj '/CN=Cloud SWE sandboxes' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+      -addext 'keyUsage=critical,keyCertSign' -keyout $keys/ca/key.new -out $keys/ca/ca.crt 2>/dev/null)
+    mv $keys/ca/key.new $keys/ca/key.pem
+  fi
+
+  [[ -e $keys/ssh.key ]] || ssh-keygen -q -t ed25519 -N '' -C cloud-swe -f $keys/ssh.key
+  chown -R $tunnels: $keys
+
+  replace_tunnels() {
+    local unit=/etc/systemd/system/$tunnels.service
+
+    if ! cmp -s "$release/bin/cswe-host" "$root/tunnels/cswe-host" || ! cmp -s "$release/deploy/$tunnels.service" $unit; then
+      install -D -m 755 "$release/bin/cswe-host" "$root/tunnels/cswe-host.new"
+      mv "$root/tunnels/cswe-host.new" "$root/tunnels/cswe-host"
+      install -m 644 "$release/deploy/$tunnels.service" $unit
+      systemctl daemon-reload
+      systemctl enable --quiet $tunnels
+      systemctl restart $tunnels
+    fi
+  }
+
+  # The snapshot is made with the service's key, so a first one needs it to run. One that runs already is replaced only
+  # after that: Boat may have no machine, and a deploy that ends here leaves the service that knows today's sandboxes.
+  systemctl is-active --quiet $tunnels || replace_tunnels
+
+  # What new sandboxes start from, made again when a part of it has changed, or its name or the account.
+  recipe=$({ cat "$release/bin/recipe" $keys/ca/ca.crt && grep -E '^BOAT_(API_KEY|SNAPSHOT)=' /etc/cloud-swe.env; } |
+    sha256sum | cut -d ' ' -f 1)
+
+  if [[ $(cat "$root/boat-snapshot" 2>/dev/null) != "$recipe" ]]; then
+    echo 'Saving the snapshot that sandboxes at Boat start from. This takes some minutes.'
+    systemd-run --quiet --pipe --wait --collect --uid=cloud-swe --gid=cloud-swe --property=EnvironmentFile=/etc/cloud-swe.env \
+      --working-directory="$release/server" "$release/bun" scripts/boat-snapshot.ts "$release/bin/cswe-exec"
+    echo "$recipe" >"$root/boat-snapshot"
+  fi
+
+  replace_tunnels
+fi
+
 ln -sfn "$release" "$root/current"
 systemctl enable --quiet cloud-swe cloud-swe-backup.timer
 systemctl restart cloud-swe

@@ -24,6 +24,7 @@ import { type Place, RoomLine, type TurnedAway } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
+  hasOwnLimits,
   heldProvisioning,
   installationId,
   isGone,
@@ -281,7 +282,7 @@ export class Workspaces {
     // A sandbox being resumed may still read `stopped`; its resume sets the state when it is done.
     await Promise.all(
       listWorkspaces(this.db)
-        .filter(({ id, state, provider: at }) => state === 'running' && at !== 'vm' && !this.resuming.has(id))
+        .filter(({ id, state, provider: at }) => state === 'running' && !hasOwnLimits(at) && !this.resuming.has(id))
         .map((entry) => this.inspect(entry)),
     );
 
@@ -311,9 +312,11 @@ export class Workspaces {
     if (this.provisioner.isMaking(workspaceId)) return 'starting';
     if (entry) return this.stateOf(entry, fresh);
 
-    // Its first sandbox could not be made, and the next message, tool call or read tries again. At our own server that
-    // is what waking a sleeping one is like, since a lack of room is what stops one there.
-    return this.env.WORKSPACE_BACKEND === 'vm' && !heldProvisioning(this.db, workspaceId) ? 'stopped' : 'unreachable';
+    // Its first sandbox could not be made, and the next message, tool call or read tries again. At our own server
+    // and at Boat that is what waking a sleeping one is like, since a lack of room is what stops one there.
+    return hasOwnLimits(this.env.WORKSPACE_BACKEND) && !heldProvisioning(this.db, workspaceId)
+      ? 'stopped'
+      : 'unreachable';
   }
 
   /**
@@ -347,9 +350,9 @@ export class Workspaces {
     // One that is being woken already reads `running`, and isn't usable yet.
     if (entry.state === 'stopped' || this.waking.has(entry.id) || this.sleeping.has(entry.id)) return true;
 
-    // E2B wakes one by itself on any call. Our own server refuses the call, and it may have put the sandbox to sleep
+    // E2B wakes one by itself on any call. The others refuse the call, and may have put the sandbox to sleep
     // since anybody here looked: a command sent to it then would end as lost.
-    if (entry.provider !== 'vm') return false;
+    if (!hasOwnLimits(entry.provider)) return false;
     const live = await this.inspect(entry);
 
     return live !== 'running' && live !== 'unreachable';
@@ -449,7 +452,7 @@ export class Workspaces {
 
   private async wake(entry: WorkspaceEntry, live: State): Promise<Refusal | undefined> {
     if (live === 'stopped') {
-      if (entry.provider === 'vm' && !this.room.mayAsk(entry.id)) return 'no_room';
+      if (hasOwnLimits(entry.provider) && !this.room.mayAsk(entry.id)) return 'no_room';
 
       // Counted toward the cap while starting, so a second resume cannot overshoot it. Refused when the cap is full,
       // or when the sweep claimed the sandbox while this resume was inspecting it.
