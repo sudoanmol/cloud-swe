@@ -67,7 +67,7 @@ const Env = z.object({
   // after its last use.
   BOAT_API_KEY: optional,
   BOAT_SNAPSHOT: z.string().default('cloud-swe'),
-  // Opening a file sets the time anew, also during a run, which asks for 6 minutes each time (sandboxes/settings.ts).
+  // Never shorter than what a run asks for each time (sandboxes/settings.ts).
   BOAT_IDLE_MINUTES: positive(15).refine((minutes) => minutes >= 6, 'must be 6 or more'),
   // Where the service answers that holds the tunnels to sandboxes at Boat (deploy/cloud-swe-tunnels.service).
   TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),

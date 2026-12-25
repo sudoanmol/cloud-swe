@@ -100,6 +100,7 @@ export type CopyRequest = {
 export interface Provider {
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
   recover(env: ProviderKeys, creation: SessionCreation, signal: AbortSignal): Promise<string | null>;
+  /** `expired` when it made one for an earlier try, under the workspace's own ID, and has deleted that since. */
   create(env: ProviderKeys, creation: SessionCreation, installationId: string, signal: AbortSignal): Promise<string>;
   /** Every sandbox stamped with this installation's ID. A failed page fails the whole list. */
   list(env: ProviderKeys, installationId: string, signal: AbortSignal): Promise<ListedSandbox[]>;

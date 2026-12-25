@@ -28,6 +28,8 @@ const SILENT_MS = 15_000;
 // tries for a minute by itself.
 const START_MS = 10 * 60_000;
 const CALL_MS = 20_000;
+// A look that hangs must leave time for the next, before a sandbox that starts counts as silent.
+const ANSWER_MS = 5000;
 const TUNNEL_MS = 90_000;
 
 // How a sandbox is found again. The installation is this server's own ID, as at every provider.
@@ -149,7 +151,7 @@ export const pathOf = (sandboxId: string) => {
 };
 
 const look = async (env: BoatKey, sandboxId: string, signal: AbortSignal) =>
-  One.parse(await ask(env, 'GET', pathOf(sandboxId), within(signal, CALL_MS))).sandbox;
+  One.parse(await ask(env, 'GET', pathOf(sandboxId), within(signal, ANSWER_MS))).sandbox;
 
 /** `running` is said of a sandbox that Boat calls ready, before anything of ours has reached it. */
 function stateOf({ state, dataExpiredAt }: Box): WorkspaceState {
@@ -484,7 +486,12 @@ export const boat: Provider = {
     // Asked again with the same key, Boat gives the sandbox that it has made already, and a new one once that is deleted.
     const once = { 'Idempotency-Key': workspaceId };
 
-    return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, once)).sandbox.id;
+    try {
+      return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, once)).sandbox.id;
+    } catch (error) {
+      // It is the snapshot that is gone.
+      throw error instanceof WorkspaceError && error.reason === 'expired' ? new WorkspaceError('configuration') : error;
+    }
   },
   async list(env, installationId, signal) {
     return (await labelled(env, INSTALLATION_LABEL, installationId, signal)).map(
