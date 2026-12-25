@@ -509,6 +509,20 @@ func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
 	}
 }
 
+// A start that was cut short may have left the network device without an address.
+func TestANetworkDeviceThatIsThereIsStillSetUp(t *testing.T) {
+	asked := filepath.Join(t.TempDir(), "asked")
+	fakeSystem(t, "inactive")
+	fake := filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "ip")
+	must(t, os.WriteFile(fake, []byte("#!/bin/sh\necho $1 $2 $3 >>"+asked+"\n"), 0o700))
+	p := config{data: t.TempDir()}.place(1)
+	p.tap = "lo" // Every machine has it. What isn't asked of `ip` fails here, because a container can't change its kernel.
+	_ = p.makeTap(context.Background())
+	if got, _ := os.ReadFile(asked); !strings.HasPrefix(string(got), "address replace 10.200.0.5/30\n") {
+		t.Errorf("asked %q", got)
+	}
+}
+
 func TestNeededMemory(t *testing.T) {
 	const gb = 1 << 30
 	for _, test := range []struct {
