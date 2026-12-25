@@ -24,7 +24,10 @@ const onBranch = (start: Start) => [
   // GitHub gives a commit by its ID for a while after its branch is gone.
   `  ${hasCommit('"$staging"', start)} || git -C "$staging" fetch -q origin ${quote(start.commit)} 2>/dev/null || true`,
   `  ! ${hasCommit('"$staging"', start)} || began=${quote(start.commit)}`,
-  `  git -C "$staging" checkout -q --no-track -B ${quote(start.branch)} "\${began:-HEAD}"`,
+  '  if git -C "$staging" rev-parse -q --verify "${began:-HEAD}" >/dev/null; then',
+  `    git -C "$staging" checkout -q --no-track -B ${quote(start.branch)} "\${began:-HEAD}"`,
+  // GitHub has no commit at all.
+  `  else git -C "$staging" switch -q --orphan ${quote(start.branch)}; fi`,
 ];
 
 const CO_AUTHOR_HOOK = 'hook.cloud-swe-co-author';
