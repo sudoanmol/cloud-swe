@@ -94,9 +94,11 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   vm.room = 1;
   const busy = await rig.create();
   const [deleted, waiting] = [await rig.begin(), await rig.begin()];
+  const runs = new Map<string, string>();
 
   for (const { id } of [deleted, waiting]) {
-    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo once >> made')));
+    const { runId } = await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo once >> made')));
+    runs.set(id, runId);
     await waits(rig, id);
   }
 
@@ -104,7 +106,9 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   await rig.restart();
   for (const { id } of [deleted, waiting]) await waits(rig, id);
 
-  // The way a chat is deleted: it was archived long enough ago, and the sweep finds it.
+  // The way a chat is deleted: it was stopped, archived long enough ago, and the sweep finds it.
+  await rig.cancelled(await rig.cancel(deleted.id, runs.get(deleted.id)!));
+  await waitFor(() => rig.session(deleted.id), runEnded);
   await rig.retire(deleted.id);
   await rig.services().sweep();
   assert.equal((await rig.api(`/v1/sessions/${deleted.id}`)).status, 404);
