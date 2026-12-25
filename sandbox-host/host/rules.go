@@ -59,8 +59,8 @@ type load struct {
 }
 
 // What one sandbox may have open, and all of them together. An open request holds up to 0.9 MB: 256 KB of its answer and as
-// much of its body, 512 KB on the way out, and its headers. A large one holds 4 MB, and a connection under 0.1 MB. So all
-// of it stays under 3 GB, and the service may take 4 (../deploy/cswe-host.service).
+// much of its body, 512 KB on the way out, and its headers. A large one holds 4 MB, and a connection 0.1 MB, with its
+// own to the host. So all of it is about 3 GB, and the service may take 4 (../deploy/cswe-host.service).
 var (
 	most    = load{conns: 1000, requests: 250, large: 16}
 	mostAll = load{conns: 8000, requests: 2000, large: 128}
