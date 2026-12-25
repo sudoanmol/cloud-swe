@@ -19,15 +19,12 @@ import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   adoptWorkspace,
-  hasOwnLimits,
   holdProvisioning,
   heldProvisioning,
-  type Hold,
   installationId,
   readReplacement,
   readWorkspace,
   releaseProvisioning,
-  runningCount,
   sessionCreation,
   SessionCreation,
   WorkspaceEntry,
@@ -36,17 +33,6 @@ import {
 } from './store.ts';
 
 const idsOf = ({ sessionId, workspaceId }: SessionCreation) => ({ chat: sessionId, sandbox: workspaceId });
-
-/**
- * Whether one more sandbox at `provider` would be over MAX_SANDBOXES, by stored state only, so it costs no provider call.
- * Our own server and Boat decide by themselves, when they are asked.
- */
-export const atCapacity = (
-  db: StateDb,
-  env: Pick<Env, 'MAX_SANDBOXES'>,
-  provider: WorkspaceProvider,
-  except?: string,
-): boolean => !hasOwnLimits(provider) && runningCount(db, except) >= env.MAX_SANDBOXES;
 
 export const newCreation = (
   intent: Pick<z.input<typeof SessionCreation>, 'request' | 'model'>,
@@ -62,23 +48,21 @@ export const newCreation = (
 
 /**
  * Records the intent for a new sandbox that replaces a deleted one, or returns the one already recorded. The intent is
- * keyed by the deleted workspace, so retried messages share one replacement. It is checked against the cap like a creation.
+ * keyed by the deleted workspace, so retried messages share one replacement. Undefined for a session deleted since.
  */
 export function admitReplacement(
   db: StateDb,
-  env: Pick<Env, 'MAX_SANDBOXES' | 'WORKSPACE_BACKEND'>,
+  env: Pick<Env, 'WORKSPACE_BACKEND'>,
   sessionId: string,
   oldWorkspaceId: string,
-): SessionCreation | 'limit' | 'unavailable' {
+): SessionCreation | undefined {
   return db.transaction(() => {
     const stored = readReplacement(db, oldWorkspaceId);
 
     if (stored) return stored;
-
-    if (atCapacity(db, env, env.WORKSPACE_BACKEND)) return 'limit';
     const original = sessionCreation(db, sessionId);
 
-    if (!original) return 'unavailable';
+    if (!original) return undefined;
     const creation = newCreation(original, sessionId);
     writeReplacement(db, oldWorkspaceId, creation, env.WORKSPACE_BACKEND);
 
@@ -188,24 +172,6 @@ export class Provisioner {
       : failure('sandbox_not_ready');
   }
 
-  /**
-   * The provider where the sandbox has a slot, taking one if it can. A retry after a definite refusal holds none, and one
-   * a day later has a hold that no longer counts. Either way it must win a slot again, like a new creation, and then it is
-   * made where new ones are.
-   */
-  holdSlot(workspaceId: string): Hold | undefined {
-    return this.db.transaction(() => {
-      const held = heldProvisioning(this.db, workspaceId);
-
-      if (held) return held;
-      const provider = this.env.WORKSPACE_BACKEND;
-
-      if (atCapacity(this.db, this.env, provider)) return undefined;
-
-      return holdProvisioning(this.db, workspaceId, provider);
-    });
-  }
-
   /** Creates an admitted creation's sandbox, or finds the one it has. */
   private async provision(creation: SessionCreation): Promise<Provisioned> {
     const stored = readWorkspace(this.db, creation.workspaceId);
@@ -223,9 +189,10 @@ export class Provisioner {
   private async create(creation: SessionCreation): Promise<Provisioned> {
     const { workspaceId, sessionId } = creation;
 
-    const held = this.holdSlot(workspaceId);
-
-    if (!held) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
+    // A retry after a clear refusal has no hold, and one a day later has one that no longer counts. Then it is made where
+    // new ones are.
+    const held =
+      heldProvisioning(this.db, workspaceId) ?? holdProvisioning(this.db, workspaceId, this.env.WORKSPACE_BACKEND);
     const { provider } = held;
     const room = this.rooms[provider];
     // Until a look finds nothing and the next create gets a clear answer, an earlier one may have made it.
@@ -282,11 +249,9 @@ export class Provisioner {
       sandboxId = made;
     }
 
-    // Our own server and Boat answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
+    // A provider may answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
     // sandbox that the next one finds, and still sets up.
-    const failed = hasOwnLimits(provider)
-      ? await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId })
-      : undefined;
+    const failed = await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId });
 
     if (failed) {
       this.mayLand(workspaceId);
@@ -329,7 +294,7 @@ export class Provisioner {
     return failure(WORKSPACE_API_ERROR[reason]);
   }
 
-  /** Gives back the slot of a sandbox that was certainly not made. */
+  /** Ends the hold of a sandbox that was certainly not made. */
   private noneMade(workspaceId: string, reason: WorkspaceError['reason']) {
     releaseProvisioning(this.db, workspaceId);
 

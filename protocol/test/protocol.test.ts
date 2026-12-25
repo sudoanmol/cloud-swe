@@ -72,7 +72,7 @@ test('creation rejects credentials and a client-chosen workspace', () => {
 
 test('a session shows its sandbox state, never the sandbox ID', () => {
   assert.ok(Session.safeParse({ ...session, workspace: { ...session.workspace, state: 'deleted' } }).success);
-  assert.ok(ApiError.safeParse({ error: { code: 'sandbox_limit_reached', message: 'Limit reached' } }).success);
+  assert.ok(ApiError.safeParse({ error: { code: 'sandbox_too_many', message: 'Limit reached' } }).success);
   assert.equal(
     Session.safeParse({ ...session, workspace: { ...session.workspace, sandboxId: 'bx_23456789' } }).success,
     false,

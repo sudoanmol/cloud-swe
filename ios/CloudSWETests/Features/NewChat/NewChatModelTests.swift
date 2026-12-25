@@ -165,7 +165,7 @@ struct NewChatModelTests {
 
     @Test func aRefusedChatKeepsTheDraftAndTheChoices() async throws {
         let rig = try NewChatRig()
-        rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
+        rig.service.onNext(.createSession, .fail(.refusal(.unknownEnvironment)))
         rig.choose()
         rig.typeAndSend()
         try await waitUntil { rig.model.composer.notice != nil }

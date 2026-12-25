@@ -250,7 +250,7 @@ test('files and changes are read from a running sandbox, inside the workspace on
     const unknown = `/v1/sessions/${crypto.randomUUID()}`;
     assert.deepEqual(await refused(`${unknown}/files/search?query=`), { status: 404, code: 'session_not_found' });
 
-    // A read wakes a sleeping sandbox; sandbox-wake.test.ts covers the cap and the deadline.
+    // A read wakes a sleeping sandbox; sandbox-wake.test.ts covers the deadline.
     assert.equal((await sandboxFetch(workspace, '/stop', { method: 'POST', body: '{}' })).status, 200);
     assert.equal(GitRefs.parse(await read(`${base}/changes/refs`)).head.branch, 'feature');
     assert.equal(DockerWorkspaceInfo.parse(await (await sandboxFetch(workspace)).json()).state, 'running');

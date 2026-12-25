@@ -11,7 +11,7 @@ import { sha256 } from '../lib/ids.ts';
 import { quote } from '../lib/text.ts';
 import { inspectWorkspace, openSandbox, platformPath, type Sandbox } from '../sandboxes/index.ts';
 import type { HostHeaders } from '../sandboxes/provider.ts';
-import { hasOwnLimits, isGone, readWorkspace } from '../sandboxes/store.ts';
+import { isGone, readWorkspace } from '../sandboxes/store.ts';
 import { networkHeaders, sandboxView } from './environments.ts';
 
 /** What the keys of a session's sandbox come from. */
@@ -252,14 +252,14 @@ async function pushOnce(host: KeysHost, sandbox: Sandbox) {
 
 /**
  * After a key was changed or deleted: gives it to the sandbox at once, asleep or not, so that a program that runs in it,
- * or goes on when it wakes, no longer sends the old one. Only our own server sets the headers of a sandbox that sleeps.
+ * or goes on when it wakes, no longer sends the old one.
  * Returns whether to try again.
  */
 export async function pushKeys(host: KeysHost): Promise<boolean> {
   const { id } = host.store.requireSession().workspace;
   const workspace = readWorkspace(host.store.db, id);
 
-  if (!workspace || !hasOwnLimits(workspace.provider) || isGone(workspace)) return false;
+  if (!workspace || isGone(workspace)) return false;
 
   try {
     await syncInTurn(id, () => pushOnce(host, openSandbox(host.env, workspace)));

@@ -30,7 +30,7 @@ export function holdModel(rig: Rig) {
 
 /** A rig with a held model, supporting multiple sequential sessions. */
 export async function heldRig() {
-  const rig = await lifecycleRig({ MAX_SANDBOXES: '10' });
+  const rig = await lifecycleRig();
   const { calls, call, release } = holdModel(rig);
 
   const open = async () => {

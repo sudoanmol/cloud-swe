@@ -37,11 +37,10 @@ const waits = (rig: Rig, id: string) =>
   );
 
 test('chats wait in line for room, first come first served, and go on once there is some', async () => {
-  await using server = await ownServer({ MAX_SANDBOXES: '1' });
+  await using server = await ownServer();
   const { rig, vm } = server;
   vm.room = 2;
   const busy = [await rig.create(), await rig.create()];
-  assert.equal(vm.boxes.size, 2, 'MAX_SANDBOXES is for the other providers');
 
   const [first, second] = [await rig.begin(), await rig.begin()];
   // Nothing needs its sandbox yet, so it is like one that sleeps.
@@ -190,7 +189,7 @@ test('without room for long enough the agent is told, and an app read is refused
 
 test('a chat keeps the sandbox provider it was made on when new ones go elsewhere', async () => {
   await using vm = vmDouble();
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
+  await using rig = await lifecycleRig();
   rig.setIntercept(vm.intercept);
   const old = await rig.create();
   await rig.run(old.id, 'write', rig.bash('echo kept > file'));
@@ -198,7 +197,7 @@ test('a chat keeps the sandbox provider it was made on when new ones go elsewher
   await rig.restart(undefined, vm.settings);
   const young = await rig.create();
   assert.ok(vm.boxes.has(young.workspace.id));
-  // It sleeps and wakes where it is, with its files, and only the sandboxes there count for its place.
+  // It sleeps and wakes where it is, with its files.
   await rig.sandbox(old.workspace.id, '/stop', '{}');
   await rig.run(old.id, 'read', rig.bash('cat file'));
   assert.match(rig.lastOutput(), /kept/);
@@ -639,6 +638,11 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   vm.sleepMs = 1000;
   await rig.run(id, 'Go', pull);
   assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running', 'it still falls asleep');
+  await waitFor(() => vm.boxes.get(child.workspace.id)?.state !== 'running', Boolean);
+  vm.room = 1;
+  await rig.run(id, 'Go', pull);
+  assert.match(rig.lastOutput(), /no memory left/);
+  vm.room = Infinity;
   await rig.run(child.id, 'Go', rig.bash('echo awake'));
   assert.equal(rig.lastOutput(), 'awake\n');
 });

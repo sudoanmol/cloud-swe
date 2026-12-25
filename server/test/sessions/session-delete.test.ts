@@ -42,7 +42,7 @@ function sessionRoutes(id: string): Array<[method: string, path: string, body?: 
 }
 
 test('past its retention an archived session is gone: every route 404s, and its rows, images and sandbox are deleted', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '10' });
+  await using rig = await lifecycleRig();
 
   const operationId = crypto.randomUUID();
   const created = await rig.createResponse(operationId);
@@ -142,7 +142,7 @@ test('a failed sandbox delete is tried again by the next sweep, and images no se
 });
 
 test('a message racing the deletion is either refused with 404 or keeps the session, never admitted and then deleted', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '10' });
+  await using rig = await lifecycleRig();
 
   // Each session's message is sent its own moment after the sweep starts or before it, the timing under test.
   const leads = [200, 20, 5, 0, -5, -20, -200];

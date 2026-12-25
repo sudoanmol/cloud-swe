@@ -266,7 +266,6 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
   throw new Error(
     {
       expired: `The sandbox of subagent ${id} was deleted, and its commits with it`,
-      limit: renderMessage('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES }),
       no_memory: renderMessage('sandbox_no_memory'),
       no_machine: renderMessage('sandbox_no_machine'),
       no_starts: renderMessage('sandbox_no_starts'),

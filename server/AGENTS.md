@@ -83,13 +83,13 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
 - **A step** is the code between two calls that leave the process. Model such a call as two steps: the far side acting, and the answer arriving.
 - **Fairness** goes only to steps the server or client must take, never to a person's choice.
-- **Known limits, not bugs:** `SandboxCap.SandboxCallResumes.cfg`, `Inputs.ClientForgetsCancel.cfg`.
+- **A known limit, not a bug:** `Inputs.ClientForgetsCancel.cfg`.
 - **After a large change, and before upgrading everystate,** run TLC too. Keep models valid for both: write `[][(x \in S) => …]_vars`, with the brackets.
 
 ## Lessons

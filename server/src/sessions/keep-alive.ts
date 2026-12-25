@@ -14,7 +14,7 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * that paused under a command a tool call waits for, or that the agent is to be woken for. That may wait in line for
  * room, until `signal` aborts. Otherwise it sleeps on, also after the run: the next tool that needs it wakes it, and so
  * does the reconciler to stop a command. Once the run ends, one final renewal shortens the deadline to a few minutes, so
- * the sandbox pauses soon and frees its slot. A failed final renewal is retried by the same job; the existing deadline is
+ * the sandbox pauses soon. A failed final renewal is retried by the same job; the existing deadline is
  * the fallback. `changed` tells the session's streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(

@@ -298,7 +298,7 @@ export const MIGRATIONS = [
     record TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
-  -- Workspaces that may have a sandbox but no row in workspaces yet: since when they have held a slot for it, and where it
+  -- Workspaces that may have a sandbox but no row in workspaces yet: since when, and where it
   -- was asked for.
   CREATE TABLE provisioning (
     workspace_id TEXT PRIMARY KEY,

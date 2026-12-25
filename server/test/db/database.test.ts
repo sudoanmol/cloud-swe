@@ -92,7 +92,6 @@ test('a missing or malformed setting stops the server by name, without its value
   );
 
   const good = { ...settings, DATA_DIR: '/data' };
-  assert.equal(readEnv(good).MAX_SANDBOXES, 4);
   assert.equal(readEnv(good).SSE_HEARTBEAT_MS, 15_000);
   assert.equal(readEnv({ ...good, APP_URL: 'http://localhost:8787/' }).APP_URL, 'http://localhost:8787');
 
@@ -100,7 +99,7 @@ test('a missing or malformed setting stops the server by name, without its value
     APP_URL: 'http://cloud-swe.test',
     GITHUB_APP_PRIVATE_KEY: 'not a PEM',
     MODEL_ID: 'gpt-1',
-    MAX_SANDBOXES: 'four',
+    KEEPALIVE_INTERVAL_SECONDS: 'four',
     ARCHIVE_RETENTION_DAYS: '-1',
     SSE_HEARTBEAT_MS: '0',
   }))

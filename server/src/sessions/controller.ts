@@ -221,7 +221,7 @@ export class SessionController {
 
     if (!this.store.session()) setUpSession(this.host, creation);
     // In the background: the chat starts without its sandbox, and only what needs it waits.
-    if (this.store.place()?.sessionId === creation.sessionId) await this.host.workspaces.start(creation);
+    if (this.store.place()?.sessionId === creation.sessionId) this.host.workspaces.start(creation);
 
     return this.session();
   }

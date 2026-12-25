@@ -133,10 +133,6 @@ const API_ERRORS = {
     status: 409,
     message: 'Too many messages are waiting in this session. Wait for some to finish, then try again.',
   },
-  sandbox_limit_reached: {
-    status: 409,
-    message: "You've reached your limit of {limit} running sandboxes. Wait for one to stop, then try again.",
-  },
   sandbox_no_memory: {
     status: 503,
     message: 'The sandbox server has no memory left. Wait for other chats to finish, then try again.',

@@ -206,7 +206,8 @@ export function boatDouble() {
         if (box)
           await sandboxRun(workspaceId, `! [ -d ${saveOf(box.workspaceId)} ] || cp -a ${saveOf(box.workspaceId)}/. .`);
         boxes.set(fresh.id, fresh);
-        if (double.twice) boxes.set(`${fresh.id}2`, { ...fresh, id: `${fresh.id}2` });
+        const other = `bx_${workspaceId.slice(-8)}`;
+        if (double.twice) boxes.set(other, { ...fresh, id: other });
         if (once) made.set(once, { body, id: fresh.id });
 
         if (!double.loses) return answer;

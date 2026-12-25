@@ -22,7 +22,7 @@ import { DockerTtl } from '../support/sandbox-tools.ts';
 
 const KEEPALIVE = { ...FAST_COMMANDS, KEEPALIVE_INTERVAL_SECONDS: '1' };
 
-// The deadline a run's final tick sets: never longer than a running sandbox's, so 3 s with this interval.
+// The deadline a run's final tick sets.
 const FINAL_TTL_SECONDS = sandboxTtls(
   {
     KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),

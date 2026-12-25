@@ -1,5 +1,5 @@
 import type { Env } from '../env.ts';
-import { hasOwnLimits, type WorkspaceProvider } from './store.ts';
+import type { WorkspaceProvider } from './store.ts';
 
 /**
  * After a run ends, the sandbox stops this long later. Our own server puts one to sleep sooner when it needs the memory,
@@ -35,12 +35,7 @@ export function sandboxTtls(
   // so there it has at least the time that it gets after the run anyway.
   const active = Math.max(Math.ceil(env.KEEPALIVE_INTERVAL_SECONDS * 3), provider === 'boat' ? idle : 0);
 
-  // At our own server the two are apart: being idle never ends the time a run asked for.
-  return {
-    active,
-    idle: hasOwnLimits(provider) ? idle : Math.min(idle, active),
-    spent: Math.min(SPENT_TTL_SECONDS, active),
-  };
+  return { active, idle, spent: Math.min(SPENT_TTL_SECONDS, active) };
 }
 
 export const deleteAfterMs = (provider: WorkspaceProvider) => KEEP_DAYS[provider] * 86_400_000;

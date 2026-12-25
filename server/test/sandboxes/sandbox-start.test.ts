@@ -64,13 +64,13 @@ test('a sandbox that could not be made fails the tool that needs it, and the nex
   );
 
   const { id, workspace } = await rig.create();
-  assert.equal(workspace.state, 'unreachable');
+  assert.equal(workspace.state, 'stopped');
   await rig.accepted(await rig.send(id, 'Go', undefined, rig.bash('printf ran-once')));
   assert.equal((await rig.settled(id)).run.kind, 'completed', 'the model answered, told what went wrong');
   assert.match(JSON.stringify(rig.results()), /The sandbox could not be started\. /);
 
   const stream = await rig.events(id);
-  await stream.until(({ session }) => session.workspace.state === 'unreachable');
+  await stream.until(({ session }) => session.workspace.state === 'stopped');
   rig.setIntercept(() => undefined);
   await rig.accepted(await rig.send(id, 'Again', undefined, rig.bash('printf ran-twice')));
   assert.equal((await rig.settled(id)).run.kind, 'completed');

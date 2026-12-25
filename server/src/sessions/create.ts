@@ -32,7 +32,7 @@ import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { isShortage } from '../sandboxes/errors.ts';
 import { configuredProviders } from '../sandboxes/index.ts';
-import { atCapacity, newCreation } from '../sandboxes/provision.ts';
+import { newCreation } from '../sandboxes/provision.ts';
 import type { Blocked, Place } from '../sandboxes/room.ts';
 import {
   adoptWorkspace,
@@ -80,10 +80,6 @@ function admitCreation(
     if (!fitsModel(model)) return failure('invalid_request');
     const effort = model.effort ?? nearestEffort(model, DEFAULT_EFFORT);
 
-    // The only product limit. Workspaces.admit corrected the stored count against the provider first if it looked full.
-    if (provider && atCapacity(db, env, provider))
-      return failure('sandbox_limit_reached', { limit: env.MAX_SANDBOXES });
-
     // One that could never have a sandbox is refused.
     if (provider && !configuredProviders(env).includes(provider)) return failure('sandbox_not_configured');
 
@@ -98,10 +94,10 @@ function admitCreation(
 
 /** Creates the session, or returns the one this operation ID already created. Its sandbox is made in the background. */
 export async function createSession(
-  { db, env, workspaces, sessions }: Services,
+  { db, env, sessions }: Services,
   request: CreateSessionRequest,
 ): Promise<Result<{ session: Session; replay: boolean }>> {
-  const admitted = await workspaces.admit(() => admitCreation(db, env, request));
+  const admitted = admitCreation(db, env, request);
 
   if (!admitted.ok) return admitted;
   const { creation, replay } = admitted.value;
@@ -172,8 +168,6 @@ const NO_ROOM = {
   too_many: 'the sandbox service allows no more at once',
   unavailable: 'the sandbox service does not answer',
 } satisfies Record<Blocked, string>;
-
-const noMore = (env: Env) => new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
 
 const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
 
@@ -301,7 +295,7 @@ async function ownGround(
   task: NewTask,
   { packBase }: Pick<Prepare, 'packBase'>,
 ): Promise<Ground> {
-  const { db, env, workspaces } = services;
+  const { workspaces } = services;
   const { baseUrl, repos } = above.repos();
 
   if (!baseUrl)
@@ -320,9 +314,7 @@ async function ownGround(
     return copyFor(services, above, task, clone.path);
   }
 
-  // Before the parent's sandbox is woken for it. The admission looks again.
-  if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND))) throw noMore(env);
-
+  // Before the parent's sandbox is woken for it.
   const shortage = workspaces.shortage();
 
   if (shortage) throw new NoSandbox(NO_ROOM[shortage]);
@@ -331,8 +323,7 @@ async function ownGround(
 }
 
 /**
- * Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent. Throws
- * `NoSandbox` when another chat took the last sandbox meanwhile.
+ * Writes a subagent whose place is ready, and starts it. Gives the place back when there can be no subagent.
  */
 async function begin(
   services: Services,
@@ -341,22 +332,19 @@ async function begin(
   ground: Ground,
   { dropWorktree }: Pick<Prepare, 'dropWorktree'>,
 ): Promise<Result<Delegated>> {
-  const { db, env, workspaces, sessions } = services;
+  const { db, workspaces, sessions } = services;
   const { copy, worktree } = ground;
   let admitted: Result<Admitted> | undefined;
 
   try {
-    admitted = await workspaces.admit(() => db.transaction(() => writeSubagent(services, above, task, ground)));
+    admitted = db.transaction(() => writeSubagent(services, above, task, ground));
   } finally {
     // It has no row, so nothing will use it.
     if (copy && !admitted?.ok) await workspaces.discard(copy);
     if (worktree && !admitted?.ok) await dropWorktree(worktree);
   }
 
-  if (admitted.ok) return launch(sessions, admitted.value.creation);
-  if (admitted.code === 'sandbox_limit_reached') throw noMore(env);
-
-  return admitted;
+  return admitted.ok ? launch(sessions, admitted.value.creation) : admitted;
 }
 
 /** What a parent is told of a subagent that works in a worktree because there was no sandbox for it. */
@@ -366,8 +354,7 @@ const insteadOf = (why?: string) =>
 /**
  * Makes a subagent of `parent` with its task, or finds the one its operation ID already made. It is a session like any
  * other, and works in its parent's sandbox or in one of its own: a copy of its parent's where its provider makes copies,
- * and else a new one with a clone, under the same cap as a person's chat. When there certainly is no sandbox for it, it
- * works in a worktree in its parent's.
+ * and else a new one with a clone. When there certainly is no sandbox for it, it works in a worktree in its parent's.
  */
 export async function createSubagent(
   services: Services,

@@ -6,7 +6,7 @@ description: "Model-check a design with TLA+ and everystate (no Java needed): wr
 # Formal verification with everystate
 
 In this repo: specs live in `specs/` at the root, one `.tla` per state machine with its `.cfg` files, and
-`bun run verify` runs the checker there. `specs/SandboxCap.tla` is the worked example on our own code. This skill is
+`bun run verify` runs the checker there. `specs/Room.tla` is the worked example on our own code. This skill is
 copied from [mattzcarey/everystate](https://github.com/mattzcarey/everystate) (`skills/formal-verification`, 0.4.3). This
 repo pins everystate 0.4.12, which has every command used here.
 

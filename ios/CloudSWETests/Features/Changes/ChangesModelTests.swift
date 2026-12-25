@@ -48,11 +48,11 @@ struct ChangesModelTests {
 
     @Test func aFailedFirstReadCanBeTriedAgain() async {
         let service = makeService()
-        service.onNext(.changes, .fail(.refusal(.sandboxLimitReached)))
+        service.onNext(.changes, .fail(.refusal(.sandboxNoStarts)))
         let model = makeModel(service)
 
         await model.loadMissing()
-        #expect(model.changes.state() == .failed(.refusal(.sandboxLimitReached)))
+        #expect(model.changes.state() == .failed(.refusal(.sandboxNoStarts)))
 
         await model.refresh()
         #expect(model.changes.value != nil)

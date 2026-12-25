@@ -67,7 +67,7 @@ struct OutboxStartChatTests {
 
     @Test("A refused creation fails the first message too, and sends nothing more")
     func refusedCreationFailsBoth() async throws {
-        let refusal = ServiceError.refusal(.sandboxLimitReached)
+        let refusal = ServiceError.refusal(.unknownEnvironment)
         let service = OutboxTestService(onCreate: { _, _ in throw refusal })
         let outbox = folder.outbox(service)
 

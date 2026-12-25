@@ -91,8 +91,6 @@ export const ApiErrorCode = z.enum([
   // A rewind while the active conversation has a run, a queued message, a cancellation in flight or a compaction.
   'session_not_idle',
   'input_queue_full',
-  // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
-  'sandbox_limit_reached',
   // The sandbox could not start now, also not for as long as the server waits. Nothing was started. Our own sandbox server
   // has no memory left for it, Boat can start none, allows no more starts for now, or has as many as it allows at once.
   'sandbox_no_memory',

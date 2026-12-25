@@ -5,9 +5,9 @@ import { setTimeout } from 'node:timers/promises';
 import { DirectoryListing } from '@cloud-swe/protocol/files';
 
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
-import { changeWorkspace } from '../../src/sandboxes/store.ts';
+import { changeWorkspace, readWorkspace } from '../../src/sandboxes/store.ts';
 import { background, commands, run, stop } from '../support/background-rig.ts';
-import { hold, lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { hold, lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
@@ -44,8 +44,8 @@ test('a read wakes a sleeping sandbox with no run, and each read sets its idle d
   assert.equal(renewals(rig, box), 2);
 });
 
-test('a message leaves a paused sandbox asleep, also at a full cap, and counts as activity', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1', KEEPALIVE_INTERVAL_SECONDS: '1' });
+test('a message leaves a paused sandbox asleep, and counts as activity', async () => {
+  await using rig = await lifecycleRig({ KEEPALIVE_INTERVAL_SECONDS: '1' });
 
   const session = await rig.create();
   const box = session.workspace.id;
@@ -64,8 +64,6 @@ test('a message leaves a paused sandbox asleep, also at a full cap, and counts a
   await rig.services().sweep();
   assert.equal(await rig.boxState(box), 'stopped', 'the sweep leaves the sandbox of a chat in use');
 
-  await rig.create();
-  await rig.run(session.id, 'And a functor?');
   assert.deepEqual(rig.requests('POST', new RegExp(`^/workspaces/${box}/resume$`)), []);
 });
 
@@ -132,52 +130,122 @@ test('a sandbox a tool wakes is looked after at once: a stop asked for in its sl
   );
 });
 
-test('a read is refused on a full cap and on a deleted sandbox, and wakes or makes nothing', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
-
-  const asleep = await rig.create();
-  await rig.sandbox(asleep.workspace.id, '/stop', '{}');
-  // The creation finds the cap full by stored state, checks the provider, and takes the sleeping sandbox's slot.
-  const awake = await rig.create();
-
-  assert.deepEqual(await refusal(await files(rig, asleep.id)), { status: 409, code: 'sandbox_limit_reached' });
-  assert.equal(await rig.boxState(asleep.workspace.id), 'stopped');
-  assert.equal(await rig.boxState(awake.workspace.id), 'running');
-
-  // A deleted sandbox is never replaced by a read.
-  const creates = rig.creates().length;
-  assert.equal((await rig.sandbox(asleep.workspace.id, '', undefined, 'DELETE')).status, 200);
-  assert.deepEqual(await refusal(await files(rig, asleep.id)), { status: 409, code: 'sandbox_deleted' });
-  assert.equal(rig.creates().length, creates);
-  assert.equal((await rig.session(asleep.id)).workspace.id, asleep.workspace.id);
+test('a read of a deleted sandbox is refused, and makes nothing', async () => {
+  await using rig = await lifecycleRig();
+  const { id, workspace } = await rig.create();
+  assert.equal((await rig.sandbox(workspace.id, '', undefined, 'DELETE')).status, 200);
+  assert.deepEqual(await refusal(await files(rig, id)), { status: 409, code: 'sandbox_deleted' });
+  assert.equal(rig.creates().length, 1);
+  assert.equal((await rig.session(id)).workspace.id, workspace.id);
 });
 
-// SandboxCap.RenewResumes.cfg's ordering: the wake counts the sandbox, the read runs, it pauses, an inspect gives its
-// slot to another sandbox, and then the renew lands. The renew must leave it asleep, or two would run under a cap of one.
-test('a renew that lands after the woken sandbox paused and lost its slot leaves it asleep', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
-  let other: Awaited<ReturnType<Rig['create']>> | undefined;
+test('a sandbox that Boat or our server clearly refused reads like one that sleeps, and one that may be there does not', async () => {
+  await using rig = await lifecycleRig();
+  let answer = 503;
+
+  rig.setIntercept(({ method, path }) =>
+    method === 'PUT' && /^\/workspaces\/[^/]+$/.test(path) ? new Response('no', { status: answer }) : undefined,
+  );
+
+  // A server error may follow a create that went through. A 4xx says that nothing was made.
+  const unclear = await rig.create();
+  answer = 400;
+  const refused = await rig.create();
+  assert.deepEqual([unclear.workspace.state, refused.workspace.state], ['unreachable', 'stopped']);
+
+  rig.setIntercept(() => undefined);
+
+  for (const { id } of [unclear, refused]) {
+    await rig.run(id, 'try again', rig.bash('echo here'));
+    assert.equal(rig.lastOutput(), 'here\n');
+  }
+});
+
+test('a wake whose answer is lost is asked for again', async () => {
+  await using rig = await lifecycleRig();
+  const { id, workspace } = await rig.create();
+  await rig.sandbox(workspace.id, '/stop', '{}');
+  let lost = false;
+
+  rig.setIntercept(async ({ path }, forward) => {
+    if (lost || !path.endsWith('/resume')) return undefined;
+    lost = true;
+    await forward();
+
+    return new Response('connection lost after the resume', { status: 503 });
+  });
+
+  await rig.run(id, 'wake up', rig.bash('echo awake'));
+  assert.ok(lost);
+  assert.equal(rig.lastOutput(), 'awake\n');
+});
+
+const inspectOf = (id: string) => (request: SandboxRequest) =>
+  request.method === 'GET' && request.path === `/workspaces/${id}`;
+
+const resumeOf = (id: string) => (request: SandboxRequest) =>
+  request.method === 'POST' && request.path === `/workspaces/${id}/resume`;
+
+test('a slow look that saw the sandbox asleep does not undo a wake since', async () => {
+  await using rig = await lifecycleRig();
+  const { id, workspace } = await rig.create();
+  await rig.sandbox(workspace.id, '/stop', '{}');
+  // A restarted server has no cached state, so the read below goes to the provider.
+  await rig.restart();
+
+  const inspect = hold('answer', inspectOf(workspace.id));
+  rig.setIntercept(inspect.intercept);
 
   try {
-    const session = await rig.create();
-    const box = session.workspace.id;
-    await rig.sandbox(box, '/stop', '{}');
-
-    rig.setIntercept(async ({ method, path }, forward) => {
-      if (other || method !== 'POST' || path !== `/workspaces/${box}/ttl`) return undefined;
-      await rig.sandbox(box, '/stop', '{}');
-      other = await rig.create();
-
-      return forward();
-    });
-
-    // The read ran while the sandbox was awake; the renew after it found it paused again and its slot taken.
-    const read = await files(rig, session.id);
-    assert.equal(read.status, 200, await read.clone().text());
-    assert.ok(other, 'the other sandbox took the slot while the renew waited');
-    assert.equal(await rig.boxState(box), 'stopped', 'the renew left it asleep');
-    assert.equal(await rig.boxState(other.workspace.id), 'running');
+    const reading = rig.session(id);
+    await inspect.held();
+    await rig.run(id, 'wake up', rig.bash('true'));
+    inspect.release();
+    await reading;
+    assert.equal(readWorkspace(rig.services().db, workspace.id)?.state, 'running');
+    assert.equal((await rig.session(id)).workspace.state, 'running');
   } finally {
-    rig.setIntercept(() => undefined);
+    inspect.release();
+  }
+});
+
+test('a message the delete sweep overtakes never resumes the claimed sandbox', async () => {
+  // The production delete limit: the sweep comes only when the test makes the sandbox idle past it.
+  await using rig = await lifecycleRig();
+
+  const first = await rig.create();
+  const id = first.workspace.id;
+  await rig.sandbox(id, '/stop', '{}');
+
+  // A message looks at the sandbox and reads `stopped`, slowly. The sweep claims the sandbox meanwhile, and its delete is slow too.
+  const inspect = hold('answer', inspectOf(id));
+  const deletion = hold('request', ({ method, path }) => method === 'DELETE' && path === `/workspaces/${id}`);
+  rig.setIntercept(
+    async (request, forward) =>
+      (await inspect.intercept(request, forward)) ?? (await deletion.intercept(request, forward)),
+  );
+
+  try {
+    const waking = rig.send(first.id, 'wake up');
+    await inspect.held();
+
+    // Only while the read is held does the sandbox fall idle past the delete limit, so the sweep always overtakes it.
+    const swept = rig.expire(id);
+    await deletion.held();
+    inspect.release();
+
+    // The message gets a new sandbox, and the claimed one is never resumed. Only the claimed one is checked: the new
+    // sandbox's first keep-alive tick resumes it whenever the run is still going, which load decides.
+    await rig.accepted(await waking);
+    assert.deepEqual(rig.log.filter(resumeOf(id)), [], 'no resume reached the claimed sandbox');
+    assert.equal(await rig.boxState(id), 'stopped', 'the claimed sandbox stays stopped until its delete ends');
+    assert.equal(rig.creates().length, 2);
+    assert.notEqual((await rig.session(first.id)).workspace.id, id);
+    deletion.release();
+    await swept;
+    assert.equal(await rig.boxState(id), 'deleted');
+  } finally {
+    inspect.release();
+    deletion.release();
   }
 });

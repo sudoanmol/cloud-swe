@@ -29,7 +29,7 @@ extension GalleryCatalog {
             },
             GalleryEntry("new-chat", state: "failed") {
                 let service = SampleService(.chats)
-                service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
+                service.onNext(.createSession, .fail(.refusal(.unknownEnvironment)))
                 return newChatSheet(service, opened: send)
             },
             GalleryEntry("model-picker") {
