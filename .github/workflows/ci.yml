@@ -65,8 +65,8 @@ jobs:
             # In the image's key: it also takes packages that no hash covers, so a broken one shows up within a week.
             echo "week=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
           fi
-      # The key names everything that goes into the image, and only an exact match counts. A pull request reads what it
-      # saved itself, what its base branch saved and what main saved.
+      # The key names everything that goes into the image, and only an exact match counts. What a pull request saves,
+      # only its own later runs read; what main saves, every pull request reads.
       - if: steps.can.outputs.run
         id: image
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
