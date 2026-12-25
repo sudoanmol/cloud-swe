@@ -627,8 +627,8 @@ func TestCleaning(t *testing.T) {
 		{space{160 * gb, 1000 * gb}, false},
 		{space{140 * gb, 1000 * gb}, true},
 		// Here a sandbox can't sleep any more long before 15% are left.
-		{space{29 * gb, 100 * gb}, false},
-		{space{27 * gb, 100 * gb}, true},
+		{space{37 * gb, 100 * gb}, false},
+		{space{35 * gb, 100 * gb}, true},
 	} {
 		if got := c.nearlyFull(test.disk); got != test.want {
 			t.Errorf("%d of %d GB free: nearly full is %v", test.disk.free/gb, test.disk.total/gb, got)
