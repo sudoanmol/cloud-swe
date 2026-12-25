@@ -15,6 +15,11 @@ const FORMATS = [
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   // AWS.
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  // Stripe, Clerk and others: `sk_live_…`.
+  /\b[a-z]{2,5}_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  // Hugging Face, npm and Slack.
+  /\b(?:hf|npm)_[A-Za-z0-9]{20,}/g,
+  /\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
   // E2B and Firecrawl.
   /\b(?:e2b|fc)[-_][a-f0-9]{24,}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
@@ -22,10 +27,13 @@ const FORMATS = [
   /\beyJ[A-Za-z0-9_-]{8,2000}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
 ];
 
-// A value after a word that announces a secret: `password=…`, `"apiKey": "…"`, also with quotes escaped inside JSON. A
-// reference such as `$TOKEN` is no value.
+// A value after a word that announces a secret: `password=…`, `"apiKey": "…"`, `SECRET_KEY_BASE=…`, also with quotes
+// escaped inside JSON. A reference such as `$TOKEN` is no value.
 const LABELLED =
-  /((?:password|passwd|passphrase|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credentials?)[\\"']*\s*[=:]\s*[\\"']*)(?![$[<{(])[^\s"'\\,;&)}\]]{6,}/gi;
+  /((?:password|passwd|passphrase|(?:secret|token|(?:api|access|private|encryption|signing)[-_]?key|credentials?)(?:[-_](?:key|base|value|hash|salt))*)[\\"']*\s*[=:]\s*[\\"']*)(?![$[<{(])[^\s"'\\,;&)}\]]{6,}/gi;
+
+// The password in an address: `postgres://user:password@host`.
+const IN_URL = /(\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/?#@"']{0,200}:)(?![$[<{(])[^\s/@"'<>]{3,200}(?=@)/gi;
 
 const AUTHORIZATION = /\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{12,}/gi;
 
@@ -49,5 +57,5 @@ export function redactSecrets(text: string, known: Iterable<string> = []): strin
   for (const value of values) clean = clean.replaceAll(value, REDACTED);
   for (const format of FORMATS) clean = clean.replace(format, REDACTED);
 
-  return clean.replace(AUTHORIZATION, `$1${REDACTED}`).replace(LABELLED, `$1${REDACTED}`);
+  return [IN_URL, AUTHORIZATION, LABELLED].reduce((left, pattern) => left.replace(pattern, `$1${REDACTED}`), clean);
 }

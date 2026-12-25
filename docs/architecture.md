@@ -110,7 +110,7 @@ agent.run                 from the message to the end of the run
 
 What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.
 
-Before anything is sent, `lib/redact.ts` takes out every value the server knows to be secret, keys of well-known formats and whatever follows a word like `password=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
+Before anything is sent, `lib/redact.ts` takes out every value of 8 characters or more that the server knows to be secret, keys of well-known formats, the password in an address, and whatever follows a word like `password=` or `STRIPE_SECRET_KEY=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
 
 ## Models
 
