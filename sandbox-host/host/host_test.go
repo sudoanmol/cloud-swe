@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -69,7 +71,7 @@ func TestAnEarlierCallThatWaitsForRoom(t *testing.T) {
 	if now, err := h.create(ended, first, owner{"installation", "chat"}); !errors.Is(err, errNoMemory) {
 		t.Errorf("a second create answers %q, %v", now, err)
 	}
-	_, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	if now, err := h.create(ended, first, owner{"installation", "chat"}); now != starting || err != nil {
 		t.Errorf("while it is made, a second create answers %q, %v", now, err)
@@ -90,9 +92,9 @@ func TestOnlyASandboxHasASlot(t *testing.T) {
 
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, owner{"installation", "chat"}, false, now, time.Minute, time.Hour)
+	one, err := s.insert(first, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, owner{"installation", "chat"}, false, now, time.Minute, time.Hour)
+	two, err := s.insert(second, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -108,8 +110,11 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 		t.Fatalf("a deleted ID is forgotten: %v", err)
 	}
 	// A create may have waited for room since before the delete.
-	if r, err := s.insert(first, owner{"installation", "chat"}, false, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
+	if r, err := s.insert(first, owner{"installation", "chat"}, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
+	}
+	if _, err := s.setWorking(first, now, now); !errors.Is(err, errDeleted) {
+		t.Fatalf("a resume that comes too late: %v", err)
 	}
 	if _, err := s.get("never"); !errors.Is(err, errGone) {
 		t.Fatalf("an unknown ID is not gone: %v", err)
@@ -132,7 +137,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 		{"being deleted", -time.Minute, 0, asked, true, false},
 	} {
 		s := testStore(t)
-		_, err := s.insert(first, owner{"installation", "chat"}, false, now, test.work, test.idle)
+		_, err := s.insert(first, owner{"installation", "chat"}, now, test.work, test.idle)
 		must(t, err)
 		must(t, s.setState(first, running))
 		if test.deleted {
@@ -150,7 +155,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 
 func TestAnImageIsUsedOnce(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	_, err := s.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
+	_, err := s.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	must(t, err)
 	must(t, s.setState(first, running))
 	image, err := s.newImage(first)
@@ -181,7 +186,7 @@ func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
 	t.Setenv("PATH", "") // There is no nft.
 	h := &host{config: config{data: t.TempDir(), anyKernel: true}, store: testStore(t), boxes: map[string]*box{}}
 	now := time.Now()
-	_, err := h.store.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	image, err := h.store.newImage(first)
@@ -268,13 +273,19 @@ func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	s, p := testServer(t)
 	h := s.host.Load()
 	must(t, os.MkdirAll(p.image(1), 0o700))
-	r, err := h.store.get(first)
+	_, err := h.store.setAsleep(first, 1, "another kernel", 0, asked, time.Now())
+	must(t, err)
+	r, err := h.store.setStarting(first, time.Now())
 	must(t, err)
 	if err := h.restart(h.box(first), r); err == nil {
 		t.Error("it started")
 	}
 	if _, err := os.Stat(p.image(1)); err != nil {
 		t.Errorf("its VM couldn't be ended, and the image is gone: %v", err)
+	}
+	// A restart keeps the image that the record names.
+	if now, err := h.store.get(first); err != nil || now.usedImage != 1 {
+		t.Errorf("its VM couldn't be ended, and the record says that it uses image %d: %v", now.usedImage, err)
 	}
 
 	// The slot has another VM by now, and this one's end says nothing about it.
@@ -286,14 +297,185 @@ func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	}
 }
 
+// A sleep or a copy may hold it for minutes. Meanwhile nothing in it may use a key, and its VM may not go on.
+func TestADeleteCountsAtOnce(t *testing.T) {
+	fakeSystem(t, "inactive")
+	s, p := testServer(t)
+	h := s.host.Load()
+	must(t, h.setRules(first, rules{"api.test": {"Authorization": planted}}))
+	ours, theirs := net.Pipe()
+	go func() {
+		time.Sleep(time.Second)
+		theirs.Close()
+	}()
+	h.book.open(first, "api.test", ours)
+	b := h.box(first)
+	must(t, b.acquire(context.Background()))
+	waiting, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := h.delete(waiting, first); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deleted while somebody holds it: %v", err)
+	}
+	if _, err := ours.Read(make([]byte, 1)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("its connection goes on: %v", err)
+	}
+	if h.book.find(first, "api.test") != nil {
+		t.Error("its rules still count")
+	}
+	if err := h.setRules(first, rules{}); !errors.Is(err, errDeleted) {
+		t.Errorf("it takes new rules: %v", err)
+	}
+	called := make(chan struct{}, 8)
+	listenAs(t, p, p.api(), func(net.Conn) { called <- struct{}{} })
+	r, err := h.store.get(first)
+	must(t, err)
+	if err := h.thaw(p, r); !errors.Is(err, errDeleted) || len(called) > 0 {
+		t.Errorf("its VM was asked %d times to go on: %v", len(called), err)
+	}
+	b.release()
+}
+
+// What fails once is done later, without a restart of the service.
+func TestWhatWasLeftUndoneIsDoneLater(t *testing.T) {
+	cgroups = t.TempDir()
+	for what, test := range map[string]struct {
+		before, after state
+		hasVM         bool
+	}{
+		"a delete whose VM didn't end":       {deleting, "", true},
+		"a delete whose files didn't go":     {deleting, "", false},
+		"a sleep whose VM didn't end":        {stopped, stopped, true},
+		"a VM that ended and nobody noticed": {running, stopped, false},
+		"a sandbox that sleeps":              {stopped, stopped, false},
+		"a sandbox that runs":                {running, running, true},
+	} {
+		s, p := testServer(t)
+		h, asked := s.host.Load(), filepath.Join(t.TempDir(), "asked")
+		fakeSystem(t, "inactive")
+		// The unit's folder goes with its process.
+		script := "#!/bin/sh\ncase $1 in show) echo inactive;; stop) echo stop >>" + asked + "; rm -rf " + p.cgroup("") + ";; esac\n"
+		must(t, os.WriteFile(filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "systemctl"), []byte(script), 0o700))
+		if test.hasVM {
+			must(t, os.MkdirAll(p.cgroup(""), 0o700))
+		}
+		must(t, os.MkdirAll(p.dir, 0o700))
+		must(t, h.store.setState(first, test.before))
+		b := h.box(first)
+
+		// Somebody is still at it.
+		must(t, b.acquire(context.Background()))
+		must(t, h.settleAgain())
+		time.Sleep(50 * time.Millisecond)
+		b.release()
+		if now, err := h.store.get(first); err != nil || now.state != test.before {
+			t.Errorf("%s, and somebody holds it: %s %v", what, now.state, err)
+		}
+
+		must(t, h.settleAgain())
+		must(t, b.acquire(context.Background()))
+		b.release()
+		if now, err := h.store.get(first); now.state != test.after || (err != nil) != (test.after == "") {
+			t.Errorf("%s: %s %v", what, now.state, err)
+		}
+		if p.hasVM() && test.before != running || exists(p.dir) == (test.before == deleting) {
+			t.Errorf("%s: something is left", what)
+		}
+		if quiet := test.before == test.after && test.hasVM == (test.after == running); quiet && exists(asked) {
+			t.Errorf("%s: its VM was ended", what)
+		}
+		must(t, os.RemoveAll(p.cgroup("")))
+	}
+
+	// After the end of this process has begun, nothing starts.
+	s, _ := testServer(t)
+	h := s.host.Load()
+	fakeSystem(t, "inactive")
+	h.closing.Store(true)
+	must(t, h.store.setState(first, starting))
+	must(t, h.settleAgain())
+	must(t, h.box(first).acquire(context.Background()))
+	if now, err := h.store.get(first); err != nil || now.state != starting {
+		t.Errorf("at the end it was worked on, and is %s: %v", now.state, err)
+	}
+}
+
+// Its VM reads an image that the record of a new start wouldn't name any more.
+func TestNoStartBeginsWhileAnOldVMIsLeft(t *testing.T) {
+	cgroups = t.TempDir()
+	fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	h.config.anyKernel = true
+	_, err := h.store.setAsleep(first, 2, h.kernel, 0, asked, time.Now())
+	must(t, err)
+	must(t, os.MkdirAll(p.cgroup(""), 0o700))
+	refused := func(why string) {
+		if to, err := h.resume(context.Background(), first, time.Minute); err == nil {
+			t.Errorf("%s, and it is %s", why, to)
+		}
+		if now, err := h.store.get(first); err != nil || now.state != stopped || now.nextImage != 2 {
+			t.Errorf("%s, and it is %s with image %d: %v", why, now.state, now.nextImage, err)
+		}
+	}
+	must(t, os.MkdirAll(p.image(1), 0o700))
+	must(t, os.MkdirAll(p.image(2), 0o700))
+	refused("its VM doesn't end")
+	// To make room it loses the image of its next wake, but not the one that its VM reads.
+	must(t, h.dropImage(first))
+	if !exists(p.image(1)) {
+		t.Error("the image that its VM reads is gone")
+	}
+	_, err = h.store.db.Exec("UPDATE sandboxes SET next_image = 2")
+	must(t, err)
+
+	fakeSystem(t, "inactive")
+	h.config.countMB = 1 << 40
+	refused("there is no room")
+	if exists(p.image(1)) || !exists(p.image(2)) {
+		t.Error("it doesn't have the image of its next wake, and that alone")
+	}
+}
+
+// Then it can't be frozen for good, or read an image that nobody keeps.
+func TestAVMThatCannotGoOnCountsAsStopped(t *testing.T) {
+	fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	must(t, os.MkdirAll(p.image(1), 0o700))
+	r, err := h.store.get(first)
+	must(t, err)
+	if err := h.thaw(p, r); err == nil {
+		t.Error("it went on")
+	}
+	if now, err := h.store.get(first); err != nil || now.state != stopped || !exists(p.image(1)) {
+		t.Errorf("it is %s: %v", now.state, err)
+	}
+}
+
+// A restart must not leave a VM frozen because systemd was slow to answer.
+func TestARestartLooksForAVMThatSystemdSaysNothingAbout(t *testing.T) {
+	s, p := testServer(t)
+	h := s.host.Load()
+	fakeSystem(t, "active")
+	must(t, os.WriteFile(filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	called := make(chan struct{}, 8)
+	listenAs(t, p, p.api(), func(net.Conn) { called <- struct{}{} })
+	r, err := h.store.get(first)
+	must(t, err)
+	_ = h.settle(h.box(first), r)
+	if len(called) == 0 {
+		t.Error("its VM wasn't asked")
+	}
+}
+
 // A create that waited for room records its sandbox just before the delete writes the ID down.
 func TestADeleteFindsWhatACreateJustMade(t *testing.T) {
 	fakeSystem(t, "inactive")
 	s, _ := testServer(t)
 	h := s.host.Load()
 	_, err := h.store.db.Exec(`CREATE TRIGGER late BEFORE INSERT ON deleted WHEN NEW.id = '` + second + `' BEGIN
-		INSERT INTO sandboxes (id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms, copied)
-		SELECT '` + second + `', installation, chat, slot + 1, state, 0, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
+		INSERT INTO sandboxes (id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		SELECT '` + second + `', installation, chat, slot + 1, state, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
 	must(t, err)
 	must(t, h.delete(context.Background(), second))
 	if _, err := h.store.get(second); !errors.Is(err, errDeleted) {
@@ -306,6 +488,10 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 	for what, end := range map[string]func(*host, *box, record) error{
 		"a delete":                 func(h *host, _ *box, r record) error { return h.delete(context.Background(), r.id) },
 		"a create that was undone": func(h *host, b *box, r record) error { return h.undo(b, r) },
+		"a restart in the middle of a create": func(h *host, b *box, r record) error {
+			r.state = creating
+			return h.settle(b, r)
+		},
 		// It could not be undone before the restart.
 		"a restart that undoes a create": func(h *host, b *box, r record) error {
 			r.state = deleting
@@ -339,8 +525,10 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 			t.Errorf("the line of the delete doesn't name its chat: %s", log)
 		}
 		if what == "a delete" {
-			if got := call(s, "GET", "/v1/sandboxes/"+first, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {
-				t.Errorf("a look at it answers %d and leaves %d boxes", got.Code, len(h.boxes))
+			for _, path := range []string{"", "/ports/3000/"} {
+				if got := call(s, "GET", "/v1/sandboxes/"+first+path, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {
+					t.Errorf("a look at it%s answers %d and leaves %d boxes", path, got.Code, len(h.boxes))
+				}
 			}
 		}
 	}
@@ -360,7 +548,7 @@ func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
 
 	system("inactive")
 	must(t, h.delete(context.Background(), first))
-	next, err := h.store.insert(second, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
+	next, err := h.store.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	if next.slot != old.slot {
 		t.Fatalf("slot %d is not given again, but %d", old.slot, next.slot)
@@ -371,6 +559,20 @@ func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	if text := b.console.tail(1000); text != "" {
 		t.Errorf("it holds %q", text)
+	}
+}
+
+// A start that was cut short may have left the network device without an address.
+func TestANetworkDeviceThatIsThereIsStillSetUp(t *testing.T) {
+	asked := filepath.Join(t.TempDir(), "asked")
+	fakeSystem(t, "inactive")
+	fake := filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "ip")
+	must(t, os.WriteFile(fake, []byte("#!/bin/sh\necho $1 $2 $3 >>"+asked+"\n"), 0o700))
+	p := config{data: t.TempDir()}.place(1)
+	p.tap = "lo" // Every machine has it. What isn't asked of `ip` fails here, because a container can't change its kernel.
+	_ = p.makeTap(context.Background())
+	if got, _ := os.ReadFile(asked); !strings.HasPrefix(string(got), "address replace 10.200.0.5/30\n") {
+		t.Errorf("asked %q", got)
 	}
 }
 
@@ -399,45 +601,103 @@ func TestNeededMemory(t *testing.T) {
 
 func TestStepsWhenMemoryIsShort(t *testing.T) {
 	for _, test := range []struct {
-		available, clear, sleep int64
-		canClear, haveIdle      bool
-		want                    step
+		available, clear, sleep     int64
+		canClear, falling, haveIdle bool
+		want                        step
 	}{
 		// A newcomer needs 9.
-		{9, 9, 9, true, true, enough},
-		{8, 9, 9, true, true, clearing},
-		{8, 9, 9, false, true, sleepOne},
-		{8, 9, 9, false, false, full},
+		{9, 9, 9, true, true, true, enough},
+		{8, 9, 9, true, true, true, clearing},
+		{8, 9, 9, false, true, true, waiting},
+		{8, 9, 9, false, true, false, waiting},
+		{8, 9, 9, false, false, true, sleepOne},
+		{8, 9, 9, false, false, false, full},
 		// Sandboxes grow: caches go below 6, and idle ones sleep below 3.
-		{6, 6, 3, true, true, enough},
-		{5, 6, 3, true, true, clearing},
-		{5, 6, 3, false, true, enough},
-		{2, 6, 3, true, true, clearing},
-		{2, 6, 3, false, true, sleepOne},
-		{2, 6, 3, false, false, full},
+		{6, 6, 3, true, true, true, enough},
+		{5, 6, 3, true, true, true, clearing},
+		{5, 6, 3, false, true, true, enough},
+		{2, 6, 3, true, true, true, clearing},
+		{2, 6, 3, false, true, true, waiting},
+		{2, 6, 3, false, false, true, sleepOne},
+		{2, 6, 3, false, false, false, full},
 	} {
-		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.haveIdle); got != test.want {
+		if got := nextStep(test.available, test.clear, test.sleep, test.canClear, test.falling, test.haveIdle); got != test.want {
 			t.Errorf("%+v: %s", test, got)
 		}
 	}
 }
 
+// Its memory is free in a moment, so a caller that can wait shouldn't hear that there is none.
+func TestRoomIsMadeByASleepThatIsUnderWay(t *testing.T) {
+	s, _ := testServer(t)
+	h := s.host.Load()
+	b := h.box(first)
+	var over atomic.Bool
+	var need atomic.Int64
+	must(t, b.acquire(context.Background()))
+	end, _ := b.quiet(asked)
+	need.Store(1 << 60)
+	made := make(chan bool)
+	begin := func() {
+		go func() {
+			ok, err := h.makeRoom(over.Load, false, func() (int64, int64, error) { return need.Load(), need.Load(), nil })
+			if err != nil {
+				t.Error(err)
+			}
+			made <- ok
+		}()
+	}
+	begin()
+	select {
+	case ok := <-made:
+		t.Fatalf("it didn't wait for the sleep, and says %v", ok)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// The sleep gives the memory back.
+	need.Store(0)
+	end()
+	if !<-made {
+		t.Error("the sleep ended, and there is no room")
+	}
+	need.Store(1 << 60)
+	end, _ = b.quiet(recovery)
+	begin()
+	select {
+	case ok := <-made:
+		if ok {
+			t.Error("there is no room")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits for a restart to look at a sandbox, which frees nothing")
+	}
+	end()
+	// A caller that goes away doesn't wait for it.
+	end, _ = b.quiet(asked)
+	over.Store(true)
+	begin()
+	if <-made {
+		t.Error("room was made for nobody")
+	}
+	end()
+	b.release()
+}
+
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	c := config{data: t.TempDir()}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
-	_, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), 0, 0)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 
 	_, done, err := h.use(first)
 	must(t, err)
 	b := h.box(first)
-	if _, ok := b.quiet(); ok {
+	if _, ok := b.quiet(forIdle); ok {
 		t.Error("a sleep began during a call")
 	}
 	done()
 	done()
-	end, ok := b.quiet()
+	end, ok := b.quiet(forIdle)
 	if !ok {
 		t.Fatal("a call that ended still holds the sandbox")
 	}
@@ -456,6 +716,12 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	}
 	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
 		t.Errorf("a frozen sandbox is %s: %v", to, err)
+	}
+	end()
+	// One that was asked for doesn't give up, so a resume that hears "starting" would wait for nothing.
+	end, _ = b.quiet(asked)
+	if to, err := h.resume(waiting, first, time.Minute); to != stopped || err != nil {
+		t.Errorf("one that was told to sleep is %s: %v", to, err)
 	}
 	b.release()
 	end()
@@ -531,7 +797,7 @@ func testServer(t *testing.T) (*server, place) {
 	must(t, os.Chmod(dir, 0o711))
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
+	r, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -550,7 +816,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, owner{"installation", "chat"}, false, time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"
@@ -676,8 +942,7 @@ func TestCleaning(t *testing.T) {
 		id         string
 		drop       leftover
 	}{
-		{"nothing is old", []record{awake, asleep("a", 29, 1)}, false, "", nothing},
-		{"unused for a month", []record{awake, asleep("a", 1, 1), asleep("b", 31, 1)}, false, "b", itself},
+		{"there is room", []record{awake, asleep("a", 90, 1)}, false, "", nothing},
 		{"nearly full, so the oldest image goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 4), asleep("c", 2, 7)}, true, "c", itsImage},
 		{"no image is left, so the oldest sandbox goes", []record{awake, asleep("a", 3, 0), asleep("b", 1, 0)}, true, "a", itself},
 		{"what is awake stays", []record{awake}, true, "", nothing},
@@ -706,7 +971,7 @@ func TestCleaning(t *testing.T) {
 	}
 
 	s := testStore(t)
-	r, err := s.insert(first, owner{"installation", "chat"}, false, now, 0, 0)
+	r, err := s.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +993,7 @@ func TestPorts(t *testing.T) {
 	s, p := testServer(t)
 	seen := make(chan *http.Request, 1)
 	fakeGuest(t, p, func(call guestCall, conn net.Conn, reader *bufio.Reader) {
-		if call.Port != 3000 && call.Port != 3002 {
+		if call.Port != 3000 && call.Port != 3002 && call.Port != 3003 {
 			fmt.Fprintln(conn, `{"ok":false,"error":"not_found","message":""}`)
 			return
 		}
@@ -740,6 +1005,10 @@ func TestPorts(t *testing.T) {
 		}
 		if call.Port == 3002 {
 			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nX-Large: %s\r\nContent-Length: 0\r\n\r\n", strings.Repeat("x", 2*maxHeaders))
+			return
+		}
+		if call.Port == 3003 {
+			fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nno length\r\n")
 			return
 		}
 		seen <- request
@@ -769,6 +1038,13 @@ func TestPorts(t *testing.T) {
 	}
 	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3002/", nil); got.Code != http.StatusBadGateway {
 		t.Errorf("headers without an end are answered with %d", got.Code)
+	}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	call(s, "GET", "/v1/sandboxes/"+first+"/ports/3003/", nil)
+	if logged.Len() > 0 {
+		t.Errorf("a program in the sandbox had this logged: %s", &logged)
 	}
 }
 
@@ -881,12 +1157,144 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { return len(p), nil }
 
+// Everything that frees space begins with a change of the database.
+func TestAFullDiskCanBeEmptied(t *testing.T) {
+	// A small disk of its own (test.sh).
+	dir, err := os.MkdirTemp("/dev/shm", "cswe")
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "host.db")
+	s, err := openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	now := time.Now()
+	for _, id := range []string{first, second} {
+		_, err = s.insert(id, owner{"installation", "chat"}, now, time.Minute, time.Hour)
+		must(t, err)
+		must(t, s.setState(id, running))
+	}
+	filler, err := os.Create(filepath.Join(dir, "filler"))
+	must(t, err)
+	defer filler.Close()
+	fill := func() {
+		_, err := filler.Seek(0, io.SeekEnd)
+		must(t, err)
+		for size := 1 << 20; size >= 4096; size /= 2 {
+			for err == nil {
+				_, err = filler.Write(make([]byte, size))
+				err = errors.Join(err, filler.Sync())
+			}
+			if !errors.Is(err, syscall.ENOSPC) {
+				t.Fatal(err)
+			}
+			err = nil
+		}
+	}
+	for _, id := range []string{first, second} {
+		fill()
+		must(t, s.markDeleted(id, now))
+		must(t, s.setState(id, deleting))
+		// Its files go, and then its record.
+		end, err := filler.Seek(-1<<20, io.SeekEnd)
+		must(t, errors.Join(err, filler.Truncate(end)))
+		must(t, s.remove(id))
+	}
+	// A change of a rule empties the log, and what still writes would take any space that this gave back.
+	third := "00000000-0000-4000-8000-000000000003"
+	_, err = s.insert(third, owner{"installation", "chat"}, now, time.Minute, time.Hour)
+	must(t, err)
+	fill()
+	for range 3 {
+		must(t, s.setRules(third, rules{"api.test": {"Authorization": "planted"}}))
+		if stat, err := os.Stat(path + "-wal"); err != nil || stat.Sys().(*syscall.Stat_t).Blocks*512 < logBytes {
+			t.Fatalf("the log gave its space back: %v", err)
+		}
+		fill()
+	}
+	must(t, s.markDeleted(third, now))
+}
+
+// After a crash, a full disk has no room for a file that SQLite makes anew at every start.
+func TestTheDatabaseIsItsFileAndItsLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.db")
+	for range 2 {
+		s, err := openStore(path)
+		must(t, err)
+		_, err = s.all()
+		must(t, err)
+		if exists(path+"-shm") || !exists(path+"-wal") {
+			t.Error("it has other files")
+		}
+		must(t, s.db.Close())
+	}
+}
+
+// cutOff is a file on a disk that loses power before a sync ends. By then it has what was written further back, and not the
+// beginning.
+type cutOff struct {
+	content []byte
+	writes  func()
+	syncs   int
+}
+
+func (f *cutOff) WriteAt(p []byte, at int64) (int, error) {
+	const late = 64 << 10
+	if from := max(at, late); from < at+int64(len(p)) {
+		copy(f.content[from:], p[from-at:])
+	}
+	f.writes = func() { copy(f.content[at:], p) }
+	return len(p), nil
+}
+
+func (f *cutOff) Sync() error {
+	if f.syncs--; f.syncs < 0 {
+		return errors.New("no power")
+	}
+	f.writes()
+	return nil
+}
+
+func TestAPowerCutWhileTheLogIsEmptiedLosesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "host.db")
+	s, err := openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	_, err = s.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	newest := time.UnixMilli(0)
+	for range 40 {
+		newest = newest.Add(time.Minute)
+		_, err = s.setWorking(first, time.Now(), newest)
+		must(t, err)
+	}
+	log, err := os.ReadFile(path + "-wal")
+	must(t, err)
+	must(t, s.forget())
+	content, err := os.ReadFile(path)
+	must(t, err)
+	for syncs := range 3 {
+		file := &cutOff{content: bytes.Clone(log), syncs: syncs}
+		if err := wipe(file, int64(len(log))); (err == nil) != (syncs == 2) {
+			t.Fatalf("after %d syncs: %v", syncs, err)
+		}
+		crashed := filepath.Join(t.TempDir(), "host.db")
+		must(t, os.WriteFile(crashed, content, 0o600))
+		must(t, os.WriteFile(crashed+"-wal", file.content, 0o600))
+		after, err := openStore(crashed)
+		must(t, err)
+		if r, err := after.get(first); err != nil || !r.workingUntil.Equal(newest) {
+			t.Errorf("without power after %d syncs it has %v and not %v: %v", syncs, r.workingUntil, newest, err)
+		}
+		must(t, after.db.Close())
+	}
+}
+
 func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "host.db")
 	s, err := openStore(path)
 	must(t, err)
 	defer s.db.Close()
-	_, err = s.insert(first, owner{"installation", first}, false, time.Now(), time.Minute, time.Hour)
+	_, err = s.insert(first, owner{"installation", first}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	written := func() (times int) {
 		for _, file := range []string{path, path + "-wal"} {
@@ -904,9 +1312,43 @@ func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	if n := written(); n != 0 {
 		t.Errorf("a rule that was removed is there %d times", n)
 	}
+	// The log begins anew after a while, and what was written before stays behind what is written then.
+	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
+	for range 20 {
+		_, err = s.newImage(first)
+		must(t, err)
+	}
+	must(t, s.checkpoint())
+	before, err := os.Stat(path + "-wal")
+	must(t, err)
+	_, err = s.newImage(first)
+	must(t, err)
+	if after, err := os.Stat(path + "-wal"); err != nil || after.Size() != before.Size() || written() < 20 {
+		t.Fatalf("the log didn't begin anew: %v", err)
+	}
+	must(t, s.setRules(first, rules{}))
+	if n := written(); n != 0 {
+		t.Errorf("a rule from before the log began anew is there %d times", n)
+	}
 	must(t, s.setRules(first, rules{"api.test": {"Authorization": "planted"}}))
 	must(t, s.remove(first))
 	if n := written(); n != 0 {
 		t.Errorf("a rule of a deleted sandbox is there %d times", n)
+	}
+
+	// What is written after the log was emptied is found after a crash, which leaves the files as they are.
+	_, err = s.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
+	must(t, err)
+	crashed := filepath.Join(t.TempDir(), "host.db")
+	for _, end := range []string{"", "-wal"} {
+		content, err := os.ReadFile(path + end)
+		must(t, err)
+		must(t, os.WriteFile(crashed+end, content, 0o600))
+	}
+	after, err := openStore(crashed)
+	must(t, err)
+	defer after.db.Close()
+	if r, err := after.get(second); err != nil || r.state != creating {
+		t.Errorf("after a crash it is %q: %v", r.state, err)
 	}
 }

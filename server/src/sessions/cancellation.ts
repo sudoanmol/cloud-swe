@@ -7,7 +7,7 @@ import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
 import { asRead, isPersons } from '../harness/said.ts';
 import { CancelOperation } from '../harness/session-store.ts';
-import { closeTask, subagents, takeFrom, taskEnded, worktreeOf } from '../harness/threads.ts';
+import { closeTask, isTaskedSince, subagents, takeFrom, taskEnded, worktreeOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
@@ -103,10 +103,11 @@ export function admitCancellation(
 
 /**
  * Stops the subagents that are at work on a task of the session's, and takes back the reports it hasn't read. Only those
- * made since `since`, if it is given. Returns the ones it hears no more of. Called inside a transaction.
+ * whose task it gave them since `since`, if that is given. Returns the ones it hears no more of. Called inside a transaction.
  */
 export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'threads'>, since?: string): string[] {
-  return subagents(store.db, store.id, since).flatMap((child) => {
+  return subagents(store.db, store.id).flatMap((child) => {
+    if (since !== undefined && !isTaskedSince(store.db, child, since)) return [];
     if (child.owesReport) threads.stop(child.id);
 
     // One the person talks to directly goes on.

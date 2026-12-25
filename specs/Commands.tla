@@ -13,7 +13,7 @@
     EndIsFinal     an ended record never changes
 
   Code it stands for:
-    server/src/commands/run.ts         prepare, dispatch and the tool call's poll
+    server/src/commands/run.ts         start, sandboxOf and the tool call's poll
     server/src/commands/state.ts       the record, transition, judge
     server/src/commands/records.ts     readProgress, look, reconcileCommand, moveCommand
     server/src/commands/interrupt.ts   interruptCommands, for a cancel or the reconciler
@@ -43,7 +43,8 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-24. A silent verdict on a command nobody asked to stop
+  Last confirmed against the code on 2026-12-25. A call that runs again after a restart may have to wait until its
+  sandbox can be reached, which is a ToolRead that comes late. A silent verdict on a command nobody asked to stop
   is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
   time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
@@ -51,6 +52,8 @@
   script's: that call's result ends both (answers in harness/entries.ts), and after a restart the script isn't run
   again, which is a call that ends without having read its command.
   Hearing that a command ended only brings the next ToolRead forward: the progress file still says how it ended.
+  The keep-alive reads the records too, to wait for room only for a command that a call waits for, or that is to
+  wake the agent.
 *)
 EXTENDS Naturals
 

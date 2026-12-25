@@ -2,6 +2,8 @@
 Description=DNS for sandboxes
 Requires=cswe-firewall.service
 After=network.target cswe-firewall.service
+# Never give up: without it no sandbox finds a host.
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/opt/cswe/current/deploy/dnsmasq.conf

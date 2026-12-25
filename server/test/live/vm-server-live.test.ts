@@ -400,8 +400,8 @@ test(
     assert.notEqual(child.workspace.id, it.sandboxId);
     assert.equal(
       await it.sh('cat node_modules/package; ls; git status --short', child.id),
-      'installed\nnode_modules\nuntracked',
-      'its files came along, and what was not committed is a commit there',
+      'installed\nnode_modules',
+      'ignored files came along, and what was not committed did not',
     );
     const branch = await it.sh('git branch --show-current', child.id);
     assert.match(branch, /^subagent\/fix-it-/);
@@ -419,8 +419,9 @@ test(
     assert.deepEqual(await it.sandboxes(), before);
     assert.equal(other.workspace.id, it.sandboxId);
     // Its commands start in the worktree.
-    const { output } = await it.use('bash', { command: 'cat node_modules/package untracked' }, other.id);
-    assert.equal(output, 'installed\ndraft\n');
+    const { output } = await it.use('bash', { command: 'cat node_modules/package; ls' }, other.id);
+    assert.equal(output, 'installed\nnode_modules\n');
+    assert.equal(await it.sh('cat untracked'), 'draft');
   },
 );
 
@@ -452,7 +453,7 @@ test(
     const child = await it.delegate('Fix it', 'worktree');
     assert.equal(child.workspace.id, it.sandboxId);
     const use = async (command: string) => (await it.use('bash', { command }, child.id)).output;
-    assert.equal(await use('cat node_modules/package untracked; git status --short'), 'installed\ndraft\n');
+    assert.equal(await use('cat node_modules/package; ls; git status --short'), 'installed\nnode_modules\n');
     await pause(it.sandboxId);
     assert.equal(await use('echo changed > untracked; git branch --show-current | cut -d- -f1'), 'subagent/fix\n');
     assert.equal(await it.sh('cat untracked; git status --short'), 'draft\n?? untracked');
