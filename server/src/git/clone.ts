@@ -42,44 +42,62 @@ function coAuthorHook(identity: GitIdentity): string {
 }
 
 /**
+ * A shell function that gives the checkout in a folder its settings. Nothing in them names that folder, so they still
+ * hold once it is moved. The hook keeps the co-author credit on every commit, whatever command the agent commits with. It
+ * is also registered as a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves
+ * `core.hooksPath`; when both run, `addIfDifferent` adds the line once.
+ */
+const settings = (identity: GitIdentity | undefined) => [
+  // Git fails at once while another command writes the settings, such as the agent's own. The last try says what is wrong.
+  'set_config() {',
+  '  for _ in $(seq 50); do git config "$@" 2>/dev/null && return; sleep 0.1; done',
+  '  git config "$@"',
+  '}',
+  'settings() (',
+  '  cd "./$1"',
+  `  set_config user.name ${quote(BOT_NAME)}`,
+  `  set_config user.email ${quote(BOT_EMAIL)}`,
+  ...(identity
+    ? [
+        '  mkdir -p .git/hooks',
+        `  printf '%s\n' ${quote(coAuthorHook(identity))} > .git/hooks/prepare-commit-msg`,
+        '  chmod +x .git/hooks/prepare-commit-msg',
+        `  set_config ${CO_AUTHOR_HOOK}.event prepare-commit-msg`,
+        // Resolved at commit time: `--git-path` would follow core.hooksPath.
+        `  set_config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
+      ]
+    : []),
+  ')',
+];
+
+/**
  * Everything is single-quoted and inputs are already validated by the protocol schemas. Git needs no credentials set up:
  * the sandbox's provider adds the GitHub App's token to every request to github.com (environments/sync.ts).
  * Cloning is skipped when the checkout exists, so a replay or a retry is harmless; a clone that is still running or was
  * killed leaves no checkout.
- * The hook keeps the co-author credit on every commit, whatever command the agent commits with. It is also registered as
- * a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves `core.hooksPath`; when both run,
- * `addIfDifferent` adds the line once.
  */
 export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitIdentity; start?: Start }): string {
   const path = quote(input.path);
   // With a commit to begin at, the branch says nothing, and GitHub may not have it any more.
   const branch = start ? undefined : input.branch;
-  const hooks = `${input.path}/.git/hooks`;
 
   return [
     'set -e',
+    ...settings(input.identity),
+    'staging=',
     `if [ ! -d ${path}/.git ]; then`,
-    // Cloned beside the checkout and moved into place whole, so a clone still running never looks done.
+    // Cloned beside the checkout and moved into place whole, with its settings: from then on others use it.
     `  mkdir -p -- "$(dirname -- ${path})"`,
     `  staging=$(mktemp -d ${quote(input.path + '.cloning.')}XXXXXX)`,
     `  trap 'rm -rf "$staging"' EXIT`,
     `  GIT_TERMINAL_PROMPT=0 git clone${branch ? ' --branch ' + quote(branch) : ''} -- ${quote(input.url)} "$staging"`,
     ...(start ? onBranch(start) : []),
+    '  settings "$staging"',
     // Another chat in the sandbox may have cloned it meanwhile.
     `  [ -d ${path}/.git ] || mv -T "$staging" ${path} || [ -d ${path}/.git ]`,
     'fi',
-    `git -C ${path} config user.name ${quote(BOT_NAME)}`,
-    `git -C ${path} config user.email ${quote(BOT_EMAIL)}`,
-    ...(input.identity
-      ? [
-          `mkdir -p ${quote(hooks)}`,
-          `printf '%s\n' ${quote(coAuthorHook(input.identity))} > ${quote(`${hooks}/prepare-commit-msg`)}`,
-          `chmod +x ${quote(`${hooks}/prepare-commit-msg`)}`,
-          `git -C ${path} config ${CO_AUTHOR_HOOK}.event prepare-commit-msg`,
-          // Resolved at commit time: the checkout path is relative, and `--git-path` would follow core.hooksPath.
-          `git -C ${path} config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
-        ]
-      : []),
+    // The checkout was there already, or somebody else's came first.
+    `if [ -z "$staging" ] || [ -d "$staging" ]; then settings ${path}; fi`,
     // Also when an earlier run made the clone, whose words nobody read.
     ...(start
       ? [
