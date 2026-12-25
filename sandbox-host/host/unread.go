@@ -15,6 +15,8 @@ import (
 // with it, and the library drops what comes for one that isn't open.
 type unread struct {
 	most int64
+	// How many uses one tunnel may have.
+	uses int
 
 	mu  sync.Mutex
 	all int64
@@ -70,10 +72,15 @@ func (u *unread) add(in *incoming, n int) {
 			worst = one
 		}
 	}
-	u.all -= u.by[worst].bytes
-	delete(u.by, worst)
-	worst.tooMuch.Store(true)
-	worst.Close()
+	u.cut(worst)
+}
+
+// cut ends a tunnel that holds too much. The caller holds the lock.
+func (u *unread) cut(in *incoming) {
+	u.all -= u.by[in].bytes
+	delete(u.by, in)
+	in.tooMuch.Store(true)
+	in.Close()
 }
 
 func (in *incoming) Read(p []byte) (int, error) {
@@ -106,6 +113,9 @@ func (in *incoming) use(n int) {
 	if h.uses == 0 {
 		u.all -= h.bytes
 		h.bytes = 0
+	}
+	if h.uses > u.uses {
+		u.cut(in)
 	}
 }
 

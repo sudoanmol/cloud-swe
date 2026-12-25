@@ -664,7 +664,7 @@ func TestWhatTunnelsLeaveUnread(t *testing.T) {
 	if told(two) != 1 {
 		t.Error("the other sandbox's tunnel was cut too")
 	}
-	if !strings.Contains(b.log.String(), errUnread.Error()) {
+	if !strings.Contains(b.log.String(), errTooMuch.Error()) {
 		t.Error("the log doesn't say why")
 	}
 
@@ -683,6 +683,20 @@ func TestAConnectionThatEndedTakesWrites(t *testing.T) {
 	if _, err := in.Read(make([]byte, 1)); err == nil {
 		t.Error("the connection goes on")
 	}
+}
+
+func TestATunnelWithTooManyChannelsIsCut(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	b.tunnels.unread.uses = 3 * 20
+	m := b.mustOpen("one", keyed("first"))
+	// Never closed by the sandbox, and by this side when its caller has gone.
+	for range 25 {
+		ctx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		b.tunnels.routes.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/v1/sandboxes/one/directory", strings.NewReader(`{"path":"/a"}`)))
+		stop()
+		_, _ = m.dial()
+	}
+	eventually(t, "the tunnel is cut and comes back", func() bool { _, times := m.lastTold(); return times == 2 })
 }
 
 func TestRulesChangeWhileATunnelIsUp(t *testing.T) {

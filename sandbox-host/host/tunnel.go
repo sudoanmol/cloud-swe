@@ -68,7 +68,7 @@ var (
 	errHostKey  = errors.New("another host key")
 	errSetup    = errors.New("not set up")
 	errLost     = errors.New("connection lost")
-	errUnread   = errors.New("sent too much that nobody read")
+	errTooMuch  = errors.New("left too much open or unread")
 	errStuck    = errors.New("connection doesn't end")
 )
 
@@ -171,7 +171,7 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		select {
 		case <-broken:
 			if in.tooMuch.Load() {
-				err = errUnread
+				err = errTooMuch
 			}
 		case <-time.After(10 * time.Second):
 			// What it holds stays, so there is no next try before somebody asks for the sandbox.
@@ -378,6 +378,7 @@ func (s *tunnels) receive(id string, in *incoming, offered <-chan ssh.NewChannel
 		in.use(3)
 		channel, requests, err := one.Accept()
 		if err != nil {
+			in.use(-3)
 			continue
 		}
 		open.Add(1)
