@@ -46,6 +46,9 @@ install -d -m 700 /etc/cswe /etc/cswe/firewall.d
 
 cat >/etc/sysctl.d/60-cswe.conf <<'CONF'
 net.ipv4.ip_forward = 1
+# Linux announces a new device's address a moment before it can be used. dnsmasq sometimes tried in between, and never
+# again, so that sandbox had no DNS.
+net.ipv4.ip_nonlocal_bind = 1
 vm.swappiness = 10
 # A sandbox can write 8 GB as it goes to sleep. Left to pile up in memory, that kept the others' small writes waiting for
 # 40 seconds.
