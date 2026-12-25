@@ -23,6 +23,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 - **The far end of a tunnel is the sandbox.** Which sandbox a connection comes from is the tunnel it came through, never what it says. Nothing is done over a tunnel before its host key is the one that the provider's API gave. The sandbox may open one kind of channel, a connection to a host with a rule, and what it says is in no log.
 - **What the proxy holds has a total.** All sandboxes share its memory, so whatever it keeps for one counts toward `most` and `mostAll` (`host/rules.go`), or their pair for tunnels (`host/tunnels.go`). What waits in the SSH library counts in `host/unread.go`, so read a channel only through `reader` there, to its end, and say when it is used (`use`). A buffer of Go's HTTP code that grows needs a size in `host/proxy.go`.
 - **Every path to a VM's start has a way out:** the error, the delete, the crash (`recover.go`) and the shutdown.
+- **The sandboxes never get the server's last memory:** a limit for all of them together (`cswe.slice` in `deploy/install.sh`). What makes room (`host/room.go`) begins above it, so change the two together.
 - **Set none of huge pages, KSM or resizable memory** for a VM, and shared memory only until its first sleep (`toWake`). Otherwise every sleep writes all of its memory.
 - **Not on somebody's sandboxes:** `torture.py` and `bun run test --vm` belong on a test server.
 
@@ -32,7 +33,7 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                      |
 | `sudo sandbox-host/test/up.sh <cswe-exec>`                | Which connections go into a tunnel. On a machine that is thrown away: it changes the firewall. CI runs it                                          |
-| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings and the reboot script, in a container                                                             |
+| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings, the reboot script and which disk is refused, in a container                                      |
 | `bun run verify`                                          | The model, with the others                                                                                                                         |
 | `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH |
 | `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                  |
@@ -53,6 +54,7 @@ After a change to sleep, wake or memory, run the crashes and the memory cases, n
 - A VM's in-VM swapfile (`image/files/cswe-swap`) is invisible to the host: `PAGE_REPORTING` hands its pages back through the balloon, so the host's `memory.stat` never shows them. To log how much a sandbox has swapped, read it from the guest's `sync` or `reclaim` answer (`Swap`), not from the cgroup.
 - `memory.reclaim` in a VM frees as much as it is asked for: when some of the file cache is locked or in use, it swaps out programs for the rest. So `vm.swappiness` is 0 while it runs (`reclaim` in `guest/src/serve/system.rs`).
 - The network restarts for a moment when Ubuntu updates it, and Tailscale then closes its connections.
+- Never put the data on a loop device: with sandboxes swapping on one, a server with 2.9 GB available and 12.8 GB of swap free stood still for good. The kernel's `kthreadd` waited for a swap write, and a loop device has no thread in reserve to do it (no `WQ_MEM_RECLAIM`), as dm-crypt has.
 - Put no `MemoryMax` on `cswe-host`: the memory images it reads for the next wake count as its own.
 - A large download through the proxy is as fast as its window allows: at 100 ms to the far server, 4 MB gave 32 MB/s, as without the proxy, and 256 KB gave 2.6. So the first 16 of a sandbox have 4 MB, and the rest 256 KB.
 - An SSH channel has no deadlines, and its `Close` waits for the other side. Go's HTTP code needs both, so channels go through a pipe (`piped` in `host/tunnel.go`). The library also holds up to 2 MB of each channel that nobody reads, whatever window we ask for, and 100 MB when it comes in single bytes.
