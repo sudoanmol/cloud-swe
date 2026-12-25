@@ -7,7 +7,6 @@ import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
-import { placeBundle } from './handover.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
@@ -15,12 +14,17 @@ const BOT_EMAIL = '332717987+cloud-swe[bot]@users.noreply.github.com';
 
 type CloneTarget = { url: string; path: string; branch?: string };
 
-/** Where a subagent's clone begins, and the file with what GitHub doesn't have of it. */
-type Start = Pick<NonNullable<StoredRepo['start']>, 'branch' | 'commit'> & { bundle?: string };
+type Start = NonNullable<StoredRepo['start']>;
 
-const onBranch = ({ branch, commit = 'HEAD', bundle }: Start) => [
-  ...(bundle ? [`  git -C "$staging" fetch -q ${quote(bundle)} HEAD`] : []),
-  `  git -C "$staging" checkout -q --no-track -B ${quote(branch)} ${quote(commit)}`,
+const hasCommit = (clone: string, { commit }: Start) =>
+  `git -C ${clone} cat-file -e ${quote(`${commit}^{commit}`)} 2>/dev/null`;
+
+/** Puts a clone that replaces a lost one on the subagent's branch: where it began, or else on GitHub's default branch. */
+const onBranch = (start: Start) => [
+  // GitHub gives a commit by its ID for a while after its branch is gone.
+  `  ${hasCommit('"$staging"', start)} || git -C "$staging" fetch -q origin ${quote(start.commit)} 2>/dev/null || true`,
+  `  ! ${hasCommit('"$staging"', start)} || began=${quote(start.commit)}`,
+  `  git -C "$staging" checkout -q --no-track -B ${quote(start.branch)} "\${began:-HEAD}"`,
 ];
 
 const CO_AUTHOR_HOOK = 'hook.cloud-swe-co-author';
@@ -46,7 +50,7 @@ function coAuthorHook(identity: GitIdentity): string {
 export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitIdentity; start?: Start }): string {
   const path = quote(input.path);
   // With a commit to begin at, the branch says nothing, and GitHub may not have it any more.
-  const branch = start?.commit ? undefined : input.branch;
+  const branch = start ? undefined : input.branch;
   const hooks = `${input.path}/.git/hooks`;
 
   return [
@@ -73,14 +77,19 @@ export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitI
           `git -C ${path} config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
         ]
       : []),
+    // Also when an earlier run made the clone, whose words nobody read.
+    ...(start
+      ? [
+          `${hasCommit(path, start)} || echo ${quote(`The commit this work began at, ${start.commit}, isn't at GitHub, so this is its default branch.`)}`,
+        ]
+      : []),
   ].join('\n');
 }
 
 /** The clone command and the directory it runs in. */
 export async function prepareClone(host: ToolHost, sandbox: Sandbox, target: CloneTarget) {
   const root = await sandbox.root();
-  const given = host.store.repos().repos.find(({ url }) => url === target.url)?.start;
-  const start = given && { ...given, bundle: await placeBundle(host.store, sandbox) };
+  const start = host.store.repos().repos.find(({ url }) => url === target.url)?.start;
 
   return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity(), start }) };
 }
@@ -100,8 +109,8 @@ function directory(repo: Repo): string {
  * The inventory of a session created with a repository. It is the agent's context, not an authorization, and is written
  * with the session, so the session never exists without its repository.
  */
-export const initialRepos = (repo: Repo | undefined, start?: StoredRepo['start']): StoredRepos =>
-  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo), start }] } : { baseUrl: null, repos: [] };
+export const initialRepos = (repo: Repo | undefined): StoredRepos =>
+  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo) }] } : { baseUrl: null, repos: [] };
 
 /**
  * The clone in a chat's new sandbox, started before any tool gets that sandbox, and once it has the GitHub App's token,

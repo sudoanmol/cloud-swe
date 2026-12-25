@@ -587,18 +587,21 @@ test('a copy is found again when the server died before its chat was written', a
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
   let isDying = true;
-  let isPacked = false;
+  let isSetUp = false;
 
-  rig.setIntercept((request) => {
-    const isBundle = decodeURIComponent(request.search).includes('packed-');
-    if (!isDying || (!isBundle && request.method !== 'DELETE')) return vm.intercept(request);
-    isPacked ||= isBundle;
-
+  rig.setIntercept(async (request) => {
+    // The script that puts the clone on the subagent's branch.
+    const isSettingUp = request.body.includes('refs/cloud-swe/copied');
+    if (!isDying || (!isSettingUp && request.method !== 'DELETE')) return vm.intercept(request);
     // Nothing tidies up after a server that is killed.
-    return isBundle ? new Promise(() => {}) : new Response('from a proxy', { status: 502 });
+    if (!isSettingUp) return new Response('from a proxy', { status: 502 });
+    await vm.intercept(request);
+    isSetUp = true;
+
+    return new Promise(() => {});
   });
   await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
-  await waitFor(() => isPacked, Boolean);
+  await waitFor(() => isSetUp, Boolean);
 
   await rig.restart(async () => {
     isDying = false;
@@ -687,13 +690,6 @@ const NONE = {
     ({ shell, sandbox }) =>
       shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied').then(() => undefined),
   ],
-  'what GitHub does not have is too large': [
-    /because no sandbox of its own could be started: The commits in hello [^]* too much to hand over\./,
-    ({ shell, sandbox }) =>
-      shell(sandbox, 'head -c 68000000 /dev/urandom > large && git add -A && git commit -qm large').then(
-        () => undefined,
-      ),
-  ],
 } satisfies Record<
   string,
   [
@@ -721,10 +717,8 @@ for (const [cause, [told, arrange]] of Object.entries(NONE)) {
     assert.equal(child.workspace.id, sandbox);
     assert.equal((await rig.list()).sessions.length, 2);
     const { path } = rig.store(child.id).requireSession().worktree ?? {};
-    const isLarge = cause.includes('large');
-    if (!isLarge) assert.match(rig.lastOutput(), LEFT_OUT);
-    const begins = `cd ../${path} && ${isLarge ? 'git status --porcelain; cat node_modules/package' : BEGINS}`;
-    assert.equal(await shell(sandbox, begins), isLarge ? 'installed' : BEGUN);
+    assert.match(rig.lastOutput(), LEFT_OUT);
+    assert.equal(await shell(sandbox, `cd ../${path} && ${BEGINS}`), BEGUN);
     assert.equal(await whole(), before);
   });
 }

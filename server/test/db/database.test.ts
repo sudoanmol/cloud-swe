@@ -72,7 +72,7 @@ test('a database of an earlier layout is refused and left as it is, however litt
     const path = join(folder, 'state.db');
     const db = new StateDb(path, KEY);
     storedSession(fakeSession(), db);
-    db.sql.run('DROP TABLE handed_over');
+    db.sql.run('DROP TABLE thread_deliveries');
     db.close();
     assert.throws(() => new StateDb(path, KEY), /older server/);
 

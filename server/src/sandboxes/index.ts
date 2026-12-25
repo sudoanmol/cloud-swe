@@ -82,9 +82,6 @@ export const listSandboxes = (
     ),
   );
 
-/** Whether a sandbox at this provider can be made from another one's files. */
-export const canCopy = (provider: WorkspaceProvider) => PROVIDERS[provider].copy !== undefined;
-
 /** Whether the provider has starts left for what no person asked for. */
 export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
 
@@ -95,19 +92,13 @@ export const copyWorkspace = (
   request: Omit<CopyRequest, 'from'>,
   stopped: AbortSignal,
 ) =>
-  call({ provider: from.provider, id: request.to, sessionId: request.chat }, '2 minutes', (provider, signal) => {
-    if (!provider.copy) throw new WorkspaceError('refused');
-
-    return provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped]));
-  });
+  call({ provider: from.provider, id: request.to, sessionId: request.chat }, '2 minutes', (provider, signal) =>
+    provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
+  );
 
 /** Deletes the copy that was made for a workspace, if there is one. */
 export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pick<WorkspaceEntry, 'id'>) =>
-  call(copy, '30 seconds', (provider, signal) => {
-    if (!provider.deleteCopy) throw new WorkspaceError('refused');
-
-    return provider.deleteCopy(env, copy.id, signal);
-  });
+  call(copy, '30 seconds', (provider, signal) => provider.deleteCopy(env, copy.id, signal));
 
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));

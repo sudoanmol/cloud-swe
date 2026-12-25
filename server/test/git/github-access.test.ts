@@ -184,6 +184,7 @@ test("a subagent with a sandbox of its own reads what its parent does on GitHub,
   await api('/v1/environments/dev/variables/GITHUB_TOKEN', 'PUT', { value: 'the-users-own' });
 
   const session = await createSession(api, 'https://github.com/octo/hello', 'dev');
+  await waitFor(() => sandboxFile(session.workspace.id, 'hello/README'));
   await send(api, session.id, 'Ask a subagent');
   await settled(api, session.id);
 

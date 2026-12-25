@@ -72,7 +72,6 @@ export class Sessions implements Threads {
     const above = this.controller(parent);
 
     const made = await createSubagent(this.deps, parent, task, {
-      packBase: () => above.packBase(task.asking.signal),
       makeWorktree: () => above.makeWorktree(task),
       dropWorktree: (worktree) => above.dropWorktree(worktree),
     });

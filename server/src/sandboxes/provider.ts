@@ -134,12 +134,11 @@ export interface Provider {
   hasSpareStart?: () => boolean;
   /**
    * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there, and returns
-   * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`. Missing where the
-   * service can't copy.
+   * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`.
    */
-  copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
+  copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
   /** Deletes what a copy made for this workspace, if it made one, however far it came. */
-  deleteCopy?(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
+  deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
 }
 
 export const fileLimit = (maxBytes = MAX_FILE_BYTES) => Math.min(maxBytes, MAX_TRANSFER_BYTES);

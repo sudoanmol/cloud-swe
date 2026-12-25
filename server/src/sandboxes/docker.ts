@@ -153,8 +153,19 @@ export const docker: Provider = {
   async sleep(env, sandboxId, signal) {
     await workspaceState(env, 'POST', sandboxId, signal, '/stop');
   },
-  async delete(env, sandboxId, signal) {
-    await workspaceState(env, 'DELETE', sandboxId, signal);
-  },
+  delete: remove,
   open,
+  async copy(env, { from, to, installationId }, signal) {
+    await workspaceState(env, 'PUT', to, signal, '', { installationId });
+    const { exitCode } = await open(env, to).exec(`cp -a ../${from}/. .`, 60_000);
+
+    if (exitCode !== 0) throw new WorkspaceError('unavailable');
+
+    return to;
+  },
+  deleteCopy: remove,
 };
+
+async function remove(env: ProviderKeys, sandboxId: string, signal: AbortSignal) {
+  await workspaceState(env, 'DELETE', sandboxId, signal);
+}

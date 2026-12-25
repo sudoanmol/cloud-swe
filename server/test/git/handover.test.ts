@@ -123,20 +123,36 @@ test("a subagent starts from its parent's last commit, and its own commits come 
   assert.equal(await shell('ls -A ../.cloud-swe | grep -c bundle || true'), '0');
 });
 
-test('a subagent that lost its sandbox clones the same commit again, also when GitHub lost its branch', async () => {
+test('a subagent that lost its sandbox clones its commit again when GitHub has it, and is told when it has not', async () => {
   await using rig = await onRepository();
   const start = await rig.shell(
     `git switch -qc cloud-swe/open && ${commit('local')} && git push -q origin cloud-swe/open`,
   );
-  const { child, sandbox } = await rig.delegate('Look');
+  const pushed = await rig.delegate('Pushed');
   await rig.shell('git push -q https://github.com/octo/hello :cloud-swe/open');
+  const unpushed = await rig.shell(commit('unpushed'));
+  const local = await rig.delegate('Local');
 
-  assert.equal((await sandboxFetch(sandbox, '', { method: 'DELETE' })).status, 200);
-  const cloned = await rig.server.agent(child, 'git_clone', { url: REPO });
-  assert.equal(cloned?.isError, false, cloned?.output);
-  const { workspace } = await getSession(rig.server.api, child);
-  assert.notEqual(workspace.id, sandbox);
-  assert.equal(await rig.shellIn(workspace.id)('git rev-parse HEAD'), start);
+  const cloneAgain = async ({ child, sandbox }: typeof pushed) => {
+    assert.equal((await sandboxFetch(sandbox, '', { method: 'DELETE' })).status, 200);
+    const cloned = await rig.server.agent(child, 'git_clone', { url: REPO });
+    assert.equal(cloned?.isError, false, cloned?.output);
+    const { workspace } = await getSession(rig.server.api, child);
+    assert.notEqual(workspace.id, sandbox);
+    const at = await rig.shellIn(workspace.id)('git branch --show-current && git rev-parse HEAD origin/HEAD');
+
+    return { said: cloned.output, at: at.split('\n') };
+  };
+
+  // GitHub still gives a commit by its ID when the branch is gone.
+  const same = await cloneAgain(pushed);
+  assert.deepEqual(same.at.slice(0, 2), [`subagent/pushed-${branchSuffix(pushed.child)}`, start]);
+  assert.doesNotMatch(same.said, /isn't at GitHub/);
+
+  const other = await cloneAgain(local);
+  assert.equal(other.at[0], `subagent/local-${branchSuffix(local.child)}`);
+  assert.equal(other.at[1], other.at[2]);
+  assert.match(other.said, new RegExp(`${unpushed}, isn't at GitHub, so this is its default branch`));
 });
 
 test("a subagent's commits come back also when its parent lost the one it began at", async () => {
@@ -167,9 +183,9 @@ test('only the chat above a subagent gets its commits', async () => {
 
 test('commits too large to hand over are refused', async () => {
   await using rig = await onRepository();
-  await rig.shell(`head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null`);
-  const task = { title: 'Large', task: 'Look', isolation: 'sandbox', wait: true };
-  const tooLarge = await rig.server.agent(rig.id, 'delegate_task', task);
+  const { child, shell: inChild } = await rig.delegate('Look');
+  await inChild('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  const tooLarge = await rig.pull(child);
   assert.equal(tooLarge?.isError, true);
   assert.match(tooLarge.output, /more than 64 MiB, too much to hand over/);
 });

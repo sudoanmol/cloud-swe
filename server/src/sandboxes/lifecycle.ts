@@ -7,7 +7,6 @@ import { failure, logEvent, logFault, renderMessage, type Result, success } from
 import { tracedWake } from '../telemetry.ts';
 import { isShortage, madeNothing, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
-  canCopy,
   copyWorkspace,
   deleteCopy,
   hasSpareStart,
@@ -258,16 +257,8 @@ export class Workspaces {
   }
 
   /** Why the provider may not be asked for a start now. The last starts are kept for what a person asks for. */
-  private blocked(
-    { id, provider }: { id?: string; provider: WorkspaceProvider },
-    isSpare: boolean,
-  ): Blocked | undefined {
+  private blocked({ id, provider }: Pick<WorkspaceEntry, 'id' | 'provider'>, isSpare: boolean): Blocked | undefined {
     return this.rooms[provider].blocked(id) ?? (isSpare && !hasSpareStart(provider) ? 'no_starts' : undefined);
-  }
-
-  /** Why no new sandbox could be started now for what no person asked for, as far as anybody here knows. */
-  shortage(): Blocked | undefined {
-    return this.blocked({ provider: this.env.WORKSPACE_BACKEND }, true);
   }
 
   private flight(id: string) {
@@ -416,8 +407,7 @@ export class Workspaces {
     try {
       return { ok: true, value: await work(openSandbox(this.env, entry)) };
     } finally {
-      // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it. The idle TTL is
-      // never shorter than a run's own deadline in practice: both are three keep-alive intervals up to ten minutes.
+      // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it.
       await renewWorkspace(this.env, entry, this.ttls(entry.provider)[after]);
     }
   }
@@ -543,13 +533,6 @@ export class Workspaces {
     });
   }
 
-  /** Where a sandbox made from this one's files would be. Undefined when none can be. */
-  copiesAt(workspaceId: string): WorkspaceProvider | undefined {
-    const entry = readWorkspace(this.db, workspaceId);
-
-    return entry && canCopy(entry.provider) ? entry.provider : undefined;
-  }
-
   /**
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
@@ -652,14 +635,13 @@ export class Workspaces {
   }
 
   /**
-   * One keep-alive step. `active` pushes the auto-stop deadline out and counts as activity. `finished` shortens it
-   * to the idle TTL so the sandbox stops soon after the run, and `spent` to the shorter one of a
-   * sandbox that probably nobody needs again.
+   * One keep-alive step. `active` pushes the auto-stop deadline out and counts as activity. `finished` sets it to the
+   * idle TTL, and `spent` to the shorter one of a sandbox that probably nobody needs again.
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * A sandbox can stop even mid-run, so an active run then resumes it instead of renewing it. When the provider can't
    * start it, this waits in line like a tool call, while `isNeeded`; one that waited for too long gets a new place with
-   * the next tick. A first sandbox without a row reads `starting`: it has its own deadline once it
-   * is made, and a tick never tries again to make one.
+   * the next tick. A first sandbox without a row reads `starting`: it has its own deadline once it is made, and a tick
+   * never tries again to make one.
    */
   async keepAlive(
     sessionId: string,
