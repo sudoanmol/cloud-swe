@@ -20,6 +20,9 @@ const env = z
   // A line left blank counts as none, as in the server's own settings.
   .parse(Object.fromEntries(Object.entries(process.env).filter(([, value]) => value)));
 
+// Boat says that a save can take minutes. Ours took less than one.
+const SAVE_MS = 10 * 60_000;
+
 const Ran = z.object({ exitCode: z.number().nullable(), stdout: z.string(), stderr: z.string() });
 const Saved = z.object({
   snapshot: z.object({ status: z.enum(['saving', 'ready', 'failed']), sourceSandboxId: z.string() }),
@@ -94,7 +97,8 @@ try {
   await ask(env, 'POST', '/saved-snapshots', limit, { sandboxId: id, name: env.BOAT_SNAPSHOT });
   let status = 'saving';
 
-  while (status === 'saving') {
+  // After a save that failed, the name may stand for the last good one again, and never for this one.
+  for (const end = Date.now() + SAVE_MS; status === 'saving' && Date.now() < end;) {
     await setTimeout(2000, undefined, { signal: limit });
     const { snapshot } = Saved.parse(await ask(env, 'GET', `/saved-snapshots/${env.BOAT_SNAPSHOT}`, limit));
     // Until the save begins, the name may still be the last one's.

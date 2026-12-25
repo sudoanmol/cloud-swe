@@ -224,6 +224,29 @@ test("a caller in a hurry ends nobody else's wait for a tunnel, nor the search f
   assert.deepEqual(box.inboundAllow, ['192.0.2.77']);
 });
 
+test('a start that still goes on when its sandbox sleeps does not stand in for the check at the next wake', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  await rig.run(id, 'go', rig.bash('true'));
+  const box = double.of(workspace.id);
+  assert.ok(box);
+  double.tunnels.clear();
+  double.connectMs = 300;
+  await assert.rejects(boat.open({ ...double.settings, ...NO_KEYS }, box.id).info('.', AbortSignal.timeout(100)), {
+    name: 'TimeoutError',
+  });
+
+  const sent = double.commands.length;
+  double.sleep(workspace.id);
+  double.logins = true;
+  await rig.accepted(await rig.send(id, 'again', undefined, rig.bash('touch ran')));
+  await rig.settled(id);
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.equal(double.commands.length, sent);
+  assert.equal(double.of(workspace.id), undefined);
+});
+
 test('a key deleted in Settings reaches a sandbox that sleeps when it wakes', async () => {
   await using server = await atBoat();
   const { rig, double } = server;

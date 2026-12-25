@@ -152,9 +152,9 @@ async function findRoot(api: SandboxApi): Promise<string> {
 /** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(
   env: ProviderKeys,
-  { id, provider, sandboxId }: Pick<WorkspaceEntry, 'id' | 'provider' | 'sandboxId'>,
+  { id, provider, sandboxId, sessionId }: Made & Pick<WorkspaceEntry, 'id'>,
 ): Sandbox {
-  const api = PROVIDERS[provider].open(env, sandboxId);
+  const api = PROVIDERS[provider].open(env, sandboxId, sessionId);
 
   return {
     ...api,
