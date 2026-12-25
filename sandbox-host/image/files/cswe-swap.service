@@ -1,0 +1,14 @@
+[Unit]
+Description=A swapfile inside the sandbox, so a burst of memory slows it instead of killing a program
+DefaultDependencies=no
+After=local-fs.target
+Before=cswe-exec.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/cswe-swap
+
+[Install]
+WantedBy=sysinit.target

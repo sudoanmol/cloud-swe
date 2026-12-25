@@ -258,8 +258,11 @@ fn handle(
         }
         Request::Sync => {
             system::sync();
-            let (used, _) = system::memory()?;
-            send(stream, &json!({ "ok": true, "use": used.to_string() }));
+            let (used, _, swap) = system::memory()?;
+            send(
+                stream,
+                &json!({ "ok": true, "use": used.to_string(), "swap": swap.to_string() }),
+            );
         }
         Request::Reclaim => send(stream, &system::reclaim()?),
         Request::Freeze => {

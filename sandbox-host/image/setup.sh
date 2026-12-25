@@ -93,9 +93,9 @@ runuser -u user -- bash -c 'mkdir -p ~/.pki/nssdb && certutil -d sql:$HOME/.pki/
   certutil -d sql:$HOME/.pki/nssdb -A -t C,, -n cswe -i /usr/local/share/ca-certificates/cswe.crt'
 
 install -m 755 cswe-exec /usr/local/bin/cswe-exec
-install -m 755 cswe-network cswe-copy cswe-containers /usr/local/lib/
-install -m 644 cswe-exec.service cswe-network.service cswe-copy.service /etc/systemd/system/
-systemctl enable cswe-exec cswe-network cswe-copy
+install -m 755 cswe-network cswe-copy cswe-containers cswe-swap /usr/local/lib/
+install -m 644 cswe-exec.service cswe-network.service cswe-copy.service cswe-swap.service /etc/systemd/system/
+systemctl enable cswe-exec cswe-network cswe-copy cswe-swap
 # The network is one fixed address, set by cswe-network.
 systemctl mask systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service systemd-resolved.service
 # Without it a VM can't tell that it was asleep, and it isn't loaded by itself.
@@ -106,6 +106,8 @@ echo sandbox >/etc/hostname
 printf '127.0.0.1 localhost sandbox\n::1 localhost\n' >/etc/hosts
 # Freed space goes back to the host at once.
 echo '/dev/vda / ext4 defaults,discard 0 1' >/etc/fstab
+# The swapfile (cswe-swap) is a safety net, not a tier of memory: swap only under real pressure, and keep its writes small.
+printf 'vm.swappiness=10\nvm.page-cluster=0\n' >/etc/sysctl.d/cswe-swap.conf
 # Upgrades by themselves would run while the agent works.
 systemctl disable apt-daily.timer apt-daily-upgrade.timer
 printf '[Journal]\nSystemMaxUse=50M\n' | install -D -m 644 /dev/stdin /etc/systemd/journald.conf.d/size.conf

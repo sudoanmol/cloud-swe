@@ -202,7 +202,7 @@ func (h *host) clearCache(r record) {
 		slog.Warn("caches not cleared", "sandbox", r.id, "error", err)
 		return
 	}
-	slog.Info("caches cleared", "sandbox", r.id, "before", freed.Before, "after", freed.After)
+	slog.Info("caches cleared", "sandbox", r.id, "before", freed.Before, "after", freed.After, "swap", freed.Swap)
 }
 
 func (p place) cgroup(file string) string {
