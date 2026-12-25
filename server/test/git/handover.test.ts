@@ -152,7 +152,7 @@ test('a subagent that lost its sandbox clones its commit again when GitHub has i
   const other = await cloneAgain(local);
   assert.equal(other.at[0], `subagent/local-${branchSuffix(local.child)}`);
   assert.equal(other.at[1], other.at[2]);
-  assert.match(other.said, new RegExp(`${unpushed}, isn't at GitHub, so this is its default branch`));
+  assert.match(other.said, new RegExp(`${unpushed}, isn't at GitHub, so this begins at its default branch`));
 });
 
 test("a subagent's commits come back also when its parent lost the one it began at", async () => {
@@ -187,7 +187,7 @@ test('commits too large to hand over are refused', async () => {
   await inChild('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
   const tooLarge = await rig.pull(child);
   assert.equal(tooLarge?.isError, true);
-  assert.match(tooLarge.output, /more than 64 MiB, too much to hand over/);
+  assert.match(tooLarge.output, /more than 64 MiB, or too long/);
 });
 
 test("a subagent's commits come back alone when its parent's own are too large to go along", async () => {

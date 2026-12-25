@@ -23,6 +23,8 @@ import { atLastCommit, IN_COPY } from './worktree.ts';
 // GitHub's default branch doesn't have. Neither sandbox reaches the other, and a subagent can't push.
 
 const PACK_MS = 60_000;
+// Packing takes this long at most, once for all commits and once for the new ones alone.
+const BUNDLE_SECONDS = 25;
 // Git may read every file.
 const START_MS = 300_000;
 const LISTED_COMMITS = 20;
@@ -77,10 +79,11 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
     '  [ "$count" = 0 ] || break',
     'done',
     '[ -n "$commit" ] || exit 0',
-    `fits() { git bundle create -q ${quote(file)} "$ref" --not "$@" || exit 1; [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ]; }`,
+    // One that takes long is as good as too large, and must leave time for the smaller one.
+    `fits() { timeout ${BUNDLE_SECONDS} git bundle create -q ${quote(file)} "$ref" --not "$@" || { [ $? = 124 ] || exit 1; return 1; }; [ "$(stat -c %s ${quote(file)})" -le ${MAX_TRANSFER_BYTES} ]; }`,
     'if [ "$count" -gt 0 ]; then',
     `  mkdir -p ${quote(posix.dirname(file))} || exit 1`,
-    `  fits "$@" || { [ -n "$began" ] && fits "$@" "$began"; } || { rm ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
+    `  fits "$@" || { [ -n "$began" ] && fits "$@" "$began"; } || { rm -f ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
     `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" $began ${old}) || exit 1`,
     'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
@@ -95,7 +98,7 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
 
   if (answer === TOO_LARGE)
     throw new Error(
-      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, too much to hand over`,
+      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, or too long to pack, so they can't be handed over`,
     );
 
   const [, commit, ref, count, elsewhere, changed] = PACKED.exec(answer) ?? [];
@@ -284,7 +287,7 @@ export const pullTool = (host: ToolHost) =>
       const file = await upload(sandbox, `${crypto.randomUUID()}.bundle`, packed.bundle, signal);
 
       const script = [
-        `trap 'rm -f ${quote(file)}' EXIT`,
+        `trap ${quote(`rm -f ${quote(file)}`)} EXIT`,
         'exec 2>&1',
         `cd -- ${quote(path)} || exit 1`,
         `load() { git fetch -q --no-tags ${quote(file)} ${quote(`+${packed.ref}:refs/heads/${branch}`)}; }`,

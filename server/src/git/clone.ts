@@ -83,7 +83,7 @@ export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitI
     // Also when an earlier run made the clone, whose words nobody read.
     ...(start
       ? [
-          `${hasCommit(path, start)} || echo ${quote(`The commit this work began at, ${start.commit}, isn't at GitHub, so this is its default branch.`)}`,
+          `${hasCommit(path, start)} || echo ${quote(`The commit this work began at, ${start.commit}, isn't at GitHub, so this begins at its default branch, if it has one.`)}`,
         ]
       : []),
   ].join('\n');
