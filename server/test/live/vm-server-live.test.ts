@@ -151,7 +151,7 @@ test(
     await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '2' });
     const { api } = it.server;
     registerRepo(it.server.store(it.session.id), 'https://github.com/octo/live', 'repo', '0');
-    const first = await it.say('Run the long command');
+    await it.say('Run the long command');
 
     // The long command runs, and has started its background process.
     await waitFor(
@@ -181,7 +181,6 @@ test(
     await pause(it.sandboxId);
     const followUp = await it.say('A follow-up while asleep', 'followUp');
     await followUp();
-    await first().catch(() => undefined);
     const long = it.result('long');
     assert.ok(long && !long.isError, long?.output);
     assert.match(long.output, /finished/);
