@@ -581,23 +581,25 @@ async function dropSave(env: BoatKey, name: string) {
   }
 }
 
-/** How long a sandbox is asked for whose answer got lost, and how long to wait before each next time. */
-const COPY_ANSWER_MS = 60_000;
+/**
+ * How long a sandbox is asked for whose answer got lost, and how long to wait before each next time. Boat takes the key of
+ * a create that came to nothing for one that still goes on, for two minutes.
+ */
+const COPY_ANSWER_MS = 150_000;
 const COPY_RETRY_MS = 3000;
 
 /**
  * Asks for a sandbox with the files of a save, and again when it may have been made without an answer: with the same key,
- * Boat gives the one that it made. Only the first answer can say that there is none. Giving up doesn't end this, or nobody
- * would know what to delete.
+ * Boat gives the one that it made. Giving up doesn't end this, or nobody would know what to delete.
  */
 async function startFrom(env: ProviderKeys, name: string, wanted: object) {
   const since = Date.now();
 
-  for (let isFirst = true; ; isFirst = false) {
+  for (;;) {
     try {
       return await make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS));
     } catch (error) {
-      if (isFirst && error instanceof WorkspaceError && madeNothing(error)) throw error;
+      if (error instanceof WorkspaceError && madeNothing(error)) throw error;
       // Boat may still be at work on it.
       if (Date.now() - since > COPY_ANSWER_MS) throw new WorkspaceError('uncertain');
       await setTimeout(COPY_RETRY_MS);
@@ -613,7 +615,7 @@ const copying = oneAtATime();
 
 /**
  * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again. Also returns the
- * containers that the sandbox had right before the save, and when that was.
+ * containers that may be in the save.
  */
 const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, wanted: object, signal: AbortSignal) =>
   copying('copy', async () => {
@@ -627,12 +629,15 @@ const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, 
     namesInUse.add(name);
 
     try {
-      const looked = Date.now();
-      const containers = await containersOf(open(env, from));
+      const parent = open(env, from);
+      const before = await containersOf(parent);
       await save(env, from, name, signal);
+      // Again, for one that was made only while it went on. A parent that has just been woken has all of its own by now.
+      const after = await containersOf(parent, before.at);
       checkStarts();
+      const containers = new Set([...before.names, ...after.names]);
 
-      return { id: (await startFrom(env, name, wanted)).id, containers, looked };
+      return { id: (await startFrom(env, name, wanted)).id, containers };
     } finally {
       // What was started from it doesn't need it any more. One that stays is deleted by the next sweep.
       void dropSave(env, name)
@@ -643,12 +648,12 @@ const saveAndStart = (env: ProviderKeys, { from, installationId }: CopyRequest, 
 
 /** Makes a sandbox with the files of another one, which must be awake. */
 async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal) {
-  const { from, to, chat, installationId } = request;
+  const { to, chat, installationId } = request;
   // One that an earlier try made is of an older save, and nobody has worked in it.
   await deleteCopy(env, to, signal);
   // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
   const wanted = { ...(await wantedOf(env, to, installationId, signal)), keepFiles: true };
-  const { id, containers, looked } = await saveAndStart(env, request, wanted, signal);
+  const { id, containers } = await saveAndStart(env, request, wanted, signal);
 
   // Whoever waited has given up, and may have looked for it too early.
   if (signal.aborted) await erase(env, id, AbortSignal.timeout(CALL_MS));
@@ -658,10 +663,7 @@ async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal
     if ((await started(env, id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
     const child = open(env, id, chat);
     await removeTraces(child, BOAT_RECORDS);
-    // The save may hold one that was made only while it went on. A parent that has just been woken gets all of its own
-    // back then.
-    const later = await containersOf(open(env, from), Date.now() - looked);
-    await removeContainers(child, new Set([...containers, ...later]));
+    await removeContainers(child, containers);
 
     return id;
   } catch (error) {

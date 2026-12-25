@@ -63,11 +63,19 @@ const newCreation = () =>
     createdAt: new Date().toISOString(),
   });
 
+const namesOf = async (installationId: string): Promise<unknown[]> =>
+  Object(await ask(env, 'GET', `/saved-snapshots?namePrefix=cloud-swe-copy-${installationId}`, signal())).snapshots;
+
 after(async () => {
   // By the ID it was made for: one that timed out never said its own.
   for (const id of copies) await run(deleteCopy(env, { provider: 'boat', id }));
   for (const sandboxId of made) await run(deleteWorkspace(env, { provider: 'boat', sandboxId }));
-  for (const id of installations) await run(tidyCopies(env, 'boat', id));
+
+  // One whose save still goes on is deleted once that is done, and this process must live until then.
+  for (const id of installations) {
+    await run(tidyCopies(env, 'boat', id));
+    while ((await namesOf(id)).length > 0) await Bun.sleep(1000);
+  }
 });
 
 /** What a short command prints. Fails when the command does. */
@@ -223,8 +231,7 @@ test(
       copyWorkspace(env, { provider: 'boat', sandboxId: from }, { to, chat, installationId }, signal(200)),
     );
     console.log(`copied in ${Math.round(performance.now() - since)} ms`);
-    const path = `/saved-snapshots?namePrefix=cloud-swe-copy-${installationId}`;
-    assert.deepEqual(Object(await ask(env, 'GET', path, signal())).snapshots, []);
+    assert.deepEqual(await namesOf(installationId), []);
     const child = openSandbox(env, { id: to, provider: 'boat', sandboxId: copied });
     await checkHostKey(parent);
     await checkHostKey(child);

@@ -975,7 +975,7 @@ test("a copy whose answer gets lost is asked for again with the same key, and is
   assert.ok(double.of(sandbox));
 });
 
-test('nobody can say whether there is a copy while Boat says for a minute that it still makes one', async (t) => {
+test('nobody can say whether there is a copy while Boat says for minutes that it still makes one', async (t) => {
   await using server = await atBoat();
   const { rig, double } = server;
   const { id, sandbox } = await working(server);
@@ -983,7 +983,7 @@ test('nobody can say whether there is a copy while Boat says for a minute that i
   rig.setIntercept(async (request) => {
     if (request.method !== 'POST' || !request.body.includes('"from":"cloud-swe-copy-'))
       return double.intercept(request);
-    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 61_000 });
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 151_000 });
 
     return Response.json({ code: 'idempotency_in_progress' }, { status: 409 });
   });
@@ -1104,16 +1104,20 @@ test('what a restart left of a copy goes with the next try, also with one that i
   assert.ok(typeof first !== 'string' && typeof second !== 'string');
   assert.equal(await shell(to.workspaceId, 'cat later'), 'later\n');
   assert.equal(double.boxes.size, 2);
-  double.left = '"starts-hour";r=10;t=1';
+  double.left = '"starts-hour";r=10;t=60';
+  const wake = () => workspaces.binding(id, from.workspaceId, AbortSignal.timeout(20_000));
   double.sleep(sandbox);
-  await workspaces.binding(id, from.workspaceId, AbortSignal.timeout(20_000));
+  await wake();
   assert.equal(await copy(), 'no_starts');
   assert.equal(double.boxes.size, 1);
   // Nothing was asked for, so that is certain also when the delete gets no answer.
   double.away = true;
   assert.equal(await copy(), 'no_starts');
-  // The next test may have starts again.
-  await Bun.sleep(1000);
+  // The next test has starts again.
+  double.away = false;
+  double.left = '"starts-hour";r=50;t=60';
+  double.sleep(sandbox);
+  await wake();
 });
 
 test('the sweep deletes the names that copies of this installation left, and no others', async () => {

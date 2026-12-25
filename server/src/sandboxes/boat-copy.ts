@@ -25,21 +25,30 @@ async function run(sandbox: SandboxApi, seconds: number, script: string) {
 }
 
 /**
- * The names of a sandbox's containers, also of those that don't run. With `forMs`, also of each that was made in that time
- * and may be gone again. Docker answers only some seconds after a sandbox woke.
+ * The names of a sandbox's containers, also of those that don't run, and the time by its own clock (`at`). With the `at`
+ * of an earlier look, also of each that was made since and may be gone again. Docker answers only some seconds after a
+ * sandbox woke.
  */
-export async function containersOf(sandbox: SandboxApi, forMs = 0) {
-  const names = await run(
+export async function containersOf(sandbox: SandboxApi, since?: string) {
+  const said = await run(
     sandbox,
     20,
-    `command -v docker >/dev/null || exit 0
+    `echo "at=$(date +%s.%N)"
+    command -v docker >/dev/null || exit 0
     until docker info >/dev/null 2>&1; do [ $SECONDS -lt 15 ]; sleep 0.2; done
     docker ps -a --format 'name={{.Names}}'
-    ${pastEvents('create', `${Math.ceil(forMs / 1000) + 1}s`)} --format 'name={{.Actor.Attributes.name}}'`,
+    ${since === undefined ? '' : `${pastEvents('create', quote(since))} --format 'name={{.Actor.Attributes.name}}'`}`,
   );
 
   // A login shell's profile may print something too.
-  return names.split('\n').flatMap((line) => (line.startsWith('name=') ? [line.slice('name='.length)] : []));
+  const all = (key: string) =>
+    said.split('\n').flatMap((line) => (line.startsWith(`${key}=`) ? [line.slice(key.length + 1)] : []));
+
+  const [at] = all('at');
+
+  if (!at) throw new WorkspaceError('invalid_response');
+
+  return { names: all('name'), at };
 }
 
 /** Keeps the containers of a new copy from starting, and removes the variables and `records` of its parent's commands. */
