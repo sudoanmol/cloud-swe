@@ -252,7 +252,7 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
     id,
     workspaceOf(host, id),
     (sandbox) => pack(sandbox, { path, start, signal }),
-    'spent',
+    isAtWork(host, id) ? 'idle' : 'spent',
   );
 
   if (packed.ok) return packed.value;

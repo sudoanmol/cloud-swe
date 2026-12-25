@@ -117,7 +117,11 @@ test("a worktree begins at the checkout's last commit with its ignored files, an
   // What isn't committed keeps the worktree from being removed.
   copy.sh('rm -rf inner; echo unsaved >> one', 'app-fix');
   assert.throws(() => copy.follow('remove'), /modified or untracked files/);
-  copy.sh('git checkout -q one', 'app-fix');
+  // A commit that wasn't taken keeps the branch.
+  copy.sh('git checkout -q one; echo end > end; git add end; git commit -qm End --no-verify', 'app-fix');
+  assert.throws(() => copy.follow('remove'));
+  copy.sh(`git worktree add -q ../app-fix ${branch}`);
+  copy.follow('take');
   copy.follow('remove');
   assert.equal(copy.left(), '');
 });

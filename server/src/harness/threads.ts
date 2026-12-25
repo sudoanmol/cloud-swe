@@ -380,7 +380,7 @@ export function takeFrom(worktree: Worktree | null): string {
   if (!worktree) return '';
   const { path, clone, branch } = worktree;
 
-  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. This takes them: \`cd ~/${clone} && git merge ${branch}\`. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -D ${branch}\`. Git refuses while something there isn't committed: look at it first.`;
+  return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. This takes them: \`cd ~/${clone} && git merge ${branch}\`. If changes of yours are in the way, commit them first: a stash is shared with every worktree. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -d ${branch}\`. Git refuses while something there isn't committed or merged: look at it first.`;
 }
 
 /** What a subagent that stopped leaves its parent to take over. */
