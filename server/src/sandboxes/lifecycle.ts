@@ -51,8 +51,8 @@ function refusalOf(code: ApiErrorCode): Refusal {
 }
 
 /** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
-const notWoken = (refused: Refusal | undefined) =>
-  refused === 'no_room' || refused === 'unavailable' ? refused : undefined;
+const notWoken = (refused: Refusal | 'unneeded' | undefined) =>
+  refused === 'limit' || refused === 'expired' ? undefined : refused;
 
 function notMade(made: Result<WorkspaceEntry>) {
   if (made.ok) return undefined;
@@ -510,10 +510,17 @@ export class Workspaces {
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
    * of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
-   * is a failure, and the next tick tries again. A first sandbox without a row reads `starting`: it has its own deadline
-   * once it is made, and a tick never tries again to make one.
+   * is a failure, and the next tick tries again. When our own server has no room, this waits in line for it like a tool
+   * call, while `isNeeded`; one that waited for too long gets a new place with the next tick. A first sandbox without a
+   * row reads `starting`: it has its own deadline once it is made, and a tick never tries again to make one.
    */
-  async keepAlive(sessionId: string, workspaceId: string, mode: 'active' | 'finished'): Promise<State> {
+  async keepAlive(
+    sessionId: string,
+    workspaceId: string,
+    mode: 'active' | 'finished',
+    isNeeded: () => boolean,
+    signal: AbortSignal,
+  ): Promise<State> {
     const { entry } = this.owned(sessionId, workspaceId);
 
     if (!entry || this.provisioner.isMaking(workspaceId)) return 'starting';
@@ -521,14 +528,21 @@ export class Workspaces {
     if (isGone(entry)) return 'deleted';
     const active = mode === 'active';
 
-    if (active && entry.state === 'stopped') {
-      const refused = await this.resumeEntry(entry);
+    const wakeInLine = async (): Promise<State> => {
+      const refused = await this.room.ask(
+        { sessionId, workspaceId },
+        async () => (isNeeded() ? untilAborted(this.resumeEntry(entry), signal) : 'unneeded'),
+        notWoken,
+        signal,
+      );
 
       if (!refused) return 'running';
-
+      if (refused === 'unneeded') return 'stopped';
       if (refused === 'expired') return 'deleted';
       throw new Error('Keep-alive failed');
-    }
+    };
+
+    if (active && entry.state === 'stopped') return wakeInLine();
 
     const failed = active
       ? await this.resumeAtProvider(entry)
@@ -538,6 +552,7 @@ export class Workspaces {
       const live = await this.inspect(entry);
 
       if (live === 'deleted' || (live === 'stopped' && !active)) return live;
+      if (failed.reason === 'no_room') return wakeInLine();
       throw new Error('Keep-alive failed');
     }
 

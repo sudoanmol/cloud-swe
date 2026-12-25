@@ -108,7 +108,9 @@ test('a sandbox that cannot start leaves the line, so that the others get the ro
 
   vm.broken = broken.workspace.id;
   vm.room = 2;
+  const since = Date.now();
   await rig.settled(next.id);
+  assert.ok(Date.now() - since < 5000);
   assert.equal(await sandboxFile(next.workspace.id, 'made'), 'here\n');
   await rig.settled(broken.id);
   assert.match(JSON.stringify(rig.bodies), /could not be resumed; try again/);
@@ -292,6 +294,67 @@ test('a stop without room for the sandbox fails at once and takes no place in li
   await Bun.sleep(300);
   assert.equal(vm.asked.length, 2, 'the create, and one ask');
   assert.equal((await rig.session(id)).workspace.state, 'stopped');
+});
+
+/** A chat that runs a command, once the command has begun. */
+async function working(rig: Rig, command: string) {
+  const { id, workspace } = await rig.create();
+  const sent = await rig.send(id, 'go', undefined, rig.bash(`echo began >> made; ${command}`));
+  const { runId } = await rig.accepted(sent);
+  await waitFor(() => sandboxFile(workspace.id, 'made').catch(() => undefined));
+
+  return { id, workspace, runId, made: () => sandboxFile(workspace.id, 'made') };
+}
+
+test('a chat whose sandbox was put to sleep under a command waits in line, until its run is stopped', async () => {
+  await using server = await ownServer({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const { rig, vm } = server;
+  const [stopped, going] = [await working(rig, 'sleep 600'), await working(rig, 'sleep 2; echo ended >> made')];
+  vm.room = 0;
+
+  for (const { id, workspace } of [stopped, going]) {
+    vm.sleep(workspace.id);
+    await waits(rig, id);
+  }
+
+  const later = await rig.begin();
+  await rig.accepted(await rig.send(later.id, 'go', undefined, rig.bash('true')));
+  await waits(rig, later.id);
+
+  await rig.cancel(stopped.id, stopped.runId);
+  await waitFor(
+    () => rig.session(stopped.id),
+    ({ workspace }) => workspace.state === 'stopped',
+  );
+
+  vm.asked.length = 0;
+  vm.room = 1;
+  assert.equal((await rig.settled(going.id)).run.kind, 'completed');
+  assert.equal(await going.made(), 'began\nended\n');
+  assert.ok(!vm.asked.includes(stopped.workspace.id));
+  assert.equal((await rig.session(later.id)).workspace.state, 'waiting', 'it came later');
+});
+
+test('a wait in line for a command that goes on does not hold up the end of the server', async () => {
+  await using server = await ownServer({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const { rig, vm } = server;
+  const { id, workspace, made } = await working(rig, 'sleep 2; echo ended >> made');
+  vm.room = 0;
+  vm.sleep(workspace.id);
+  await waits(rig, id);
+
+  vm.stuck = true;
+  vm.asked.length = 0;
+  await waitFor(() => vm.asked[0]);
+  const since = Date.now();
+  await rig.restart();
+  vm.stuck = false;
+  assert.ok(Date.now() - since < 5000);
+  await waits(rig, id);
+
+  vm.room = 1;
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.equal(await made(), 'began\nended\n');
 });
 
 test('a sandbox that fell asleep a moment ago is woken before a command goes to it', async () => {

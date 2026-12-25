@@ -78,6 +78,8 @@ export function vmDouble() {
     failing: '',
     /** Whether the server is restarting: nobody answers but what is in front of it. */
     away: false,
+    /** Whether an ask to wake a sandbox gets no answer at all. */
+    stuck: false,
     /** The one sandbox that can't be woken. */
     broken: '',
     /** How many of the next looks at a sandbox get no useful answer. */
@@ -167,6 +169,7 @@ export function vmDouble() {
       if (route === 'resume' && box.state === 'stopped') {
         double.asked.push(id);
 
+        if (double.stuck) return new Promise(() => undefined);
         if (awake() >= double.room) return refuse(503, 'no_memory');
         if (id === double.broken) return refuse(500, 'failed');
         box.state = 'running';

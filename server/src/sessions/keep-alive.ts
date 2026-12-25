@@ -1,4 +1,5 @@
 import { endCommandsOfDeletedSandbox, refreshOpenBackground } from '../commands/background.ts';
+import { hasAwaitedCommand } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
 import { resyncSandbox } from '../environments/sync.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
@@ -7,12 +8,18 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * One keep-alive step; returns whether to run again.
  *
  * A sandbox pauses at its deadline whatever it is doing, so an active run pushes the deadline out, and resumes a sandbox
- * that paused under a command. With no command open it sleeps on, also after the run, and the next tool that needs it
- * wakes it. Once the run ends, one final renewal shortens the deadline to a few minutes, so the sandbox pauses soon and
- * frees its slot. A failed final renewal is retried by the same job; the existing deadline is the fallback. `changed`
- * tells the session's streams and list row about a command the step ended or refreshed.
+ * that paused under a command a tool call waits for. That may wait in line for room, until `signal` aborts. Otherwise it
+ * sleeps on, also after the run: the next tool that needs it wakes it, and so does the reconciler to stop a command. Once
+ * the run ends, one final renewal shortens the deadline to a few minutes, so the sandbox pauses soon and frees its slot. A
+ * failed final renewal is retried by the same job; the existing deadline is the fallback. `changed` tells the session's
+ * streams and list row about a command the step ended or refreshed.
  */
-export async function keepAlive(host: ToolHost, active: boolean, changed: () => void): Promise<boolean> {
+export async function keepAlive(
+  host: ToolHost,
+  active: boolean,
+  changed: () => void,
+  signal: AbortSignal,
+): Promise<boolean> {
   const session = host.store.requireSession();
   const { id } = session.workspace;
 
@@ -22,12 +29,18 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
     if (state === 'stopped' || state === 'waiting') return active;
   }
 
-  const state = await host.workspaces.keepAlive(session.id, id, active ? 'active' : 'finished');
+  const state = await host.workspaces.keepAlive(
+    session.id,
+    id,
+    active ? 'active' : 'finished',
+    () => hasAwaitedCommand(host),
+    signal,
+  );
 
-  // `stopped` or `deleted`: nothing is left to keep alive. A deleted sandbox took any command with it.
+  // A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
-  // Its first sandbox is still being made, or could not be: a run going on may need it kept alive later.
-  if (state === 'starting') return active;
+  // It is still being made or could not be, or it sleeps and nothing waits for it: a run going on may need it later.
+  if (state === 'starting' || state === 'stopped') return active;
   if (state !== 'running') return false;
 
   // On the final step too, so that the GitHub token outlives a sandbox at E2B, which runs for minutes more. One on our own

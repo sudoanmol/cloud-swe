@@ -6,8 +6,8 @@ import { tracedWake } from '../telemetry.ts';
 
 type Place = { sessionId: string; workspaceId: string };
 
-/** Why an ask got no sandbox, when asking again may get one. */
-export type TurnedAway = 'no_room' | 'unavailable';
+/** Why an ask got no sandbox. Asking again may get one, unless nobody needs it any more. */
+export type TurnedAway = 'no_room' | 'unavailable' | 'unneeded';
 
 /**
  * The chats whose sandbox our own server has no memory for, first come, first served. Its `no_memory` means that nothing
@@ -79,7 +79,7 @@ export class RoomLine {
         if (refused === 'no_room') answered = now;
         const isLate = now - since >= this.env.ROOM_WAIT_MS || now - answered >= this.env.ROOM_WAIT_MS / 10;
 
-        if (refused && !isLate) continue;
+        if (refused && refused !== 'unneeded' && !isLate) continue;
         outcome = refused ?? 'room';
 
         return answer;
