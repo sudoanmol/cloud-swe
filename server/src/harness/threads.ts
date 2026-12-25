@@ -375,10 +375,13 @@ function leftRunning(db: StateDb, { id, role }: Thread): string {
 /** The worktree a subagent works in. */
 export const worktreeOf = (db: StateDb, id: string) => new SessionStore(db, id).requireSession().worktree;
 
-/** How a parent takes the work on a branch that begins with what it had not committed, without getting that again. */
+/**
+ * How a parent takes the work on a branch that begins with what it had not committed, without getting that again. Unlike
+ * `git diff`, `diff-tree` follows no setting for colors or another diff program, which would make the patch useless.
+ */
 export function takeRest(clone: string, branch: string): string {
   const taken = TAKEN + branch;
-  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
+  const diff = `cd ~/${clone} && set -o pipefail && new=$(git rev-parse ${branch}) && git diff-tree -p --binary ${taken} $new | git apply --allow-empty && git update-ref ${taken} $new`;
 
   return `The first commit there is what you had not committed, so don't merge or push the branch. This puts the rest into your files, uncommitted: \`${diff}\`.`;
 }

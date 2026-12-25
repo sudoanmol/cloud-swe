@@ -107,8 +107,9 @@ export interface Provider {
   delete(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   open(env: ProviderKeys, sandboxId: string): SandboxApi;
   /**
-   * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. One that
-   * can't be made whole is deleted. Missing where the service can't copy.
+   * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
+   * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service
+   * can't copy.
    */
   copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<void>;
 }

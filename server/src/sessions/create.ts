@@ -296,6 +296,11 @@ async function ownGround(
 ): Promise<Ground> {
   const { db, env, workspaces } = services;
   const { baseUrl, repos } = above.repos();
+
+  if (!baseUrl)
+    throw new Error(
+      'A sandbox of its own needs a base repository to take its work from: clone one with `git_clone` first',
+    );
   const clone = repos.find((repo) => repo.url === baseUrl && isCloned(repo));
   const copiesAt = clone && workspaces.copiesAt(above.requireSession().workspace.id);
 

@@ -117,16 +117,11 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
   assert.match(await rig.sh(child, 'cat repo/draft'), /changed by/);
   assert.equal(rig.creates().length, 1);
 
-  // Nobody else gets it: neither another chat nor a subagent that was made with one of its own.
+  // No other chat gets it.
   await rig.restart(undefined, { MAX_SANDBOXES: undefined });
   const other = await rig.create();
-  await rig.run(id, 'Go', call('delegate_task', { title: 'Apart', task: 'Look', isolation: 'sandbox', wait: true }));
-  const apart = await titled(rig, 'Apart');
-
-  for (const chat of [other.id, apart]) {
-    assert.equal(await rig.sh(chat, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
-    assert.notEqual((await rig.session(chat)).workspace.id, workspace.id);
-  }
+  assert.equal(await rig.sh(other.id, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
+  assert.notEqual((await rig.session(other.id)).workspace.id, workspace.id);
 });
 
 test('a subagent with a worktree works in a copy of the checkout, and its report says how to take the work', async () => {

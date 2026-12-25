@@ -371,6 +371,8 @@ test('a subagent on our own server gets a copy with every file of its parent, wh
   assert.doesNotMatch(rig.lastOutput(), /uncommitted|worktree/);
   assert.equal(await whole(), before);
   await shell(sandbox, 'rm .git/index.lock ../other/.git/index.lock');
+  // It would empty the patch that `git diff` makes.
+  await shell(sandbox, 'git config diff.external true');
 
   const child = await titled(rig, 'Fix it');
   const copy = child.workspace.id;
@@ -390,7 +392,7 @@ test('a subagent on our own server gets a copy with every file of its parent, wh
     ].join('\n'),
     'its own work begins after what its parent had not committed, and no merge goes on',
   );
-  assert.equal(await shell(copy, 'cd ../other && git status --short'), 'M file');
+  assert.equal(await shell(copy, 'cd ../other && git status --short && ls .git/*.lock 2>/dev/null || true'), 'M file');
 
   const pull = async () => {
     await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
@@ -425,7 +427,10 @@ test('a subagent on our own server gets a copy with every file of its parent, wh
     rig.bash(`cd hello && git reset -q --hard main && git commit -q --allow-empty -m afresh`),
   );
   const apart = await pull();
-  assert.match(apart, /no longer builds on what you had not committed[^]* afresh/);
+  assert.match(
+    apart,
+    /no longer builds on what you had not committed[^]*Leave out the one named "The uncomm[^]* afresh/,
+  );
   assert.equal(take(apart), 'false');
 });
 
@@ -442,6 +447,107 @@ test('without uncommitted work the commits of a subagent in a copy are there to 
   assert.doesNotMatch(rig.lastOutput(), /not committed/);
   await shell(sandbox, 'git merge -q $(git branch --list "subagent/*" --format="%(refname:short)")');
   assert.equal(await shell(sandbox, 'git log -2 --format=%s'), 'fixed\nmine');
+});
+
+test('a copy begins on its own branch with the files as they are, whatever Git was in the middle of', async () => {
+  await using server = await ownServer();
+  const { rig } = server;
+  const { id, sandbox, shell } = await working(rig);
+  await shell(sandbox, 'git add -A && git commit -qm mine && git format-patch -1 --stdout feat/other > ../patch');
+  const look = 'cat both; ls';
+
+  for (const [start, end] of [
+    ['! git rebase -q feat/other', 'git rebase --abort'],
+    ['! git rebase -q --apply feat/other', 'git rebase --abort'],
+    ['! git am -q ../patch', 'git am --abort'],
+    ['! git cherry-pick feat/other', 'git cherry-pick --abort'],
+    ['! git revert --no-edit HEAD^1', 'git revert --abort'],
+    ['git bisect start HEAD HEAD^1^', 'git bisect reset'],
+  ] as const) {
+    await shell(sandbox, `${start} >/dev/null 2>&1`);
+    const [status, files] = [await shell(sandbox, 'git status'), await shell(sandbox, look)];
+    await rig.run(id, 'Go', delegate(start));
+    assert.doesNotMatch(rig.lastOutput(), /worktree/, start);
+    const copy = (await titled(rig, start)).workspace.id;
+    assert.equal(await shell(copy, look), files, start);
+    assert.match(
+      await shell(copy, 'git status'),
+      /^On branch subagent\/\S+\nnothing to commit, working tree clean$/,
+      start,
+    );
+    assert.equal(await shell(sandbox, 'git status'), status, start);
+    await shell(sandbox, `${end} 2>&1`);
+  }
+});
+
+test("a copy is found again when the server died before its chat was written, and its parent's work is still apart", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await working(rig);
+  let isDying = true;
+  let isPacked = false;
+
+  rig.setIntercept((request) => {
+    const isBundle = decodeURIComponent(request.search).includes('packed-');
+    if (!isDying || (!isBundle && request.method !== 'DELETE')) return vm.intercept(request);
+    isPacked ||= isBundle;
+
+    // Nothing tidies up after a server that is killed.
+    return isBundle ? new Promise(() => {}) : new Response('from a proxy', { status: 502 });
+  });
+  await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
+  await waitFor(() => isPacked, Boolean);
+
+  await rig.restart(async () => {
+    isDying = false;
+  });
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  const child = await titled(rig, 'Fix it');
+  assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, child.workspace.id].sort());
+
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
+  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
+  assert.match(rig.lastOutput(), /The first commit there is what you had not committed[^]* fixed\n/);
+  assert.equal(await shell(sandbox, 'cat changed'), 'new');
+});
+
+test("a subagent's sandbox sleeps once its work was taken, never while it works, and wakes in the middle of it", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox } = await working(rig);
+  const renewed: string[] = [];
+
+  rig.setIntercept((request) => {
+    if (request.path.endsWith('/renew') && !request.path.includes(sandbox)) renewed.push(request.body);
+
+    return vm.intercept(request);
+  });
+  await rig.run(id, 'Go', delegate('Fix it'));
+  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  const child = await titled(rig, 'Fix it');
+  const pull = call('pull_subagent_commits', { session: child.id });
+
+  await rig.accepted(await rig.send(child.id, 'Go', undefined, rig.bash('sleep 2; echo slept')));
+  await waitFor(() => vm.commands.some((command) => command.includes('sleep 2')), Boolean);
+  await rig.run(id, 'Go', pull);
+  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running');
+  assert.equal((await rig.settled(child.id)).run.kind, 'completed');
+
+  vm.sleepMs = 1000;
+  await rig.run(id, 'Go', pull);
+  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running', 'it still falls asleep');
+  await rig.run(child.id, 'Go', rig.bash('echo awake'));
+  assert.equal(rig.lastOutput(), 'awake\n');
+});
+
+test('a sandbox of its own needs a base repository', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id } = await rig.create();
+  await rig.run(id, 'Go', delegate('Nothing to take'));
+  assert.equal(rig.lastResult()?.isError, true);
+  assert.match(rig.lastOutput(), /needs a base repository/);
+  assert.deepEqual([vm.boxes.size, (await rig.list()).sessions.length], [1, 1]);
 });
 
 /** Every way in which there certainly is no sandbox for a subagent. */
@@ -562,6 +668,33 @@ test('a subagent whose worktree was being copied when the server stopped gets th
   assert.deepEqual([...vm.boxes.keys()], [sandbox]);
   assert.equal(await shell(sandbox, 'ls -d ../hello-* | wc -l'), '1');
   assert.equal((await rig.list()).sessions.length, 2);
+});
+
+test('a restart while a subagent works in a worktree instead does not hide that from its parent', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id } = await working(rig);
+  vm.room = 1;
+  let isDone = false;
+  rig.setAnswer((body) =>
+    modelAnswer(
+      model.id,
+      isSubagents(body) && !isDone
+        ? [rig.bash('sleep 1')]
+        : toolResults(body).length > 1 || isSubagents(body)
+          ? []
+          : [delegate('Fix it')],
+    ),
+  );
+  await rig.accepted(await rig.submit(id, { text: 'Go' }));
+  await waitFor(async () => (await rig.list()).sessions.length === 2, Boolean);
+  await rig.restart();
+  isDone = true;
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.match(
+    rig.lastOutput(),
+    /It works in a worktree in your sandbox, because no sandbox of its own could be started\.$/,
+  );
 });
 
 test('at most 4 subagents work in worktrees, also when they were to have sandboxes of their own', async () => {

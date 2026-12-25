@@ -15,7 +15,9 @@ const COPY_TIMEOUT_SECONDS = 1800;
 // What a copy leaves free on the disk.
 const SPARE_KB = 512 * 1024;
 const MADE = 'made';
-const SNAPSHOT = 'The uncommitted work of the agent that made this branch. Never push this commit.';
+/** The name of the commit with what a subagent's parent had not committed, and the rest of its message. */
+export const SNAPSHOT = 'The uncommitted work of the agent that made this branch.';
+const SNAPSHOT_MESSAGE = `${SNAPSHOT} Never push this commit.`;
 
 type Paths = { clone: string; path: string; branch: string };
 
@@ -34,9 +36,10 @@ export const snapshot = (branch: string) => [
   'work=0',
   'if [ "$tree" != "$(git rev-parse \'HEAD^{tree}\')" ]; then',
   '  work=1',
-  `  commit=$(git commit-tree "$tree" -p HEAD -m ${quote(SNAPSHOT)})`,
-  '  git reset -q "$commit"',
+  `  commit=$(git commit-tree "$tree" -p HEAD -m ${quote(SNAPSHOT_MESSAGE)})`,
+  // First, so that a script that runs again after a crash knows of the commit.
   `  git update-ref ${quote(TAKEN + branch)} "$commit"`,
+  '  git reset -q "$commit"',
   'fi',
 ];
 

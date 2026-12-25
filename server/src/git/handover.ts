@@ -18,7 +18,7 @@ import { quote } from '../lib/text.ts';
 import { text } from '../lib/tool-result.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
 import { MAX_TRANSFER_BYTES } from '../sandboxes/provider.ts';
-import { snapshot, WITHOUT_HOOKS } from './worktree.ts';
+import { SNAPSHOT, snapshot, WITHOUT_HOOKS } from './worktree.ts';
 
 // Commits go between an agent's sandbox and its subagent's as a Git bundle: a file with the commits that
 // GitHub's default branch doesn't have. Neither sandbox reaches the other, and a subagent can't push.
@@ -172,6 +172,8 @@ export async function startInCopy(
     `git fetch -q . ${quote(`+refs/heads/*:${COPIED}/*`)}`,
     `git checkout -q --no-track -B ${quote(branch)}`,
     ...snapshot(branch),
+    // The server may have died after this made the commit, and asks for the same copy again.
+    `! git rev-parse -q --verify ${quote(TAKEN + branch)} >/dev/null || work=1`,
     'echo "$work"',
   ];
 
@@ -220,8 +222,11 @@ function isAtWork({ store: { db } }: ToolHost, id: string): boolean {
 
 /** Packs what a subagent committed since it began, in its own sandbox, which is woken for it. */
 async function packSubagent(host: ToolHost, id: string, { path, start }: StoredRepo, signal: AbortSignal) {
-  const packed = await host.workspaces.whileActive(id, workspaceOf(host, id), (sandbox) =>
-    pack(sandbox, { path, start, signal }),
+  const packed = await host.workspaces.whileActive(
+    id,
+    workspaceOf(host, id),
+    (sandbox) => pack(sandbox, { path, start, signal }),
+    'spent',
   );
 
   if (packed.ok) return packed.value;
@@ -252,8 +257,8 @@ function sharedRepo({ store }: ToolHost, id: string) {
 const ON_TOP = 'on top';
 const APART = 'apart';
 const STATE = new RegExp(`(?:^|\\n)(${ON_TOP}|${APART})\\n([^]*)$`);
-const APART_TEXT =
-  "It no longer builds on what you had not committed when the subagent began, so don't merge or push it: take its commits one by one, with `git cherry-pick`.";
+const apartText = (branch: string) =>
+  `It no longer builds on what you had not committed when the subagent began, so don't merge or push it. Commit your own work first, then take the subagent's commits one by one with \`git cherry-pick\`. Leave out the one named "${SNAPSHOT}": it is that work of yours. If the subagent may have changed it, \`git diff ${TAKEN}${branch} <commit>\` shows how.`;
 
 /** What isn't in the commits that came. */
 const leftOut = ({ elsewhere, isPartial }: Packed) =>
@@ -321,6 +326,6 @@ export const pullTool = (host: ToolHost) =>
       if (!hasSnapshot) return text(`${loaded}\n\n${stdout}`.trim());
       const [, state, commits = ''] = STATE.exec(stdout) ?? [];
 
-      return text(`${loaded} ${state === ON_TOP ? takeRest(path, branch) : APART_TEXT}\n\n${commits}`.trim());
+      return text(`${loaded} ${state === ON_TOP ? takeRest(path, branch) : apartText(branch)}\n\n${commits}`.trim());
     },
   });

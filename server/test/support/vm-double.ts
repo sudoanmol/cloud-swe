@@ -67,6 +67,7 @@ async function inside(id: string, route: string, { method, search, body, bytes }
  */
 export function vmDouble() {
   const boxes = new Map<string, Box>();
+  const falling = new Set<string>();
   const refuse = (status: number, error: string) => Response.json({ error }, { status });
   const awake = () => [...boxes.values()].filter(({ state }) => state !== 'stopped').length;
 
@@ -84,6 +85,8 @@ export function vmDouble() {
     boots: false,
     /** How long a sleeping one takes to wake. */
     wakeMs: 0,
+    /** How long one takes to fall asleep when asked. Until then it reads `running`, and refuses calls. */
+    sleepMs: 0,
     /** The asks for room, by sandbox, in the order they came. */
     asked: [] as string[],
     /** Puts a sandbox to sleep, as the server does by itself. */
@@ -166,9 +169,12 @@ export function vmDouble() {
 
       if (!route || route === 'resume') return state();
 
-      if (box.state !== 'running') return refuse(409, 'not_running');
+      if (box.state !== 'running' || falling.has(id)) return refuse(409, 'not_running');
 
       if (route === 'pause') {
+        falling.add(id);
+        await delay(double.sleepMs);
+        falling.delete(id);
         box.state = 'stopped';
 
         return state();
@@ -177,6 +183,9 @@ export function vmDouble() {
       if (route === 'copies') {
         const copy = Json.parse(JSON.parse(body));
         const to = String(copy.id);
+        const made = boxes.get(to);
+
+        if (made) return Response.json({ state: made.state });
         double.asked.push(to);
 
         if (awake() >= double.room) return refuse(503, 'no_memory');

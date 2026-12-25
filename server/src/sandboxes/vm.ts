@@ -7,8 +7,8 @@ import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
-import { logCallFailed, logFault } from '../lib/errors.ts';
-import { madeNothing, WorkspaceError } from './errors.ts';
+import { logCallFailed } from '../lib/errors.ts';
+import { WorkspaceError } from './errors.ts';
 import {
   checkFileSize,
   FileContent,
@@ -247,34 +247,22 @@ export const vm: Provider = {
 };
 
 /**
- * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. One that
- * can't be made whole is deleted, which uses up its ID; after a refusal the same ID can be asked for again.
+ * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
+ * refusal the same ID can be asked for again, and deleting it uses it up.
  */
 async function copySandbox(env: ProviderKeys, { from, to, installationId, chat }: CopyRequest, signal: AbortSignal) {
-  const discard = () =>
-    vm
-      .delete(env, to, AbortSignal.timeout(30_000))
-      .catch((error) => logFault('A failed copy was not deleted', error, { chat, sandbox: to }));
-
-  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat }).catch(
-    async (error) => {
-      // Without an answer it may have been made.
-      if (!madeNothing(error)) await discard();
-      throw error;
-    },
-  );
+  let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId, chat });
 
   if (copied === 'deleted') throw new WorkspaceError('expired');
 
-  try {
-    while (copied === 'starting') {
-      await setTimeout(500, undefined, { signal });
-      copied = await state(env, 'GET', to, signal);
-    }
+  while (copied === 'starting') {
+    await setTimeout(500, undefined, { signal });
 
-    if (copied !== 'running') throw new WorkspaceError('unavailable');
-  } catch (error) {
-    await discard();
-    throw error;
+    copied = await state(env, 'GET', to, signal).catch((error: unknown) => {
+      // It is being made, so no answer to this one means that there is none.
+      throw new WorkspaceError('unavailable', error instanceof WorkspaceError ? error.status : undefined);
+    });
   }
+
+  if (copied !== 'running') throw new WorkspaceError('unavailable');
 }

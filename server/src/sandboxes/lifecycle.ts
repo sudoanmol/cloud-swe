@@ -72,6 +72,8 @@ export class Workspaces {
   // Sandboxes a resume found stopped or still coming up. A resume of a running one only checks it, and its state must
   // not read as `starting` meanwhile.
   private readonly waking = new Set<string>();
+  // Being put to sleep by this server. Our own server calls such a sandbox running until it sleeps, and refuses its calls.
+  private readonly sleeping = new Map<string, Promise<void>>();
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
   // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
   private readonly flights = new Map<string, { open: number; moves: number }>();
@@ -338,7 +340,7 @@ export class Workspaces {
   /** Whether a call to the sandbox must wake it first, or wait until another call has. */
   private async needsWaking(entry: WorkspaceEntry): Promise<boolean> {
     // One that is being woken already reads `running`, and isn't usable yet.
-    if (entry.state === 'stopped' || this.waking.has(entry.id)) return true;
+    if (entry.state === 'stopped' || this.waking.has(entry.id) || this.sleeping.has(entry.id)) return true;
 
     // E2B wakes one by itself on any call. Our own server refuses the call, and it may have put the sandbox to sleep
     // since anybody here looked: a command sent to it then would end as lost.
@@ -358,7 +360,7 @@ export class Workspaces {
 
   /**
    * Client activity, the one path for anything the app opens that needs the sandbox: waits for one still being made,
-   * wakes a stopped one under the cap, runs `work` on it, then sets its deadline to the idle TTL from now. That comes
+   * wakes a stopped one under the cap, runs `work` on it, then sets its deadline to the `idle` TTL from now. That comes
    * after the work because the work's own E2B connect leaves a longer default deadline. Never starts a run, waits for
    * room or replaces a deleted sandbox.
    */
@@ -366,6 +368,7 @@ export class Workspaces {
     sessionId: string,
     workspaceId: string,
     work: (sandbox: Sandbox) => Promise<T>,
+    idle: 'idle' | 'spent' = 'idle',
   ): Promise<{ ok: true; value: T } | { ok: false; refused: Refusal }> {
     const made = await this.made(sessionId, workspaceId);
 
@@ -380,7 +383,7 @@ export class Workspaces {
     } finally {
       // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it. The idle TTL is
       // never shorter than a run's own deadline in practice: both are three keep-alive intervals up to ten minutes.
-      await renewWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider).idle);
+      await renewWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider)[idle]);
     }
   }
 
@@ -409,6 +412,7 @@ export class Workspaces {
 
   private async startResume(entry: WorkspaceEntry): Promise<Refusal | undefined> {
     if (isGone(entry)) return 'expired';
+    await this.sleeping.get(entry.id);
     const live = await this.inspect(entry);
 
     if (live === 'deleted') return 'expired';
@@ -578,8 +582,15 @@ export class Workspaces {
   async sleep(sessionId: string, workspaceId: string): Promise<void> {
     const { entry } = this.owned(sessionId, workspaceId);
 
-    if (entry?.state !== 'running' || this.resuming.has(entry.id)) return;
-    if (!((await sleepWorkspace(this.env, entry)) instanceof WorkspaceError)) await this.inspect(entry);
+    if (entry?.state !== 'running' || this.resuming.has(entry.id) || this.sleeping.has(entry.id)) return;
+
+    const slept = sleepWorkspace(this.env, entry).then(async (failed) => {
+      this.sleeping.delete(entry.id);
+      if (!(failed instanceof WorkspaceError)) await this.inspect(entry);
+    });
+
+    this.sleeping.set(entry.id, slept);
+    await slept;
   }
 
   /**
