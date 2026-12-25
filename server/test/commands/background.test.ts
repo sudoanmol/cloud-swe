@@ -92,9 +92,6 @@ test('a background command outlives its run, is refreshed by every keep-alive ti
   const after = () => progressReads(rig, running.id).filter((read) => rig.log.indexOf(read) > (final[0] ?? 0));
   await waitFor(after, (reads) => reads.length > 0);
 
-  // The final tick left a short deadline, so the test pushes it out before reading.
-  await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 60 }));
-
   // Live reads: the window holds the newest 64 KB, and offsets slice it exactly.
   const whole = await waitFor(
     () => output(rig, session, running.id),
