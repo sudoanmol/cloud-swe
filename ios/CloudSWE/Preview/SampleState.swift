@@ -98,7 +98,7 @@ nonisolated extension ServiceError {
             case .sandboxLimitReached:
                 "You've reached your limit of 3 running sandboxes. Wait for one to stop, then try again."
             case .sandboxNoStarts:
-                "Too few sandbox starts are left for now, and the last ones are kept for new messages. Try again later."
+                "The sandbox service has too few starts left for now. Try again later."
             case .sandboxDeleted:
                 "This session's sandbox was deleted after a long time asleep. Send a message to start a new one."
             case .sandboxUnreachable: "We couldn't reach the sandbox service. Try again in a moment."

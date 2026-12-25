@@ -60,8 +60,8 @@ export class RoomLine {
     };
   }
 
-  /** Why this sandbox may not be asked for now: another is ahead of it, or the provider wants to be left alone. */
-  blocked(workspaceId: string): Shortage | undefined {
+  /** Why this sandbox, or a new one, may not be asked for now: another is ahead, or the provider wants to be left alone. */
+  blocked(workspaceId?: string): Shortage | undefined {
     const [first] = this.line;
 
     if (first && first.workspaceId !== workspaceId) return first.why;
@@ -84,8 +84,10 @@ export class RoomLine {
     if (isShortage(why)) {
       const { retryMs, outage, changed } = this.settings;
       const wasOutage = this.isOutage();
-      const isRecent = this.refused && Date.now() < this.refused.until + STALE_MS;
-      const times = (isRecent ? (this.refused?.times ?? 0) : 0) + 1;
+      const { times: before, until } =
+        this.refused && Date.now() < this.refused.until + STALE_MS ? this.refused : { times: 0, until: 0 };
+      // Several that asked at once were refused once.
+      const times = Date.now() < until ? before : before + 1;
       const pause = Math.max(failed?.retryAfterMs ?? 0, retryMs * Math.min(2 ** (times - 1), LONGEST_PAUSE));
       // Our own server never says how long: it may have memory again at any moment.
       this.refused = { why, times, until: failed?.retryAfterMs === undefined ? 0 : Date.now() + pause };
@@ -146,7 +148,8 @@ export class RoomLine {
         await setTimeout(retryMs, undefined, { signal });
         const isLast = Date.now() - place.since >= waitMs;
 
-        if (!isLast && this.blocked(workspaceId)) continue;
+        // One that has left the line has a sandbox that starts, whoever is first in it now.
+        if (!isLast && this.line.includes(place) && this.blocked(workspaceId)) continue;
         const answer = await attempt();
         const refused = shortage(answer);
 

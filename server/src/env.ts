@@ -85,8 +85,7 @@ const Env = z.object({
   // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
   SANDBOX_LANDING_MS: positive(5_000),
   // How often the first chat in line asks for a sandbox again, unless the provider says when, and how long any waits: for
-  // memory on our own server, and for Boat (sandboxes/room.ts). Boat remembers a create for 24 hours, so the last try comes
-  // before that and can't make a second sandbox.
+  // memory on our own server, and for Boat (sandboxes/room.ts), whose key of a create is good for 24 hours.
   ROOM_RETRY_MS: positive(3_000),
   ROOM_WAIT_MS: positive(600_000),
   BOAT_WAIT_MS: positive(23 * 3_600_000),

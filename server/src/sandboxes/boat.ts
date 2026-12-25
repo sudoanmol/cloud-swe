@@ -64,7 +64,7 @@ const Login = z.object({
 });
 const Address = z.object({ address: z.ipv4() });
 const Identity = z.object({ sshKey: z.string().min(1), certificate: z.string().min(1) });
-const Refused = z.object({ code: z.string(), retryAfterSeconds: z.number().positive().optional() });
+const Refused = z.object({ code: z.string(), retryAfterSeconds: z.number().positive().optional().catch(undefined) });
 
 /** Boat's own word for why it didn't do something. */
 class BoatError extends WorkspaceError {
@@ -113,10 +113,12 @@ let scarceUntil = 0;
 function noteStarts(header: string | null) {
   const [, window, left, seconds] = /"starts-(\w+)";r=(\d+);t=(\d+)/.exec(header ?? '') ?? [];
 
-  if (!window) return;
-  const isScarce = window !== 'minute' && Number(left) <= RESERVED_STARTS;
+  const isLow = Number(left) <= RESERVED_STARTS;
+
+  // With so few left of the minute, the hour and the day may have few too, or not.
+  if (!window || (window === 'minute' && isLow)) return;
   // Starts come back one by one, and each start tells again. So this is believed for an hour at most.
-  scarceUntil = isScarce ? Date.now() + Math.min(Number(seconds), 3600) * 1000 : 0;
+  scarceUntil = isLow ? Date.now() + Math.min(Number(seconds), 3600) * 1000 : 0;
 }
 
 type BoatKey = Pick<ProviderKeys, 'BOAT_API_KEY'>;
@@ -510,11 +512,12 @@ export const boat: Provider = {
 
     for (;;) {
       try {
-        return void (await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, signal, wanted));
+        return void (await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted));
       } catch (error) {
         if (!(error instanceof BoatError && error.code === 'sandbox_stopping')) throw error;
-        // It is still being put to sleep, which takes a moment and is no reason to wait in line.
-        await setTimeout(LOOK_MS, undefined, { signal });
+        // It is still being saved, which ends by itself and is no reason to wait in line.
+        do await setTimeout(1000, undefined, { signal });
+        while ((await look(env, sandboxId, signal)).state === 'archiving');
       }
     }
   },

@@ -3,7 +3,7 @@ import type { ApiErrorCode, WorkspaceWait } from '@cloud-swe/protocol';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
-import { logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
+import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { isShortage, madeNothing, type Shortage, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
@@ -174,12 +174,21 @@ export class Workspaces {
 
   /**
    * The session's sandbox for work that can't do without it. A first one still being made is waited for, until `signal`
-   * aborts, and one that could not be made is tried again.
+   * aborts, and one that could not be made is tried again. `isSpare` as for `resumeEntry`.
    */
-  private async made(sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<Result<WorkspaceEntry>> {
+  private async made(
+    sessionId: string,
+    workspaceId: string,
+    isSpare: boolean,
+    signal?: AbortSignal,
+  ): Promise<Result<WorkspaceEntry>> {
     const { creation, entry } = this.owned(sessionId, workspaceId);
+    const isMaking = this.provisioner.isMaking(workspaceId);
 
-    if (entry && !this.provisioner.isMaking(workspaceId)) return success(entry);
+    if (entry && !isMaking) return success(entry);
+
+    if (isSpare && !isMaking && !hasSpareStart(heldProvisioning(this.db, workspaceId) ?? this.env.WORKSPACE_BACKEND))
+      return failure(WORKSPACE_API_ERROR.no_starts);
 
     // Without room for it, `make` answers so at once.
     await this.start(creation);
@@ -236,6 +245,7 @@ export class Workspaces {
       ...ttls,
       active: Math.max(ttls.active, OUTAGE_TTL_SECONDS),
       idle: Math.max(ttls.idle, OUTAGE_TTL_SECONDS),
+      spent: Math.max(ttls.spent, OUTAGE_TTL_SECONDS),
     };
   }
 
@@ -251,8 +261,16 @@ export class Workspaces {
   }
 
   /** Why the provider may not be asked for a start now. The last starts are kept for what a person asks for. */
-  private blocked({ id, provider }: Pick<WorkspaceEntry, 'id' | 'provider'>, isSpare: boolean): Shortage | undefined {
+  private blocked(
+    { id, provider }: { id?: string; provider: WorkspaceProvider },
+    isSpare: boolean,
+  ): Shortage | undefined {
     return this.rooms[provider].blocked(id) ?? (isSpare && !hasSpareStart(provider) ? 'no_starts' : undefined);
+  }
+
+  /** Why no new sandbox could be started now for what no person asked for, as far as anybody here knows. */
+  shortage(): Shortage | undefined {
+    return this.blocked({ provider: this.env.WORKSPACE_BACKEND }, true);
   }
 
   private flight(id: string) {
@@ -371,7 +389,7 @@ export class Workspaces {
       signal ? this.rooms[provider].ask({ sessionId, workspaceId }, attempt, shortage, signal) : attempt();
 
     const made = await inLine(
-      () => this.made(sessionId, workspaceId, signal),
+      () => this.made(sessionId, workspaceId, !signal, signal),
       (answer) => (answer.ok ? undefined : shortageOf(answer.code)),
     );
 
@@ -425,7 +443,7 @@ export class Workspaces {
     work: (sandbox: Sandbox) => Promise<T>,
     asker: 'app' | 'parent' = 'app',
   ): Promise<{ ok: true; value: T } | { ok: false; refused: Refusal }> {
-    const made = await this.made(sessionId, workspaceId);
+    const made = await this.made(sessionId, workspaceId, asker === 'app');
 
     if (!made.ok) return { ok: false, refused: refusalOf(made.code) };
     const entry = made.value;
@@ -674,7 +692,11 @@ export class Workspaces {
     if (isGone(entry)) return 'deleted';
     const active = mode === 'active';
 
-    if (active && entry.state === 'stopped') {
+    // At our own server and at Boat a wake may find no room, which is for the line to know.
+    const isAsleep = async () =>
+      entry.state === 'stopped' || (hasOwnLimits(entry.provider) && (await this.inspect(entry)) === 'stopped');
+
+    if (active && (await isAsleep())) {
       const refused = await this.resumeEntry(entry, true);
 
       if (!refused) return 'running';

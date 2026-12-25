@@ -233,18 +233,22 @@ export class Provisioner {
     if (wait > 0) await Bun.sleep(wait);
     this.landing.delete(workspaceId);
     const since = Date.now();
-    const sandboxId = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
-    room.heard(workspaceId, sandboxId instanceof WorkspaceError ? sandboxId : undefined);
+    const made = await provisionWorkspace(this.env, provider, creation, installationId(this.db));
 
-    if (sandboxId instanceof WorkspaceError) {
-      const { reason } = sandboxId;
+    if (made instanceof WorkspaceError) {
+      const { reason } = made;
+      room.heard(workspaceId, made);
 
       // One that may have been made keeps holding a slot until the retry window closes.
-      if (madeNothing(sandboxId)) return this.noneMade(workspaceId, reason);
+      if (madeNothing(made)) return this.noneMade(workspaceId, reason);
       this.mayLand(workspaceId);
 
       return failure(WORKSPACE_API_ERROR[reason]);
     }
+
+    const { sandboxId, isNew } = made;
+    // One that was found says nothing of whether the provider can start any.
+    if (isNew) room.heard(workspaceId, undefined);
 
     // Our own server and Boat answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
     // sandbox that the next one finds, and still sets up.

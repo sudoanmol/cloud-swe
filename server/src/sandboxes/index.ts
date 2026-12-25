@@ -46,7 +46,7 @@ const call = <A>(
 /**
  * Creates the creation's sandbox at `at`, unless an earlier try made it and only its answer was lost: E2B has no
  * idempotency key. The sandbox is stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever
- * lists by.
+ * lists by. `isNew`: the provider made it now.
  */
 export async function provisionWorkspace(
   env: ProviderKeys,
@@ -57,9 +57,13 @@ export async function provisionWorkspace(
   const made = { provider: at, id: creation.workspaceId, sessionId: creation.sessionId };
   const known = await call(made, '5 seconds', (provider, signal) => provider.recover(env, creation, signal));
 
-  return (
-    known ?? call(made, '30 seconds', (provider, signal) => provider.create(env, creation, installationId, signal))
-  );
+  if (known instanceof WorkspaceError) return known;
+  if (known !== null) return { sandboxId: known, isNew: false };
+
+  return call(made, '30 seconds', async (provider, signal) => ({
+    sandboxId: await provider.create(env, creation, installationId, signal),
+    isNew: true,
+  }));
 }
 
 /**
@@ -103,8 +107,11 @@ export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<Workspa
 export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
   call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
 
+/** Boat wakes a sandbox only once it is saved, which can take minutes. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
-  call(made, '30 seconds', (provider, signal) => provider.resume(env, made.sandboxId, ttlSeconds, signal));
+  call(made, made.provider === 'boat' ? '5 minutes' : '30 seconds', (provider, signal) =>
+    provider.resume(env, made.sandboxId, ttlSeconds, signal),
+  );
 
 export const sleepWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '3 minutes', (provider, signal) => provider.sleep(env, made.sandboxId, signal));

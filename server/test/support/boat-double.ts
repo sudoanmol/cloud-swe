@@ -12,7 +12,7 @@ type Box = {
   id: string;
   /** The Docker double's sandbox that does what is asked of this one. */
   workspaceId: string;
-  state: 'provisioning' | 'provisioned' | 'ready' | 'archived' | 'cancelled';
+  state: 'provisioning' | 'provisioned' | 'ready' | 'archiving' | 'archived' | 'error' | 'cancelled';
   labels: Record<string, string>;
   /** Left out of the answer when undefined. */
   holdsCreatorLogins: boolean | undefined;
@@ -59,9 +59,11 @@ export function boatDouble() {
 
   /** Starts one, or says why not. */
   const start = (box: Box, body: string) => {
+    if (box.state === 'archiving') return refuse(409, 'sandbox_stopping');
+
     if (double.refuses) return refuse(503, double.refuses, double.retryAfter);
     box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
-    box.state = double.boots ? 'provisioning' : 'ready';
+    box.state = double.boots ? 'provisioning' : double.fails ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
     tunnels.delete(box.id);
 
@@ -87,6 +89,8 @@ export function boatDouble() {
     loses: false,
     /** Whether a start takes until `boot`. */
     boots: false,
+    /** Whether what starts fails while Boat sets it up. */
+    fails: false,
     /** How long it takes to connect to a sandbox, or to give up. */
     connectMs: 0,
     /** How many sandboxes a page of the list holds. */
@@ -97,10 +101,11 @@ export function boatDouble() {
     commands: [] as string[],
     /** The sandbox of a chat, by its workspace ID. */
     of: (workspaceId: string) => [...boxes.values()].find((box) => box.workspaceId === workspaceId),
-    sleep(workspaceId: string) {
+    /** Puts one to sleep, or only begins to: Boat saves it first. */
+    sleep(workspaceId: string, state: 'archiving' | 'archived' = 'archived') {
       const box = double.of(workspaceId);
 
-      if (box) box.state = 'archived';
+      if (box) box.state = state;
     },
     boot(state: 'provisioned' | 'ready' = 'ready') {
       for (const box of boxes.values()) if (box.state.startsWith('provision')) box.state = state;

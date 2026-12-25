@@ -73,9 +73,9 @@ test('the Docker double provisions idempotently, passes the checks every provide
   sandboxes.add(input.workspaceId);
 
   assert.equal(await run(inspectWorkspace(config, made)), 'deleted', 'not provisioned');
-  assert.equal(await run(provisionWorkspace(config, 'docker', input, installationId)), input.workspaceId);
+  assert.equal((await run(provisionWorkspace(config, 'docker', input, installationId))).sandboxId, input.workspaceId);
   assert.equal(
-    await run(provisionWorkspace(config, 'docker', input, installationId)),
+    (await run(provisionWorkspace(config, 'docker', input, installationId))).sandboxId,
     input.workspaceId,
     'provisioning is idempotent',
   );

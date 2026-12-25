@@ -6,7 +6,7 @@ import { boat } from '../../src/sandboxes/boat.ts';
 import { installationId, readWorkspace } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { refusal, waitFor } from '../support/rig.ts';
+import { call, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile } from '../support/sandbox-reader.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100' };
@@ -218,6 +218,81 @@ test('a start that takes long holds up nobody behind it', async () => {
   for (const { id } of [first, second]) assert.equal((await rig.settled(id)).run.kind, 'completed');
 });
 
+test('a second call for a sandbox that got its start waits for no other chat', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const [mine, other] = [await rig.create(), await rig.create()];
+  for (const { workspace } of [mine, other]) double.sleep(workspace.id);
+  double.refuses = 'no_ready_machine';
+  const stop = new AbortController();
+  const { workspaces } = rig.services();
+  const ask = ({ id, workspace }: typeof mine) => workspaces.binding(id, workspace.id, stop.signal);
+  const first = ask(mine);
+  await waits(rig, mine.id);
+  const others = assert.rejects(ask(other), { name: 'AbortError' });
+  await waits(rig, other.id);
+  const second = ask(mine);
+  await Bun.sleep(100);
+
+  // Boat has one machine, and then none again.
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+    if (request.path.endsWith('/resume') && answer?.ok) double.refuses = 'no_ready_machine';
+
+    return answer;
+  });
+  double.refuses = '';
+  await first;
+  await Promise.race([second, Bun.sleep(3000).then(() => assert.fail('it still waits'))]);
+  assert.equal((await rig.session(other.id)).workspace.state, 'waiting');
+  stop.abort();
+  await others;
+});
+
+test('a sandbox that was made and failed is no sign that Boat has machines again', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const awake = await rig.create();
+  double.fails = true;
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+    if (request.path === '/api/v1/sandboxes' && request.method === 'POST') double.refuses = 'no_ready_machine';
+
+    return answer;
+  });
+  const { id } = await rig.begin();
+  await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
+  await waits(rig, id);
+  await Bun.sleep(2000);
+  const renewed = rig.requests('PATCH', new RegExp(`/${double.of(awake.workspace.id)?.id}$`)).length;
+  assert.equal(renewed, 1, 'it is one outage');
+  assert.ok(double.starts.length < 10, `${double.starts.length} starts were asked for`);
+});
+
+test('a sandbox that Boat still saves is asked for again only when it is saved', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  double.sleep(workspace.id, 'archiving');
+  setTimeout(() => double.sleep(workspace.id), 1500);
+  await rig.run(id, 'go', rig.bash('echo here'));
+  assert.match(rig.lastOutput(), /here/);
+  assert.equal(double.starts.filter(({ call: how }) => how === 'resume').length, 2);
+});
+
+test('keeping a chat awake goes around no line', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const chats = [await rig.create(), await rig.create()];
+  for (const { workspace } of chats) double.sleep(workspace.id);
+  double.refuses = 'rate_limited';
+  double.retryAfter = 1200;
+  const before = double.starts.length;
+  for (const { id, workspace } of chats)
+    await assert.rejects(rig.services().workspaces.keepAlive(id, workspace.id, 'active'), /Keep-alive failed/);
+  assert.equal(double.starts.length, before + 1);
+});
+
 test('the last starts are kept for messages', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
@@ -229,7 +304,36 @@ test('the last starts are kept for messages', async () => {
   assert.equal(refused.code, 'sandbox_no_starts');
   assert.equal(double.starts.length, 1, 'only the create');
 
+  // One of a chat that has none yet is as much a start.
+  double.refuses = 'no_ready_machine';
+  const without = await rig.begin();
+  await waitFor(() => double.starts.length === 2, Boolean);
+  await waitFor(
+    () => rig.session(without.id),
+    ({ workspace: { state } }) => state === 'stopped',
+  );
+  double.refuses = '';
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${without.id}/files`))).code, 'sandbox_no_starts');
+  assert.equal(double.starts.length, 2);
+
+  // A subagent works in its parent's.
   double.left = '"ip";r=599;t=60, "starts-minute";r=9;t=60';
+  await rig.run(
+    id,
+    'go',
+    rig.bash(
+      'git init -q -b main hello && cd hello && git -c user.name=A -c user.email=a@b.test commit -q --allow-empty -m one',
+    ),
+  );
+  const url = 'https://github.com/octo/hello';
+  rig.store(id).saveRepos({ baseUrl: url, repos: [{ url, path: 'hello' }] });
+  await rig.run(id, 'go', call('delegate_task', { title: 'Help', task: 'Work', isolation: 'sandbox', wait: true }));
+  assert.match(rig.lastOutput(), /too few sandbox starts are left/);
+  double.sleep(workspace.id);
+  // So few of the minute say nothing of the hour.
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_no_starts');
+
+  double.left = '"ip";r=599;t=60, "starts-minute";r=11;t=60';
   await rig.run(id, 'go', rig.bash('echo here'));
   assert.match(rig.lastOutput(), /here/);
   double.sleep(workspace.id);

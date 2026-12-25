@@ -317,6 +317,10 @@ async function ownGround(
   if (await workspaces.admit(() => atCapacity(db, env, env.WORKSPACE_BACKEND)))
     throw new NoSandbox(`no more than ${env.MAX_SANDBOXES} sandboxes may run at once`);
 
+  const shortage = workspaces.shortage();
+
+  if (shortage) throw new NoSandbox(NO_ROOM[shortage]);
+
   return { base: await packBase() };
 }
 

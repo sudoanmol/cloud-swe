@@ -80,7 +80,7 @@ test(
       since = performance.now();
     };
 
-    sandboxId = await run(provisionWorkspace(env, 'boat', creation, installationId));
+    ({ sandboxId } = await run(provisionWorkspace(env, 'boat', creation, installationId)));
     const made = { provider: 'boat', sandboxId } as const;
     took('asked');
     assert.equal(await run(waitForWorkspace(env, made)), 'running');
@@ -88,7 +88,11 @@ test(
     const sandbox = openSandbox(env, { id: creation.workspaceId, ...made });
     assert.equal(await sh(sandbox, 'id -un'), 'user');
     took('first command');
-    assert.equal(await run(provisionWorkspace(env, 'boat', creation, installationId)), sandboxId, 'it is found again');
+    assert.equal(
+      (await run(provisionWorkspace(env, 'boat', creation, installationId))).sandboxId,
+      sandboxId,
+      'it is found again',
+    );
     await checkSandboxListing(env, 'boat', installationId, sandboxId);
     await checkSandboxAdapter(sandbox);
 

@@ -82,14 +82,14 @@ test(
   async () => {
     // The real template, built by bun run --cwd server e2b:template.
     const creation = creationFor(E2B_TEMPLATE);
-    const sandboxId = await run(provisionWorkspace(env, 'e2b', creation, installationId));
+    const { sandboxId } = await run(provisionWorkspace(env, 'e2b', creation, installationId));
 
     const sandbox = openSandbox(env, { id: creation.workspaceId, provider: 'e2b', sandboxId });
 
     try {
       assert.equal(await run(waitForWorkspace(env, { provider: 'e2b', sandboxId })), 'running');
       assert.equal(
-        await run(provisionWorkspace(env, 'e2b', creation, installationId)),
+        (await run(provisionWorkspace(env, 'e2b', creation, installationId))).sandboxId,
         sandboxId,
         'a lost create is recovered',
       );

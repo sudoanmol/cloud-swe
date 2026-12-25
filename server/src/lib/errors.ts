@@ -148,7 +148,7 @@ const API_ERRORS = {
   },
   sandbox_no_starts: {
     status: 503,
-    message: 'Too few sandbox starts are left for now, and the last ones are kept for new messages. Try again later.',
+    message: 'The sandbox service has too few starts left for now. Try again later.',
   },
   sandbox_not_ready: { status: 503, message: "This session's sandbox isn't ready yet. Try again in a moment." },
   sandbox_deleted: {

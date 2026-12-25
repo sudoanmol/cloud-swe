@@ -33,7 +33,8 @@ const creation = SessionCreation.parse({
 });
 
 const installation = '0b6f2a8e-3c1d-4e5f-9a7b-8c6d5e4f3a2b';
-const provision = (env: ProviderKeys = e2bEnv) => run(provisionWorkspace(env, 'e2b', creation, installation));
+const provision = async (env: ProviderKeys = e2bEnv) =>
+  (await run(provisionWorkspace(env, 'e2b', creation, installation))).sandboxId;
 const inspect = () => run(inspectWorkspace(e2bEnv, { provider: 'e2b', sandboxId: 'sandbox-1' }));
 const list = () => run(listSandboxes(e2bEnv, 'e2b', installation));
 
@@ -239,7 +240,7 @@ const refuses = (status: number, error: string) => Response.json({ error }, { st
 test('our own server has refused only when it says so itself, because a proxy in front of it knows nothing', async (t) => {
   let answer = refuses(503, 'no_memory');
   ownServer(t, () => answer);
-  const make = () => run(provisionWorkspace(ownEnv, 'vm', creation, installation));
+  const make = async () => (await run(provisionWorkspace(ownEnv, 'vm', creation, installation))).sandboxId;
 
   await assert.rejects(make(), { reason: 'no_memory' });
 
