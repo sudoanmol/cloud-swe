@@ -879,7 +879,8 @@ def case_disk():
         box.note()
         box.pause()
     total = os.statvfs(DATA).f_blocks * os.statvfs(DATA).f_frsize
-    disk = Filler(leave=int(total * 0.15) - (50 << 20))
+    # Where cleaning begins (nearlyFull in host/clean.go).
+    disk = Filler(leave=max(int(total * 0.15), 36 * GB) - (50 << 20))
     since = time.time()
     try:
         wait_for("the cleaner", lambda: events(since, "Cleaning: drop image done"), 90)
@@ -1027,7 +1028,14 @@ def everything(minutes=60, seed=None):
                 wake(box)
                 box.sh("rm -rf app && mkdir app && cd app && npm init -y >/dev/null && npm install --no-audit --no-fund typescript vite", 600)
             elif what == "sleep":
-                box.pause()
+                try:
+                    box.pause()
+                except Refused as refused:
+                    # With much of it in swap and all the others at the disk, that can be too slow. Then it goes on.
+                    count("no sleep")
+                    say("no sleep:", refused)
+                    expect(box.state() == "running" and box.boot_id() == boot, box.id, "stopped")
+                    box.check()
                 time.sleep(dice.uniform(0, 10))
             elif what == "idle":
                 wake(box)
