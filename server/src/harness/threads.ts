@@ -35,8 +35,8 @@ export type Thread = {
 const MAIN = 'main';
 
 /**
- * How many subagents of a chat may be at work at once. They share its sandbox, which has 4 CPUs and 8 GB: a CPU and 2 GB
- * for each, a guess at what a build or a test run needs.
+ * How many subagents of a chat may be at work in its sandbox at once. They share its 4 CPUs and 8 GB, which is enough for
+ * reading and small changes, and not for several heavy builds.
  */
 const MOST_SUBAGENTS = 4;
 
