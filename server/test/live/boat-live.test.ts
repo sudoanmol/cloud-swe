@@ -30,7 +30,6 @@ const {
 } = process.env;
 
 const env = {
-  E2B_API_KEY: undefined,
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
   SANDBOX_HOST_URL: undefined,

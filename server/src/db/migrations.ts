@@ -301,7 +301,8 @@ export const MIGRATIONS = [
   -- Workspaces that may have a sandbox but no row in workspaces yet, and since when they have held a slot for it.
   CREATE TABLE provisioning (
     workspace_id TEXT PRIMARY KEY,
-    since INTEGER NOT NULL
+    since INTEGER NOT NULL,
+    provider TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
   -- Every sandbox ever made, never removed, so a sandbox at the provider with no row here is known to be an orphan.
@@ -327,13 +328,5 @@ export const MIGRATIONS = [
     unsent_order INTEGER,
     PRIMARY KEY (session_id, id)
   ) STRICT, WITHOUT ROWID;
-  `,
-  `
-  -- Where a sandbox that may exist without a row in workspaces was asked for.
-  ALTER TABLE provisioning ADD COLUMN provider TEXT NOT NULL DEFAULT 'e2b';
-
-  -- A sandbox that is on its way out has a state of its own.
-  UPDATE workspaces SET record = json_remove(json_set(record, '$.state', 'deleting'), '$.deletePending')
-  WHERE record ->> '$.deletePending';
   `,
 ];

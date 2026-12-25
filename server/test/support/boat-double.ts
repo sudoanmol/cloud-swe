@@ -94,6 +94,8 @@ export function boatDouble() {
     left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
+    /** Whether the next create makes two sandboxes, as when an old key was forgotten. */
+    twice: false,
     /** Whether a start takes until `boot`. */
     boots: false,
     /** Whether what starts fails while Boat sets it up. */
@@ -179,6 +181,7 @@ export function boatDouble() {
         if (box)
           await sandboxRun(workspaceId, `! [ -d ${saveOf(box.workspaceId)} ] || cp -a ${saveOf(box.workspaceId)}/. .`);
         boxes.set(fresh.id, fresh);
+        if (double.twice) boxes.set(`${fresh.id}2`, { ...fresh, id: `${fresh.id}2` });
         if (once) made.set(once, { body, id: fresh.id });
 
         if (!double.loses) return answer;

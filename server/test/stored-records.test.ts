@@ -155,7 +155,7 @@ test('a list row takes its repository name from the base repository', () => {
 });
 
 test('a stored sandbox names its backend and a state it can be in', () => {
-  const binding = { id, sessionId: id, provider: 'e2b', sandboxId: 'sandbox-1' };
+  const binding = { id, sessionId: id, provider: 'boat', sandboxId: 'sandbox-1' };
   const entry = { ...binding, state: 'stopped', lastActiveAt: '2026-10-30T00:00:00.000Z' };
   assert.ok(WorkspaceEntry.safeParse(entry).success);
   assert.equal(WorkspaceEntry.safeParse({ ...entry, provider: 'other' }).success, false);

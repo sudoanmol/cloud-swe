@@ -35,7 +35,7 @@ test('keep-alive renews while a run is active, then shortens the deadline once w
   const session = await rig.create();
   const id = session.workspace.id;
 
-  // The double pauses a sandbox at its deadline, as E2B does. Only the run's resumes keep this one going past 2 s.
+  // The double pauses a sandbox at its deadline. Only the run's resumes keep this one going past 2 s.
   await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 2 }));
   let failed = false;
 

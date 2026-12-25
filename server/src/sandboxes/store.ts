@@ -18,7 +18,7 @@ const Model = z.object({ provider: ModelProvider, id: z.string() });
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
 const GrantedModel = Model.extend({ effort: ThinkingEffort });
-export const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm', 'boat']);
+export const WorkspaceProvider = z.enum(['docker', 'vm', 'boat']);
 
 export type WorkspaceProvider = z.infer<typeof WorkspaceProvider>;
 
@@ -67,7 +67,7 @@ export const isGone = ({ state }: Pick<WorkspaceEntry, 'state'>): boolean =>
   state === 'deleting' || state === 'deleted';
 
 // After a day, a creation that never got a sandbox row no longer holds a slot: any sandbox it made has long since
-// paused at its first deadline, and a paused E2B sandbox doesn't run.
+// paused at its first deadline.
 const PROVISIONING_MS = 24 * 60 * 60 * 1000;
 
 const INSTALLATION_ID = 'installation-id';

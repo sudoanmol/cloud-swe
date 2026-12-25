@@ -26,7 +26,7 @@ function admitted(db: StateDb) {
   const model = { provider: 'anthropic', id: 'm', effort: 'high' } as const;
   const request = { operationId: crypto.randomUUID() };
   const creation = newCreation({ request, template: 'base', model }, crypto.randomUUID());
-  writeCreation(db, creation, 'e2b');
+  writeCreation(db, creation, 'docker');
 
   return creation;
 }
@@ -50,7 +50,7 @@ test('a sandbox being made holds a slot for a day, then neither counts nor excus
   assert.equal(runningCount(db), 2);
 
   t.mock.timers.tick(23 * HOUR);
-  assert.equal(heldProvisioning(db, recent.workspaceId), 'e2b');
+  assert.equal(heldProvisioning(db, recent.workspaceId), 'docker');
   assert.equal(heldProvisioning(db, old.workspaceId), undefined, 'a retry must win a slot again');
   assert.equal(runningCount(db), 1);
 
@@ -69,7 +69,7 @@ test("a deleted session's sandboxes go to the sweep, and nothing written late br
   adoptWorkspace(db, entry(creation));
   const replacement = admitReplacement(
     db,
-    { MAX_SANDBOXES: 5, WORKSPACE_BACKEND: 'e2b' },
+    { MAX_SANDBOXES: 5, WORKSPACE_BACKEND: 'docker' },
     creation.sessionId,
     creation.workspaceId,
   );
@@ -101,7 +101,7 @@ test('retried messages share one replacement, which needs a slot of its own', ()
   const other = admitted(db);
 
   const replace = (max: number) =>
-    admitReplacement(db, { MAX_SANDBOXES: max, WORKSPACE_BACKEND: 'e2b' }, creation.sessionId, creation.workspaceId);
+    admitReplacement(db, { MAX_SANDBOXES: max, WORKSPACE_BACKEND: 'docker' }, creation.sessionId, creation.workspaceId);
 
   assert.deepEqual(replace(1), 'limit');
   assert.equal(readReplacement(db, creation.workspaceId), undefined);

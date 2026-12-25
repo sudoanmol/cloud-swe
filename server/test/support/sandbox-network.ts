@@ -38,7 +38,7 @@ function certificateFor(host: string): SecureContext {
   return made;
 }
 
-/** As E2B picks a rule: the exact host's, else the longest wildcard's. Never both. */
+/** Which rule counts: the exact host's, else the longest wildcard's. Never both. */
 function headersFor(rules: HostHeaders, host: string) {
   const wildcards = Object.keys(rules).filter((rule) => rule.startsWith('*.') && host.endsWith(rule.slice(1)));
   const rule = host in rules ? host : wildcards.toSorted((a, b) => b.length - a.length)[0];
@@ -120,7 +120,7 @@ export function setHeaders(id: string, headers: HostHeaders) {
 
 export const disconnect = (id: string) => networks.delete(id);
 
-/** What a command needs to reach its sandbox's network and trust it, as E2B's template sets it up. */
+/** What a command needs to reach its sandbox's network and trust it, as the image of a real one sets it up. */
 export function networkEnv(id: string) {
   // SAFETY: a server listening on a TCP port has an AddressInfo.
   const { port } = proxy.address() as AddressInfo;

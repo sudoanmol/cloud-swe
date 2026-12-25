@@ -36,7 +36,7 @@ if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[[:alnum:]]' /
     go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$staging/bin/cswe-host" .)
   # What sandboxes there start from: the snapshot is made again when one of these has changed.
   git ls-tree -r "$release" sandbox-host/guest/src sandbox-host/guest/Cargo.toml sandbox-host/guest/Cargo.lock \
-    sandbox-host/image/boat.sh sandbox-host/image/files/sandbox.sh server/scripts/e2b-template/runc >"$staging/bin/recipe"
+    sandbox-host/image/boat.sh sandbox-host/image/files/sandbox.sh sandbox-host/image/files/runc >"$staging/bin/recipe"
   rm -rf "$source"
 fi
 

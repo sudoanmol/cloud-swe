@@ -29,7 +29,7 @@ export * from './senders.ts';
 
 export * from './transcript.ts';
 
-// A sandbox template from the server's allowlist (an E2B template name); never a sandbox ID or credential.
+// A sandbox template from the server's allowlist; never a sandbox ID or credential.
 export const TemplateName = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)

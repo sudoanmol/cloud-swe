@@ -21,12 +21,7 @@ export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
 export type ProviderKeys = Pick<
   Env,
-  | 'DOCKER_SANDBOX_URL'
-  | 'DOCKER_SANDBOX_TOKEN'
-  | 'E2B_API_KEY'
-  | 'SANDBOX_HOST_URL'
-  | 'SANDBOX_HOST_TOKEN'
-  | 'SANDBOX_HOST_DISK_KEY'
+  'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN' | 'SANDBOX_HOST_URL' | 'SANDBOX_HOST_TOKEN' | 'SANDBOX_HOST_DISK_KEY'
 > &
   Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'BOAT_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
 export type WorkspaceState = Session['workspace']['state'];
@@ -71,7 +66,7 @@ export interface SandboxApi {
   dispatch(command: string, signal: AbortSignal, listener?: EndListener): Promise<void>;
   /**
    * Runs a short platform command to its end. Never for agent commands: those go through the supervisor, so a lost
-   * receipt can't run them twice. Its text must hold no secret (E2B logs it).
+   * receipt can't run them twice. Its text must hold no secret: every program in the sandbox can read it.
    */
   exec(command: string, timeoutMs: number): Promise<{ exitCode: number; stdout: string }>;
   /**

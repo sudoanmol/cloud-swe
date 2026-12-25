@@ -40,9 +40,6 @@ services:
       WORKSPACE_BACKEND: ${WORKSPACE_BACKEND:-docker}
       DOCKER_SANDBOX_URL: http://sandbox:9000
       DOCKER_SANDBOX_TOKEN: local-test-sandbox-only
-      E2B_API_KEY: ${E2B_API_KEY:-}
-      # Tries another template than the live one.
-      E2B_TEMPLATE: ${E2B_TEMPLATE:-}
       SANDBOX_HOST_URL: ${SANDBOX_HOST_URL:-}
       SANDBOX_HOST_TOKEN: ${SANDBOX_HOST_TOKEN:-}
       SANDBOX_HOST_DISK_KEY: ${SANDBOX_HOST_DISK_KEY:-}

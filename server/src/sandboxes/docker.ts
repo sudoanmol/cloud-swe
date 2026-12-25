@@ -1,4 +1,4 @@
-// The client of the Docker test double (server/test/support/sandbox.ts), which stands in for E2B in `bun run test`.
+// The client of the Docker test double (server/test/support/sandbox.ts), which stands in for the real providers in `bun run test`.
 
 import { Buffer } from 'node:buffer';
 
@@ -24,7 +24,7 @@ export const DockerWorkspaceInfo = z.strictObject({ state: z.enum(['running', 's
 // Large enough for a changes read, which reads back at most 3 MB of Git's answer, file records and patches together.
 export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
 
-// Like E2B's metadata, the double keeps which installation created a workspace; one made without it carries none.
+// The double keeps which installation created a workspace; one made without it carries none.
 export const DockerCreate = z.strictObject({ installationId: z.string().optional() });
 
 export const DockerListed = z.array(

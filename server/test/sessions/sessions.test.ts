@@ -110,7 +110,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
 
 test('a provider with no key fails closed, and a sandbox at another one still holds its slot', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
-  const noProvider = { WORKSPACE_BACKEND: 'e2b' };
+  const noProvider = { WORKSPACE_BACKEND: 'vm' };
 
   const refused = async () => refusal(await rig.createResponse());
   const notConfigured = { status: 503, code: 'sandbox_not_configured' };

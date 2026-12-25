@@ -27,7 +27,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 ## Working rules
 
 - **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
-- **E2B, Boat and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
+- **Boat and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
 - **A tool** is made with `defineTool` (`harness/tools.ts`). Set `replay: 'safe'` only if running a call twice does no more than running it once. The harness imports no tool, model or image code: it is given them.
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
@@ -58,16 +58,16 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
 
-| Flag                                  | Real                                                  | Cost        |
-| ------------------------------------- | ----------------------------------------------------- | ----------- |
-| `--e2b`                               | Sandboxes, which it deletes                           | Cents       |
-| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up      | Free        |
-| `--anthropic`, `--google`, `--openai` | That provider's models                                | Cents       |
-| `--e2b --github --anthropic`          | Also a real model in a real sandbox, secrets included | About $0.05 |
+| Flag                                  | Real                                                    | Cost        |
+| ------------------------------------- | ------------------------------------------------------- | ----------- |
+| `--vm`                                | Sandboxes on a sandbox server, which must be a test one | Free        |
+| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up        | Free        |
+| `--anthropic`, `--google`, `--openai` | That provider's models                                  | Cents       |
+| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included   | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes two of the plan's starts.
 
-Run the last after changing `prompts/environment.md` or the `request_network_secret` tool. To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`), pass `E2B_TEMPLATE=<name>`, and delete it afterwards.
+Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
 ### Benchmark
 
@@ -102,16 +102,9 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
 - A zod object keeps the schema's order of keys, not the input's: compare stored JSON only with JSON that went through the same schema.
 
-**E2B**
-
-- A new tool, or a change to `cswe-exec`, reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`, which needs rustup). A sandbox made before keeps the old one.
-- `setEnvs` reaches only the build. A variable for commands goes in a file under `/etc/profile.d/`, which also runs in the build steps.
-- `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. Git needs `Basic`.
-- Its logs keep command text and `envs`, but not files. No value goes into a command.
-- Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
-
 **Boat**
 
+- Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
 - Its API refuses a delete without the sandbox's ID in the header `X-Ascii-Confirm-Delete`.
 - For two minutes after a create that came to nothing, its key counts as in use.
 - It sees our server at an IPv6 address when there is one, but its sandboxes are reached over IPv4: ask for the own address over IPv4 (`askAddress`).

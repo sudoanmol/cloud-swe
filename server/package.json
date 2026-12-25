@@ -4,8 +4,7 @@
   "scripts": {
     "dev": "bun --watch --env-file=../.env src/index.ts",
     "typecheck": "bun check",
-    "test": "bun test --parallel --timeout 120000 ./test",
-    "e2b:template": "bun --env-file=../.env scripts/e2b-template.ts"
+    "test": "bun test --parallel --timeout 120000 ./test"
   },
   "dependencies": {
     "@cloud-swe/protocol": "workspace:*",
@@ -17,7 +16,6 @@
     "@opentelemetry/resources": "3.1.2",
     "@opentelemetry/sdk-trace": "3.1.2",
     "diff": "9.0.0",
-    "e2b": "2.68.0",
     "effect": "4.2.1",
     "hono": "5.0.3",
     "jose": "6.3.1",

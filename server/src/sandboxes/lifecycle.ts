@@ -103,7 +103,7 @@ export class Workspaces {
         outage: () => void this.keepAwake(provider),
       });
 
-    this.rooms = { boat: room('boat'), docker: room('docker'), e2b: room('e2b'), vm: room('vm') };
+    this.rooms = { boat: room('boat'), docker: room('docker'), vm: room('vm') };
 
     this.provisioner = new Provisioner(
       db,
@@ -415,8 +415,8 @@ export class Workspaces {
     // One that is being woken already reads `running`, and isn't usable yet.
     if (entry.state === 'stopped' || this.waking.has(entry.id) || this.sleeping.has(entry.id)) return true;
 
-    // E2B wakes one by itself on any call. The others refuse the call, and may have put the sandbox to sleep
-    // since anybody here looked: a command sent to it then would end as lost.
+    // The provider refuses a call to one that sleeps, and may have put it to sleep since anybody here looked: a command
+    // sent to it then would end as lost.
     if (!hasOwnLimits(entry.provider)) return false;
     const live = await this.inspect(entry);
 
@@ -434,8 +434,7 @@ export class Workspaces {
   /**
    * Work in a sandbox outside a run of its chat: what the app opens, or what the agent that made the chat takes from it.
    * Waits for one still being made, wakes a stopped one under the cap, runs `work` on it, then sets its deadline to the
-   * TTL for that from now. That comes after the work because the work's own E2B connect leaves a longer default deadline.
-   * Never starts a run, waits for room or replaces a deleted sandbox. The app gets none of the last starts.
+   * TTL for that from now. Never starts a run, waits for room or replaces a deleted sandbox. The app gets none of the last starts.
    */
   async whileActive<T>(
     sessionId: string,
@@ -676,8 +675,7 @@ export class Workspaces {
    * to the idle TTL so the sandbox stops soon after the run and frees its slot, and `spent` to the shorter one of a
    * sandbox that probably nobody needs again.
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
-   * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
-   * of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
+   * A sandbox can stop even mid-run, so an active run then resumes it instead of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
    * is a failure, and the next tick tries again. A first sandbox without a row reads `starting`: it has its own deadline
    * once it is made, and a tick never tries again to make one.
    */

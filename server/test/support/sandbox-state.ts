@@ -1,6 +1,6 @@
 import { connect, disconnect } from './sandbox-network.ts';
 
-// Lifecycle of the Docker test double, mirroring an E2B pause: a deadline that ignores activity, stop freezes processes
+// Lifecycle of the Docker test double, as at our own sandbox server: a deadline that ignores activity, stop freezes processes
 // and keeps the disk, resume continues them after a short `starting` phase and only ever raises a running deadline,
 // delete is final.
 const DEFAULT_TTL_SECONDS = 3600;
@@ -31,14 +31,14 @@ export function create(id: string, installationId: string | undefined, internet:
   }
 }
 
-/** Like E2B's list filtered by metadata: the boxes one installation created. */
+/** The boxes one installation created. */
 export function list(installationId: string) {
   return [...boxes].flatMap(([sandboxId, box]) =>
     box.installationId === installationId ? [{ sandboxId, installationId, startedAt: box.startedAt }] : [],
   );
 }
 
-/** `null` once deleted, like E2B's not-found. */
+/** `null` once deleted. */
 export function stateOf(id: string) {
   return boxes.get(id)?.state ?? null;
 }
@@ -66,7 +66,7 @@ export function stop(id: string) {
   signal(box, 'SIGSTOP');
 }
 
-/** Sets the deadline to now + ttl, like E2B's setTimeout. */
+/** Sets the deadline to now + ttl. */
 export function renew(id: string, ttlSeconds: number) {
   const box = boxes.get(id);
 
@@ -75,7 +75,7 @@ export function renew(id: string, ttlSeconds: number) {
   box.deadline = Date.now() + ttlSeconds * 1000;
 }
 
-/** Like E2B's connect: continues a paused sandbox, and on a running one only raises the deadline. */
+/** Continues a paused sandbox, and on a running one only raises the deadline. */
 export function resume(id: string, ttlSeconds: number | undefined) {
   const box = boxes.get(id);
 
@@ -106,7 +106,7 @@ export function remove(id: string) {
   boxes.delete(id);
 }
 
-// E2B pauses a sandbox when its deadline passes, even mid-command.
+// A sandbox pauses when its deadline passes, even mid-command.
 setInterval(() => {
   for (const [id, box] of boxes) if (box.state !== 'stopped' && Date.now() > box.deadline) stop(id);
 }, 200).unref();

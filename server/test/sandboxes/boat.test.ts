@@ -13,7 +13,6 @@ import { vmDouble } from '../support/vm-double.ts';
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100' };
 
 const NO_KEYS = {
-  E2B_API_KEY: undefined,
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
   SANDBOX_HOST_URL: undefined,
@@ -234,6 +233,23 @@ test('a create whose answer got lost is found again, and never makes a second sa
   assert.match(rig.lastOutput(), /here/);
   assert.equal(double.boxes.size, 1);
   assert.equal(double.starts.length, 1, 'its label found it');
+});
+
+test('a chat for which Boat may hold more than one sandbox gets no other one', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  double.loses = true;
+  // Two that carry the chat's label. Nobody can say which one is its own.
+  double.twice = true;
+
+  const log = await printed(async () => {
+    const { id } = await rig.create();
+    await rig.run(id, 'go', rig.bash('echo here'));
+  });
+
+  assert.match(log, /sandbox_creation_unconfirmed/);
+  assert.match(rig.lastOutput(), /could not be started/);
+  assert.equal(double.starts.length, 1);
 });
 
 test('a chat waits while Boat has no machine, and asks with the same key', async () => {

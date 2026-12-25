@@ -41,8 +41,8 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   if (state === 'starting') return active;
   if (state !== 'running') return false;
 
-  // On the final step too, so that the GitHub token outlives a sandbox at E2B, which runs for minutes more. One on our own
-  // server may stay awake for an hour, and a program that goes on in it can outlive the token: the next command renews it.
+  // On the final step too, so that a program that goes on after the run has the GitHub token for longer. A sandbox may stay
+  // awake for an hour, and the program can outlive the token: the next command renews it.
   await resyncSandbox(host);
 
   // Every step, the final one included, while the sandbox runs anyway: background commands are refreshed only when

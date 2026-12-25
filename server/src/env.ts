@@ -41,10 +41,10 @@ const Env = z.object({
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
   GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
-  // `docker` is the test double inside `bun run test`, `e2b` is E2B, `vm` is a server of our own (sandbox-host/), and
-  // `boat` is Boat (sandboxes/boat.ts).
-  WORKSPACE_BACKEND: z.enum(['docker', 'e2b', 'vm', 'boat']).default('e2b'),
-  // Comma-separated E2B template names sessions may request.
+  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), `vm` is a server of our own (sandbox-host/), and
+  // `docker` is the test double inside `bun run test`.
+  WORKSPACE_BACKEND: z.enum(['boat', 'vm', 'docker']),
+  // Comma-separated template names sessions may request.
   WORKSPACE_TEMPLATES: z
     .string()
     .transform((names) => names.split(',').map((name) => name.trim()))
@@ -55,7 +55,6 @@ const Env = z.object({
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,
   OPENAI_API_KEY: optional,
-  E2B_API_KEY: optional,
   DOCKER_SANDBOX_URL: optional,
   DOCKER_SANDBOX_TOKEN: optional,
   // Our own sandbox server: its https address on the tailnet, and its API token.
@@ -75,8 +74,7 @@ const Env = z.object({
   FIRECRAWL_API_KEY: optional,
   // Running sandboxes allowed at once.
   MAX_SANDBOXES: z.coerce.number().int().positive().default(4),
-  // A sandbox is deleted after this long without activity, and an archived session this long after it was archived.
-  SANDBOX_DELETE_AFTER_DAYS: positive(7),
+  // An archived session is deleted this long after it was archived.
   ARCHIVE_RETENTION_DAYS: positive(ARCHIVE_RETENTION_DAYS),
   // How often an active run renews its sandbox's deadline (sandboxes/settings.ts).
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
@@ -134,5 +132,8 @@ export function readEnv(source: Readonly<Record<string, string | undefined>>): E
   if (parsed.success) return parsed.data;
   const names = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  throw new Error(`Missing or malformed settings: ${[...names].join(', ')}`);
+  // Nobody should land on one of the two without having chosen it.
+  const choices = names.has('WORKSPACE_BACKEND') ? '. WORKSPACE_BACKEND is where sandboxes run: `boat` or `vm`' : '';
+
+  throw new Error(`Missing or malformed settings: ${[...names].join(', ')}${choices}`);
 }

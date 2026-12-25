@@ -5,18 +5,16 @@ import { type Duration, Effect } from 'effect';
 import { logCallFailed } from '../lib/errors.ts';
 import { boat, BOAT_RECORDS } from './boat.ts';
 import { docker } from './docker.ts';
-import { e2b } from './e2b.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type { CopyRequest, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 import { vm } from './vm.ts';
 
-const PROVIDERS = { boat, docker, e2b, vm } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker, vm } satisfies Record<WorkspaceProvider, Provider>;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
-  ...(env.E2B_API_KEY ? (['e2b'] as const) : []),
   ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
 ];
@@ -44,9 +42,9 @@ const call = <A>(
   );
 
 /**
- * Creates the creation's sandbox at `at`, unless an earlier try made it and only its answer was lost: E2B has no
- * idempotency key. The sandbox is stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever
- * lists by. `isNew`: the provider made it now.
+ * Creates the creation's sandbox at `at`, unless an earlier try made it and only its answer was lost. The sandbox is
+ * stamped with `installationId`, this installation's own ID, which is all the orphan sweep ever lists by. `isNew`: the
+ * provider made it now.
  */
 export async function provisionWorkspace(
   env: ProviderKeys,
@@ -128,8 +126,8 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
 /**
- * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At the
- * others this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At our
+ * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
 export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {

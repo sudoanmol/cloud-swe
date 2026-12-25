@@ -15,7 +15,6 @@ mkdir "$staging/bin"
 cp "$(sandbox-host/guest/build.sh)" sandbox-host/guest/cswe-exec.service "$staging/bin/"
 (cd sandbox-host/host && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$release" -o "$staging/bin/cswe-host" .)
 cp -R sandbox-host/deploy sandbox-host/image "$staging/"
-cp server/scripts/e2b-template/runc "$staging/image/files/runc"
 
 to=/opt/cswe/releases/$release
 # Unpacked beside an earlier copy and swapped in, because the server may be running from it.

@@ -100,8 +100,7 @@ export class Provisioner {
   private readonly env: Env;
   private readonly first: FirstSandbox;
   private readonly rooms: Record<WorkspaceProvider, RoomLine>;
-  // E2B has no idempotency key on create, and its list takes up to about half a second to show a new sandbox (measured).
-  // So everyone who needs a chat's first sandbox shares one lookup and create, kept until the sandbox is set up.
+  // Everyone who needs a chat's first sandbox shares one lookup and create, kept until the sandbox is set up.
   private readonly making = singleFlight<Result<WorkspaceEntry>>();
   // By workspace ID, until when a create that got no clear answer may still turn up at the provider.
   private readonly landing = new Map<string, number>();

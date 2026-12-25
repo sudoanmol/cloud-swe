@@ -78,7 +78,7 @@ function githubHeaders(token: string, api: boolean): HostHeaders {
 const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbox.root(), 'env.json');
 
 async function writeEnvFile(sandbox: Sandbox, path: string, content: string, first: boolean) {
-  // The content goes through the files API, which E2B doesn't log; the command's text holds only paths. Until a sync
+  // The content goes through the files API; the command's text, which other programs can read, holds only paths. Until a sync
   // succeeded no command is told of the file, so nothing can read the first one half written.
   if (first) return sandbox.write(path, content, AbortSignal.timeout(10_000));
   await sandbox.write(path + '.next', content, AbortSignal.timeout(10_000));
