@@ -292,6 +292,139 @@ func TestAnImageStaysWhileItsVMMayRead(t *testing.T) {
 	}
 }
 
+// What fails once is done later, without a restart of the service.
+func TestWhatWasLeftUndoneIsDoneLater(t *testing.T) {
+	cgroups = t.TempDir()
+	for what, test := range map[string]struct {
+		before, after state
+		hasVM         bool
+	}{
+		"a delete whose VM didn't end":       {deleting, "", true},
+		"a delete whose files didn't go":     {deleting, "", false},
+		"a sleep whose VM didn't end":        {stopped, stopped, true},
+		"a VM that ended and nobody noticed": {running, stopped, false},
+		"a sandbox that sleeps":              {stopped, stopped, false},
+		"a sandbox that runs":                {running, running, true},
+	} {
+		s, p := testServer(t)
+		h, asked := s.host.Load(), filepath.Join(t.TempDir(), "asked")
+		fakeSystem(t, "inactive")
+		// The unit's folder goes with its process.
+		script := "#!/bin/sh\ncase $1 in show) echo inactive;; stop) echo stop >>" + asked + "; rm -rf " + p.cgroup("") + ";; esac\n"
+		must(t, os.WriteFile(filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "systemctl"), []byte(script), 0o700))
+		if test.hasVM {
+			must(t, os.MkdirAll(p.cgroup(""), 0o700))
+		}
+		must(t, os.MkdirAll(p.dir, 0o700))
+		must(t, h.store.setState(first, test.before))
+		b := h.box(first)
+
+		// Somebody is still at it.
+		must(t, b.acquire(context.Background()))
+		must(t, h.settleAgain())
+		time.Sleep(50 * time.Millisecond)
+		b.release()
+		if now, err := h.store.get(first); err != nil || now.state != test.before {
+			t.Errorf("%s, and somebody holds it: %s %v", what, now.state, err)
+		}
+
+		must(t, h.settleAgain())
+		must(t, b.acquire(context.Background()))
+		b.release()
+		if now, err := h.store.get(first); now.state != test.after || (err != nil) != (test.after == "") {
+			t.Errorf("%s: %s %v", what, now.state, err)
+		}
+		if p.hasVM() && test.before != running || exists(p.dir) == (test.before == deleting) {
+			t.Errorf("%s: something is left", what)
+		}
+		if quiet := test.before == test.after && test.hasVM == (test.after == running); quiet && exists(asked) {
+			t.Errorf("%s: its VM was ended", what)
+		}
+		must(t, os.RemoveAll(p.cgroup("")))
+	}
+
+	// After the end of this process has begun, nothing starts.
+	s, _ := testServer(t)
+	h := s.host.Load()
+	fakeSystem(t, "inactive")
+	h.closing.Store(true)
+	must(t, h.store.setState(first, starting))
+	must(t, h.settleAgain())
+	must(t, h.box(first).acquire(context.Background()))
+	if now, err := h.store.get(first); err != nil || now.state != starting {
+		t.Errorf("at the end it was worked on, and is %s: %v", now.state, err)
+	}
+}
+
+// Its VM reads an image that the record of a new start wouldn't name any more.
+func TestNoStartBeginsWhileAnOldVMIsLeft(t *testing.T) {
+	cgroups = t.TempDir()
+	fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	h.config.anyKernel = true
+	_, err := h.store.setAsleep(first, 2, h.kernel, 0, asked, time.Now())
+	must(t, err)
+	must(t, os.MkdirAll(p.cgroup(""), 0o700))
+	refused := func(why string) {
+		if to, err := h.resume(context.Background(), first, time.Minute); err == nil {
+			t.Errorf("%s, and it is %s", why, to)
+		}
+		if now, err := h.store.get(first); err != nil || now.state != stopped || now.nextImage != 2 {
+			t.Errorf("%s, and it is %s with image %d: %v", why, now.state, now.nextImage, err)
+		}
+	}
+	must(t, os.MkdirAll(p.image(1), 0o700))
+	must(t, os.MkdirAll(p.image(2), 0o700))
+	refused("its VM doesn't end")
+	// To make room it loses the image of its next wake, but not the one that its VM reads.
+	must(t, h.dropImage(first))
+	if !exists(p.image(1)) {
+		t.Error("the image that its VM reads is gone")
+	}
+	_, err = h.store.db.Exec("UPDATE sandboxes SET next_image = 2")
+	must(t, err)
+
+	fakeSystem(t, "inactive")
+	h.config.countMB = 1 << 40
+	refused("there is no room")
+	if exists(p.image(1)) || !exists(p.image(2)) {
+		t.Error("it doesn't have the image of its next wake, and that alone")
+	}
+}
+
+// Then it can't be frozen for good, or read an image that nobody keeps.
+func TestAVMThatCannotGoOnCountsAsStopped(t *testing.T) {
+	fakeSystem(t, "active")
+	s, p := testServer(t)
+	h := s.host.Load()
+	must(t, os.MkdirAll(p.image(1), 0o700))
+	r, err := h.store.get(first)
+	must(t, err)
+	if err := h.thaw(p, r); err == nil {
+		t.Error("it went on")
+	}
+	if now, err := h.store.get(first); err != nil || now.state != stopped || !exists(p.image(1)) {
+		t.Errorf("it is %s: %v", now.state, err)
+	}
+}
+
+// A restart must not leave a VM frozen because systemd was slow to answer.
+func TestARestartLooksForAVMThatSystemdSaysNothingAbout(t *testing.T) {
+	s, p := testServer(t)
+	h := s.host.Load()
+	fakeSystem(t, "active")
+	must(t, os.WriteFile(filepath.Join(strings.Split(os.Getenv("PATH"), ":")[0], "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	called := make(chan struct{}, 8)
+	listenAs(t, p, p.api(), func(net.Conn) { called <- struct{}{} })
+	r, err := h.store.get(first)
+	must(t, err)
+	_ = h.settle(h.box(first), r)
+	if len(called) == 0 {
+		t.Error("its VM wasn't asked")
+	}
+}
+
 // A create that waited for room records its sandbox just before the delete writes the ID down.
 func TestADeleteFindsWhatACreateJustMade(t *testing.T) {
 	fakeSystem(t, "inactive")

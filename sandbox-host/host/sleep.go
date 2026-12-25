@@ -158,11 +158,19 @@ func (h *host) thaw(p place, r record) error {
 	if err == nil {
 		return p.tidy(r.usedImage)
 	}
+	return errors.Join(err, h.giveUp(p, r))
+}
+
+// giveUp ends a VM that can't go on. Its sandbox has stopped then, also when the VM doesn't end in time: settleAgain ends
+// it later, and until then its image stays.
+func (h *host) giveUp(p place, r record) error {
 	h.book.drop(r.id, false)
-	if stop := p.stopUnit(context.Background()); stop != nil {
-		return errors.Join(err, stop)
+	stop := p.stopUnit(context.Background())
+	err := errors.Join(stop, h.store.setState(r.id, stopped))
+	if stop == nil {
+		err = errors.Join(err, p.tidy())
 	}
-	return errors.Join(err, h.store.setState(r.id, stopped), p.tidy())
+	return err
 }
 
 // goOn makes sure that a VM which has memory runs, whoever froze it, and gives it the time.
@@ -267,9 +275,7 @@ func (h *host) pause(ctx context.Context, id string) error {
 // sleepNow puts a sandbox to sleep unless somebody else holds it: nobody waits for a box while others wait for them.
 func (h *host) sleepNow(id string, because reason) error {
 	b := h.box(id)
-	select {
-	case b.changing <- struct{}{}:
-	default:
+	if !b.tryAcquire() {
 		return errBusy
 	}
 	defer b.release()

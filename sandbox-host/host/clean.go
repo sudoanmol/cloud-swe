@@ -98,7 +98,12 @@ func (h *host) dropImage(id string) error {
 	if err := h.store.dropImage(id); err != nil {
 		return err
 	}
-	return h.config.place(r.slot).tidy()
+	p := h.config.place(r.slot)
+	if p.hasVM() {
+		// It didn't end in time, and may still read an image. settleAgain ends it, and deletes them all.
+		return nil
+	}
+	return p.tidy()
 }
 
 // deleteUnused deletes a sandbox unless somebody has used it since it was picked.

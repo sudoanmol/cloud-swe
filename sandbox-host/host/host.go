@@ -165,6 +165,16 @@ func (b *box) acquire(ctx context.Context) error {
 	}
 }
 
+// tryAcquire is acquire without the wait. It says false when somebody else has the box.
+func (b *box) tryAcquire() bool {
+	select {
+	case b.changing <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 func (b *box) release() { <-b.changing }
 
 // visible is the sandbox as callers may see it: one being deleted is gone, and one being made is starting.
@@ -500,6 +510,12 @@ func (h *host) resume(ctx context.Context, id string, working time.Duration) (st
 		return r.state, err
 	}
 	return h.begin(waiting, b, "start", id, func(o *offer) error {
+		// One that couldn't be ended reads an image that the record of a start no longer names.
+		if h.config.place(r.slot).hasVM() {
+			if err := h.settle(b, r); err != nil {
+				return err
+			}
+		}
 		held := r.held
 		if r.nextImage == 0 {
 			held = 0

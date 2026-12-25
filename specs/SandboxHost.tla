@@ -39,7 +39,7 @@
     - A shutdown of the server. No start begins any more, those under way end, and then each sandbox sleeps as it
       always does. Where that fails, it is a PowerLoss.
     - A new host kernel and a full disk, which drop images. DropImage stands for both.
-    - A VM that can't be ended after a failed start. Its image stays then, until the next start or a restart.
+    - A VM that can't be ended after a failed start. As after a sleep (EndFails), its image stays until SettleAgain.
 
   Each switch takes one guard away and has a .cfg that sets it alone, which `bun run verify` expects to fail.
 
@@ -200,16 +200,27 @@ Thaw(b) ==
 ThawFails(b) ==
   /\ pc[b] = "thaw"
   /\ stops < Stops /\ stops' = stops + 1
-  /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ st' = IF st[b] = "running" THEN [st EXCEPT ![b] = "stopped"] ELSE st
-  /\ Go(b, "tidy")
-  /\ UNCHANGED <<next, used, working, light, gone, files, torn, last, passed, load, parent, room, victim, tried, asked, broken, calls>>
+  /\ Go(b, "end")
+  /\ UNCHANGED <<next, used, working, light, gone, server, load, parent, room, victim, tried, asked, broken, calls>>
 
 End(b) ==
   /\ pc[b] = "end"
   /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
   /\ Go(b, "tidy")
   /\ UNCHANGED <<db, files, torn, last, passed, load, parent, room, victim, tried, asked, stops, broken, calls>>
+
+\* The disk is so busy that the VM's process doesn't end in time.
+EndFails(b) ==
+  /\ pc[b] = "end" /\ vm[b] # "none"
+  /\ stops < Stops /\ stops' = stops + 1
+  /\ Go(b, "idle")
+  /\ UNCHANGED <<db, server, load, parent, room, victim, tried, asked, broken, calls>>
+
+SettleAgain(b) ==
+  /\ st[b] = "stopped" /\ vm[b] # "none" /\ ~Held(b)
+  /\ Go(b, "end")
+  /\ UNCHANGED <<db, server, load, parent, room, victim, tried, asked, stops, broken, calls>>
 
 \* tidy(): only the image of the next wake stays, and the one a VM runs from.
 Kept(b) == {next[b]} \cup (IF vm[b] = "none" \/ UsedImageDeleted THEN {} ELSE {used[b]})
@@ -242,12 +253,18 @@ Settles(b) ==
   /\ light' = [light EXCEPT ![b] = TRUE]
   /\ UNCHANGED <<st, next, used, working, gone, server, service, stops, calls, broken>>
 
+\* An old VM that didn't end in time is ended before the start is recorded, and its image goes.
 Serve(b) ==
   /\ asked[b] /\ ~Held(b)
   /\ IF st[b] = "stopped"
-     THEN Go(b, "queue") /\ UNCHANGED asked
-     ELSE asked' = [asked EXCEPT ![b] = FALSE] /\ UNCHANGED pc
-  /\ UNCHANGED <<db, server, load, parent, room, victim, tried, stops, broken, calls>>
+     THEN /\ Go(b, "queue") /\ UNCHANGED asked
+          /\ IF LaunchUnproven \/ vm[b] = "none"
+             THEN UNCHANGED <<vm, from, files, torn>>
+             ELSE /\ vm' = [vm EXCEPT ![b] = "none"] /\ from' = [from EXCEPT ![b] = 0]
+                  /\ files' = [files EXCEPT ![b] = @ \cap {next[b]}]
+                  /\ torn' = [torn EXCEPT ![b] = @ \cap {next[b]}]
+     ELSE asked' = [asked EXCEPT ![b] = FALSE] /\ UNCHANGED <<pc, vm, from, files, torn>>
+  /\ UNCHANGED <<db, last, passed, load, parent, room, victim, tried, stops, broken, calls>>
 
 \* copy() holds the parent first, and then waits for room.
 Copy(c, p) ==
@@ -519,7 +536,7 @@ Recover(b) ==
 ----
 \* What the service does by itself once it can.
 Work(b) ==
-  \/ Freeze(b) \/ Write(b) \/ Flush(b) \/ Record(b) \/ Thaw(b) \/ End(b) \/ Tidy(b)
+  \/ Freeze(b) \/ Write(b) \/ Flush(b) \/ Record(b) \/ Thaw(b) \/ End(b) \/ SettleAgain(b) \/ Tidy(b)
   \/ Serve(b) \/ Queue(b) \/ Admit(b) \/ PickHeld(b) \/ Slept(b) \/ Refuse(b) \/ (\E v \in Boxes : Pick(b, v))
   \/ Clone(b) \/ GiveUp(b) \/ ForgetImage(b) \/ Launch(b) \/ Load(b) \/ GoOn(b) \/ Boot(b) \/ Tell(b)
   \/ Noticed(b) \/ DeleteLooks(b) \/ FinishDelete(b) \/ Recover(b)
@@ -527,7 +544,7 @@ Work(b) ==
 Next ==
   \/ \E b \in Boxes :
        \/ Work(b)
-       \/ FallAsleep(b) \/ SleepFails(b) \/ ThawFails(b) \/ LoadFails(b) \/ StartFails(b)
+       \/ FallAsleep(b) \/ SleepFails(b) \/ ThawFails(b) \/ EndFails(b) \/ LoadFails(b) \/ StartFails(b)
        \/ Ask(b) \/ WorkEnds(b) \/ Settles(b) \/ Dies(b) \/ DropImage(b) \/ Delete(b)
        \/ \E p \in Boxes : Copy(b, p)
   \/ Crash \/ PowerLoss
@@ -543,7 +560,7 @@ Fits == Cardinality({b \in Boxes : vm[b] # "none" /\ ~light[b]}) <= Cap
 ImageKept == \A b \in Boxes : vm[b] \in {"frozen", "running"} /\ from[b] # 0 => from[b] \in files[b]
 
 Deleted == \A b \in Boxes : gone[b] = "answered" => st[b] \in {"none", "deleting"}
-NothingLeft == \A b \in Boxes : pc[b] = "idle" /\ st[b] = "stopped" => files[b] \subseteq {next[b]}
+NothingLeft == \A b \in Boxes : pc[b] = "idle" /\ st[b] = "stopped" /\ vm[b] = "none" => files[b] \subseteq {next[b]}
 
 Answered == \A b \in Boxes : asked[b] ~> ~asked[b]
 CopyEnds == \A b \in Boxes : parent[b] # None ~> parent[b] = None

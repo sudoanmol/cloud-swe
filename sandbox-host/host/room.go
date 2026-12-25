@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -205,9 +206,13 @@ func (h *host) clearCache(r record) {
 	slog.Info("caches cleared", "sandbox", r.id, "before", freed.Before, "after", freed.After, "swap", freed.Swap)
 }
 
-func (p place) cgroup(file string) string {
-	return "/sys/fs/cgroup/cswe.slice/" + p.unit() + "/" + file
-}
+// Where systemd keeps the units of all VMs, each in a folder of its own. A test has another one.
+var cgroups = "/sys/fs/cgroup/cswe.slice"
+
+func (p place) cgroup(file string) string { return filepath.Join(cgroups, p.unit(), file) }
+
+// hasVM is whether anything is left of its VM's process. unitEnded proves it, but costs more.
+func (p place) hasVM() bool { return exists(p.cgroup("")) }
 
 // memoryStat reads what the VM's process has, by the kernel's names.
 func (p place) memoryStat() map[string]int64 {
