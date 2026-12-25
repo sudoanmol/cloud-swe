@@ -19,11 +19,13 @@ trap 'rm -rf "$staging"' EXIT
 chmod 755 "$staging"
 
 # Only what runs there. The rest of the repository stays here.
-git archive "$release" .bun-version bunfig.toml package.json tsconfig.json bun.lock protocol server deploy sandbox-host/image |
-  tar -xf - -C "$staging"
+files=(.bun-version bunfig.toml package.json tsconfig.json bun.lock protocol server deploy)
+# An older commit has nothing for Boat.
+git cat-file -e "$release:sandbox-host/image/boat.sh" 2>/dev/null && boat=yes || boat=
+git archive "$release" "${files[@]}" ${boat:+sandbox-host/image} | tar -xf - -C "$staging"
 
 # For sandboxes at Boat, two programs of the same commit: one for the server and one for the sandboxes.
-if ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[^\"]' /etc/cloud-swe.env"; then
+if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[^\"]' /etc/cloud-swe.env"; then
   machine=$(ssh -n "$host" uname -m)
   source=$staging/source
   mkdir "$source" "$staging/bin"

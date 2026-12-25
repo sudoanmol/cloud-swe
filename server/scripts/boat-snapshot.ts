@@ -17,10 +17,13 @@ const env = z
     BOAT_SNAPSHOT: z.string().default('cloud-swe'),
     TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
   })
-  .parse(process.env);
+  // A line left blank counts as none, as in the server's own settings.
+  .parse(Object.fromEntries(Object.entries(process.env).filter(([, value]) => value)));
 
 const Ran = z.object({ exitCode: z.number().nullable(), stdout: z.string(), stderr: z.string() });
-const Saved = z.object({ snapshot: z.object({ status: z.enum(['saving', 'ready', 'failed']) }) });
+const Saved = z.object({
+  snapshot: z.object({ status: z.enum(['saving', 'ready', 'failed']), sourceSandboxId: z.string() }),
+});
 
 const program = process.argv[2];
 
@@ -29,12 +32,14 @@ const image = join(import.meta.dirname, '../../sandbox-host/image');
 const limit = AbortSignal.timeout(30 * 60_000);
 const { certificate } = await readIdentity(env, limit);
 
+const bytesOf = (...path: string[]) => Bun.file(join(...path)).bytes();
+
 const files = new Bun.Archive(
   {
-    'boat.sh': Bun.file(join(image, 'boat.sh')),
-    'sandbox.sh': Bun.file(join(image, 'files/sandbox.sh')),
-    runc: Bun.file(join(import.meta.dirname, 'e2b-template/runc')),
-    'cswe-exec': Bun.file(program),
+    'boat.sh': await bytesOf(image, 'boat.sh'),
+    'sandbox.sh': await bytesOf(image, 'files/sandbox.sh'),
+    runc: await bytesOf(import.meta.dirname, 'e2b-template/runc'),
+    'cswe-exec': await bytesOf(program),
     'ca.crt': certificate,
   },
   { compress: 'gzip' },
@@ -49,14 +54,19 @@ const wanted = {
   monitoring: false,
 };
 
-/** Makes the machine, as soon as Boat has one. */
+/** Makes the machine, as soon as Boat has one. Asked again with the same key, Boat makes no second one. */
 async function make() {
+  const once = { 'Idempotency-Key': crypto.randomUUID() };
+
   for (;;) {
     try {
-      return One.parse(await ask(env, 'POST', '/sandboxes', limit, wanted)).sandbox.id;
+      return One.parse(await ask(env, 'POST', '/sandboxes', limit, wanted, once)).sandbox.id;
     } catch (error) {
-      if (!(error instanceof WorkspaceError) || error.reason !== 'no_room') throw error;
-      console.log('Boat has no machine now. Asking again in 20 seconds.');
+      const isAnswer = error instanceof WorkspaceError && !['no_room', 'unavailable'].includes(error.reason);
+
+      if (isAnswer || error instanceof z.ZodError) throw error;
+      limit.throwIfAborted();
+      console.log('Boat has no machine now, or did not answer. Asking again in 20 seconds.');
       await setTimeout(20_000, undefined, { signal: limit });
     }
   }
@@ -73,7 +83,7 @@ try {
   const ran = await ask(env, 'POST', `${pathOf(id)}/commands`, limit, {
     user: 'root',
     command:
-      'set -o pipefail; mkdir /root/cswe && cd /root/cswe && base64 -d | tar -xz && bash boat.sh 2>&1 | tail -c 4000',
+      'set -o pipefail; mkdir /root/cswe && cd /root/cswe && base64 -d | tar -xz && bash boat.sh 2>&1 | tail -c 4000 && test -s /usr/local/bin/cswe-exec',
     stdin: Buffer.from(await files.bytes()).toString('base64'),
     timeoutSeconds: 280,
   });
@@ -86,7 +96,9 @@ try {
 
   while (status === 'saving') {
     await setTimeout(2000, undefined, { signal: limit });
-    status = Saved.parse(await ask(env, 'GET', `/saved-snapshots/${env.BOAT_SNAPSHOT}`, limit)).snapshot.status;
+    const { snapshot } = Saved.parse(await ask(env, 'GET', `/saved-snapshots/${env.BOAT_SNAPSHOT}`, limit));
+    // Until the save begins, the name may still be the last one's.
+    if (snapshot.sourceSandboxId === id) status = snapshot.status;
   }
 
   if (status !== 'ready') throw new Error(`Boat could not save ${env.BOAT_SNAPSHOT}`);

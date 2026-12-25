@@ -68,8 +68,9 @@ if [[ -x $release/bin/cswe-host ]]; then
     systemctl restart $tunnels
   fi
 
-  # What new sandboxes start from, made again when a part of it has changed.
-  recipe=$(cat "$release/bin/recipe" $keys/ca/ca.crt | sha256sum | cut -d ' ' -f 1)
+  # What new sandboxes start from, made again when a part of it has changed, or its name or the account.
+  recipe=$({ cat "$release/bin/recipe" $keys/ca/ca.crt && grep -E '^BOAT_(API_KEY|SNAPSHOT)=' /etc/cloud-swe.env; } |
+    sha256sum | cut -d ' ' -f 1)
 
   if [[ $(cat "$root/boat-snapshot" 2>/dev/null) != "$recipe" ]]; then
     echo 'Saving the snapshot that sandboxes at Boat start from. This takes some minutes.'
