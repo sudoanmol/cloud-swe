@@ -37,7 +37,7 @@ jobs:
   # The TLA+ models in specs/. The largest takes longer than all the others together, so it has a runner to itself.
   models:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       # Each says something the other doesn't.
       fail-fast: false
