@@ -57,7 +57,7 @@
   Delegation.tla.
   Asking for the last request again, to keep its prompt cache while a command runs, changes no input.
   Neither does logging a run's start and end, nor a call that waits for the edits asked for before it: one that is
-  stopped meanwhile never begins.
+  stopped meanwhile never begins. The answer to a question takes the chat out of the archive in the write that saves it.
 *)
 EXTENDS Naturals, FiniteSets
 
