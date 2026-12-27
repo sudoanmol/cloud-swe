@@ -19,6 +19,23 @@ export const toolDescriptions = {
   write: write.trim(),
 };
 
+/** Only the chat a person talks to has the tool that asks them for a key's hosts. */
+const networkNotes = (isForSubagent: boolean): string =>
+  environmentNotes
+    .trim()
+    .replace(
+      '{{ASK_FOR_HOSTS}}',
+      isForSubagent
+        ? 'end your work with a report that names the key, the hosts and the header: only the agent that gave you your task can ask the user for them.'
+        : 'use `request_network_secret`: find its arguments with `tool_search` and run it with `tool_call`.',
+    )
+    .replace(
+      '{{CORRECT_HEADER}}',
+      isForSubagent
+        ? 'report the right one the same way'
+        : 'call the tool again with the right one, which applies at once',
+    );
+
 /** The session's environment, by name only: the model never gets a value. */
 function environmentSection(store: SessionStore): string | undefined {
   const { environment: name } = store.requireSession();
@@ -26,7 +43,9 @@ function environmentSection(store: SessionStore): string | undefined {
   if (!name) return undefined;
   const { variables, networkSecrets } = promptView(store.db, name);
 
-  const howToSet = isSubagent(store)
+  const isForSubagent = isSubagent(store);
+
+  const howToSet = isForSubagent
     ? 'only the agent that gave you your task can set or remove one.'
     : `set or remove a normal variable with ${through('set_environment_variable', { name: '…', value: '…' })}, which applies to commands started after it.`;
 
@@ -47,7 +66,7 @@ function environmentSection(store: SessionStore): string | undefined {
     'Network secrets, the hosts they work for and the header each goes in:',
     ...secrets,
     '',
-    environmentNotes.trim(),
+    networkNotes(isForSubagent),
   ].join('\n');
 }
 

@@ -12,8 +12,10 @@ import {
   setNetworkSecret,
   setVariable,
 } from '../../src/environments/environments.ts';
+import { adopt } from '../../src/harness/threads.ts';
 import { failure } from '../../src/lib/errors.ts';
-import { memoryDb } from '../support/fakes.ts';
+import { environmentDue } from '../../src/prompts/index.ts';
+import { fakeSession, memoryDb, storedSession } from '../support/fakes.ts';
 import { callApi, type Json, storedText } from '../support/rig.ts';
 import { testServer } from '../support/server.ts';
 
@@ -253,4 +255,20 @@ test('environments: CRUD, conflicts and write-only network secrets', async (t) =
         assert.equal(stored.includes(value), false);
     },
   );
+});
+
+test('a subagent is told of no tool for network secrets, because it has none', () => {
+  const db = memoryDb();
+  putEnvironment(db, 'dev');
+  setNetworkSecret(db, 'dev', 'KEY', { value: SECRET, hosts: [], header: 'Authorization' });
+  const [parent, child] = [1, 2].map(() => storedSession(fakeSession({ environment: 'dev' }), db));
+  assert.ok(parent && child);
+  adopt(db, child.id, parent.id, 'worker');
+
+  const [told = '', toldChild = ''] = [parent, child].map((store) => environmentDue(store, [])[0]?.text);
+  assert.match(told, /use `request_network_secret`/);
+  assert.match(toldChild, /`KEY`: no host yet/);
+  assert.doesNotMatch(toldChild, /request_network_secret|call the tool/);
+  assert.match(toldChild, /report that names the key, the hosts and the header/);
+  assert.doesNotMatch(told + toldChild, /\{\{/);
 });

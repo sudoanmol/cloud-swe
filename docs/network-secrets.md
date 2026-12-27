@@ -14,7 +14,7 @@ The sandbox never gets your real key. Its environment variable holds a **placeho
 ## The steps
 
 1. **You enter a key,** in Settings or on a card in the chat. From Settings it goes nowhere yet.
-2. **The agent finds out where it goes** in the API's docs, and calls `request_network_secret` with the hosts and the header. You see the hosts and allow or decline them. A wrong host could give the key to a stranger; a wrong header only means the key isn't found, so the agent may correct that without asking.
+2. **The agent finds out where it goes** in the API's docs, and calls `request_network_secret` with the hosts and the header. You see the hosts and allow or decline them. A wrong host could give the key to a stranger; a wrong header only means the key isn't found, so the agent may correct that without asking. A subagent can't ask you: it says in its report what the key needs, and the agent that gave it the task asks.
 3. **The server seals the value** in `state.db`, beside a placeholder made once and kept.
 4. **Before each new command,** `syncSandbox` (`server/src/environments/sync.ts`) compares what the sandbox should hold with what it holds. It writes the variables and placeholders to a file the command reads as it starts, and sends the proxy the finished headers. Nothing changed means no call. The file is also written again after each start of the sandbox, which may have gone back to an older one. If it fails, the command still runs, with a warning.
 5. **The proxy answers for a host with a rule** with a certificate of its own, sets the header and makes the real request. Other hosts are untouched. The sandbox is set up so that programs that keep their own certificate list trust the proxy's, Docker containers included.
