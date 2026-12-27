@@ -8,7 +8,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import type { ModelProvider } from '@cloud-swe/protocol';
+import { MODEL_IDS, type ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { defineTool } from '../../src/harness/tools.ts';
@@ -29,6 +29,7 @@ const MAY_START_ANEW = {
   'a summary': 'it takes the place of the messages before it',
   'old output is shortened': 'only once the provider has forgotten the chat, so that all of it is written again anyway',
   'another model': 'each model has a cache of its own',
+  'a deploy changes a tool or the system prompt': 'they come first, so every open chat is written again, once',
   // Tested by itself, on many images: server/test/images/tool-images.test.ts.
   'old images are left out': 'a request holds only so many bytes of them, and enough go at once to keep this rare',
 };
@@ -297,4 +298,42 @@ test('only the steps that may start a new prompt do so', async () => {
     'a summary',
     'another model',
   ]);
+});
+
+/**
+ * Claude signs its thinking for the prompt it had. After a deploy that rewords a tool, the thinking of every open chat no
+ * longer fits, and by default Anthropic refuses the request with status 400. `drop_block` has it leave that thinking out.
+ */
+test('a chat with thinking in it goes on after a deploy that rewords a tool', async () => {
+  const world = answering((body): Said => ({ thinking: 'Hm', text: `Done ${body.length}` }));
+  answerFetch(world.outbound);
+
+  try {
+    for (const id of MODEL_IDS.anthropic) {
+      const tool = { name: 'look', description: 'Looks', parameters: z.object({}), execute: () => ({ output: '' }) };
+      const tools = [defineTool(tool)];
+      const models = sessionModels({ modelKey: () => 'key' }, noImages);
+      await using rig = await runnerRig(tools, { models });
+      rig.transcript.setModel(rig.conversationId, { ...MODELS.anthropic, id });
+      rig.send('Go');
+      await rig.idle();
+      tools[0] = defineTool({ ...tool, description: 'Looks at something' });
+      await rig.restart();
+      rig.send('Go on');
+      await rig.idle();
+
+      const request = Reworded.parse(JSON.parse(world.asked.at(-1)?.body ?? ''));
+      assert.equal(request.tools[0]?.description, 'Looks at something');
+      assert.ok(JSON.stringify(request.messages).includes('"thinking":"Hm"'), id);
+      assert.equal(request.thinking.block_binding.prefix_mismatch_behavior, 'drop_block', id);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+const Reworded = z.object({
+  tools: z.array(z.object({ description: z.string() })),
+  messages: z.array(z.unknown()),
+  thinking: z.object({ block_binding: z.object({ prefix_mismatch_behavior: z.string() }) }),
 });
