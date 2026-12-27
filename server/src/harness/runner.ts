@@ -221,6 +221,8 @@ export class Runner {
       }
 
       inputs.settle(running, 'cancelled');
+      // A stop by the person left none. One by the chat's parent leaves what the person has waiting here.
+      inputs.placeNext(conversation);
       this.#host.runEnded();
     });
 

@@ -465,10 +465,8 @@ export class SessionController {
       return;
     }
 
-    const admitted = admitCancellation(host, conversationId, {
-      operationId: OperationId.parse(crypto.randomUUID()),
-      runId: first.runId,
-    });
+    const request = { operationId: OperationId.parse(crypto.randomUUID()), runId: first.runId };
+    const admitted = admitCancellation(host, conversationId, request, 'parent');
 
     // Once the transaction is over. A restart in between ends the run as well: the cancellation is saved.
     if (admitted.ok)
