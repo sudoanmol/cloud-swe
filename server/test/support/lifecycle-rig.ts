@@ -18,6 +18,7 @@ import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
+import { providerOf } from './providers.ts';
 import {
   type Call,
   call,
@@ -52,7 +53,7 @@ export type Intercept = (
   forward: () => Promise<Response>,
 ) => Response | undefined | Promise<Response | undefined>;
 
-/** Answers a model request, given its body. */
+/** Answers a model request, given its body. The request itself has been read. */
 export type Answer = (body: string, request: Request) => Response | Promise<Response>;
 
 /**
@@ -93,7 +94,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   const outbound = async (request: Request): Promise<Response | undefined> => {
     const url = new URL(request.url);
 
-    if (url.hostname === 'api.anthropic.com') return answerModel(request);
+    if (providerOf(request.url)) return answerModel(request);
     const bytes = new Uint8Array(await request.arrayBuffer());
     const body = new TextDecoder().decode(bytes);
 
