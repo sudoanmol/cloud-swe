@@ -20,7 +20,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `files/`        | The app's file and changes views                                             |
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
-| `mcp/`          | MCP servers: connections, sign-in, their two tools, the catalog              |
+| `mcp/`          | MCP servers: connections, sign-in, their tools' calls, the catalog           |
 | `tools/`        | Files, `bash`, questions, `web/`, and the list of all tools                  |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 

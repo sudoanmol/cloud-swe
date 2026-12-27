@@ -53,7 +53,7 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
   if (why) throw new Error(why);
 }
 
-/** The model a subagent or a script's question runs at: the agent's own, unless the call names another. */
+/** The model a subagent runs at: the agent's own, unless the call names another. */
 function modelFor(
   host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
   asked: { model?: string; effort?: ThinkingEffort },

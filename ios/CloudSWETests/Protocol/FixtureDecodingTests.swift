@@ -9,9 +9,8 @@ struct FixtureDecodingTests {
 
     /// What the server sends and no screen shows. Any other field the models don't read fails `decodes`.
     static let unread: Set<String> = [
-        "acceptedAt", "action", "activeForm", "blockedBy", "committedAt", "contextWindow", "decidedAt",
-        "defaultBranch", "oldPath", "outputBytes", "pushedAt", "sessionId", "skippedBytes",
-        "toolsTruncated", "updatedBy",
+        "acceptedAt", "action", "committedAt", "contextWindow", "decidedAt", "defaultBranch", "oldPath",
+        "outputBytes", "pushedAt", "sessionId", "skippedBytes", "toolsTruncated", "updatedBy",
     ]
 
     /// File name, without `.json`, to the type it decodes as. A fixture missing from here fails `everyFixtureHasAType`.
