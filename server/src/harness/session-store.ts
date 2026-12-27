@@ -304,7 +304,11 @@ export class SessionStore {
     this.setColumn('activity', encode(StoredActivity, activity));
   }
 
-  /** Whether there may be work left, for a restarted server to go on with. */
+  /** Whether the harness may have work, also for a restarted server to go on with. */
+  isAwake(): boolean {
+    return this.db.sql.query('SELECT 1 FROM sessions WHERE id = ? AND awake').get(this.id) !== null;
+  }
+
   setAwake(awake: boolean) {
     this.db.sql.query('UPDATE sessions SET awake = ? WHERE id = ?').run(awake, this.id);
   }

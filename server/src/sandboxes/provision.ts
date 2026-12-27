@@ -78,11 +78,18 @@ export type FirstSandbox = {
   changed: (sessionId: string) => void;
 };
 
-/** What a chat does as its sandbox wakes. Both are called before the start. */
-export type Waking = {
-  /** Its files may be older than what was last put into it. */
+/**
+ * What the chats that work in a sandbox do with it: something goes on, or nothing. `spent` is that of a subagent which has
+ * reported, and which probably nobody needs again.
+ */
+export type SandboxUse = 'active' | 'idle' | 'spent';
+
+/** What the sandboxes' owner asks and tells the chats that work in one, by the chat it was made for. */
+export type Users = {
+  use: (sessionId: string) => SandboxUse;
+  /** Before each start: its files may be older than what was last put into it. */
   starts: (sessionId: string) => void;
-  /** What it wrote after its last save is lost. */
+  /** Before a start that loses what was written after the last save. */
   goesBack: (sessionId: string, savedAt: string | undefined) => void;
 };
 

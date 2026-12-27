@@ -166,6 +166,13 @@ export class Runner {
     } catch (error) {
       logFault('A broken run could not be ended', error, { chat: store.id });
     }
+
+    // Nothing goes on, whatever became of the run, so nothing keeps the sandbox awake.
+    try {
+      store.setAwake(false);
+    } catch (error) {
+      logFault('A broken run still counts as awake', error, { chat: store.id });
+    }
   }
 
   /** What to wait for next, after doing whatever takes no waiting. Undefined when there is nothing left to do. */

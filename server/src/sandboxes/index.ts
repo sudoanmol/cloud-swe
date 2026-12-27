@@ -113,8 +113,10 @@ export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pi
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));
 
-export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
-  call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
+export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, isWorking = false) =>
+  call(made, '10 seconds', (provider, signal) =>
+    ((isWorking && provider.work) || provider.renew)(env, made.sandboxId, ttlSeconds, signal),
+  );
 
 const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 

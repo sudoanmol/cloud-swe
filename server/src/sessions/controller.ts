@@ -15,9 +15,7 @@ import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 
 import { fitsModel } from '../account/models.ts';
 import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
-import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
-import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
@@ -104,13 +102,7 @@ export class SessionController {
 
     this.keepAlive = new Job({
       name: 'keep-alive',
-      step: () =>
-        keepAlive(
-          host,
-          host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0,
-          changed,
-          this.closing.signal,
-        ),
+      step: () => keepAlive(host, changed, this.closing.signal),
       everyMs: env.KEEPALIVE_INTERVAL_SECONDS * 1000,
       firstAfterMs: 0,
     });

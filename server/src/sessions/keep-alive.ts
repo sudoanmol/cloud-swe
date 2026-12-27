@@ -2,10 +2,23 @@ import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
 import { openCommands } from '../commands/records.ts';
 import { hasAwaitedCommand } from '../commands/unresolved.ts';
+import type { StateDb } from '../db/state.ts';
 import { resyncSandbox } from '../environments/sync.ts';
 import { SessionStore, WORKER } from '../harness/session-store.ts';
-import { sharing, thread } from '../harness/threads.ts';
+import { sharing, thread, waitsFor } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { SandboxUse } from '../sandboxes/provision.ts';
+
+/** Whether a chat has a run, or a command that a call waits for or that is to wake it. */
+const isAwake = (store: SessionStore): boolean =>
+  store.isAwake() || openCommands(store).length > 0 || dueCommands(store).length > 0;
+
+/** What the chats that work in the sandbox made for `id` do with it now. */
+export function sandboxUse(db: StateDb, id: string): SandboxUse {
+  if (sharing(db, id).some((chat) => isAwake(new SessionStore(db, chat)))) return 'active';
+
+  return thread(db, id)?.role === WORKER && !waitsFor(db, id) ? 'spent' : 'idle';
+}
 
 /**
  * One keep-alive step; returns whether to run again.
@@ -13,16 +26,12 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * A sandbox pauses at its deadline whatever it is doing, so an active run pushes the deadline out, and resumes a sandbox
  * that paused under a command a tool call waits for, or that the agent is to be woken for. That may wait in line for
  * room, until `signal` aborts. Otherwise it sleeps on, also after the run: the next tool that needs it wakes it, and so
- * does the reconciler to stop a command. Once the run ends, one final renewal sets the deadline to the
- * idle time. A failed final renewal is retried by the same job; the existing deadline is
+ * does the reconciler to stop a command. Once the run ends, one final renewal sets the deadline by what else goes on in the
+ * sandbox. A failed final renewal is retried by the same job; the existing deadline is
  * the fallback. `changed` tells the session's streams and list row about a command the step ended or refreshed.
  */
-export async function keepAlive(
-  host: ToolHost,
-  active: boolean,
-  changed: () => void,
-  signal: AbortSignal,
-): Promise<boolean> {
+export async function keepAlive(host: ToolHost, changed: () => void, signal: AbortSignal): Promise<boolean> {
+  const active = isAwake(host.store);
   const place = host.store.place();
 
   if (!place) {
@@ -39,11 +48,10 @@ export async function keepAlive(
     if (state === 'stopped' || state === 'waiting') return active;
   }
 
-  const ended = thread(host.store.db, host.store.id)?.role === WORKER ? 'spent' : 'finished';
   const state = await host.workspaces.keepAlive(
     sessionId,
     workspaceId,
-    active ? 'active' : ended,
+    active,
     () => hasAwaitedCommand(host) || dueCommands(host.store).length > 0,
     signal,
   );

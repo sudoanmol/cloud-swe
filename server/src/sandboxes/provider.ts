@@ -127,6 +127,8 @@ export interface Provider {
   inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState>;
   /** Sets the auto-stop deadline to now + ttlSeconds, lower or higher. */
   renew(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
+  /** The same for one that is at work, where the provider makes a difference. */
+  work?(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
   /**
    * Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone.
    */

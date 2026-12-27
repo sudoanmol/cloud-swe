@@ -14,6 +14,7 @@ import { headersFrom } from './sandboxes/boat.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
 import { chatOf } from './sandboxes/store.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
+import { sandboxUse } from './sessions/keep-alive.ts';
 import { Sessions } from './sessions/registry.ts';
 import { tellWentBack } from './sessions/workspace-ready.ts';
 
@@ -60,6 +61,7 @@ export class Services {
         changed: (sessionId) => this.sessions.sandboxChanged(sessionId),
       },
       {
+        use: (sessionId) => sandboxUse(this.db, sessionId),
         starts: (sessionId) => forgetEnvFile(new SessionStore(this.db, sessionId)),
         goesBack: (sessionId, savedAt) => tellWentBack(this.db, sessionId, savedAt),
       },

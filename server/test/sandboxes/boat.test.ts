@@ -558,7 +558,7 @@ test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, u
   assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_unreachable');
   const failed = Promise.allSettled([
     workspaces.binding(id, workspace.id, signal),
-    workspaces.keepAlive(id, workspace.id, 'active', () => true, signal),
+    workspaces.keepAlive(id, workspace.id, true, () => true, signal),
   ]);
   const { wait } = (await waits(rig, id)).workspace;
   assert.equal(wait?.for, 'sandbox');
@@ -778,7 +778,7 @@ test('a look that Boat gives no answer to starts no sandbox that rests', async (
     return new Response('', { status: 502 });
   });
   const { signal } = new AbortController();
-  const tick = rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => true, signal);
+  const tick = rig.services().workspaces.keepAlive(id, workspace.id, true, () => true, signal);
   await assert.rejects(tick, /Keep-alive failed/);
   assert.equal(double.starts.length, 1, 'only the create');
 });
@@ -968,7 +968,7 @@ test('keeping a chat awake takes a place in line, for as long as its run needs i
   const kept = [];
 
   for (const { id, workspace } of chats) {
-    kept.push(rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => isNeeded, signal));
+    kept.push(rig.services().workspaces.keepAlive(id, workspace.id, true, () => isNeeded, signal));
     await waits(rig, id);
   }
 
