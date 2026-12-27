@@ -21,7 +21,7 @@ function rareTools(host: ToolHost): RareTools[] {
   const shared = [
     { to: 'read, wait for, list or stop background commands', tools: backgroundTools(host) },
     {
-      to: 'list, read or write to other sessions, and to read what you no longer have of your own',
+      to: 'list, read or write to other chats (sessions), and to read what you no longer have of your own',
       tools: threadTools(host),
     },
   ];
