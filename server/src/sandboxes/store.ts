@@ -145,11 +145,15 @@ export function writeReplacement(
 /** Where a sandbox was asked for that has no row yet, or that is a chat's first and isn't set up yet, and since when. */
 export type Hold = { provider: WorkspaceProvider; since: number };
 
-/** The workspace's hold: its sandbox may be there already. One past its day counts no more. */
+/**
+ * The workspace's hold: its sandbox may be there already, or isn't set up. One past its day counts no more, unless the
+ * sandbox has its row: then it is still to be set up, however long ago that was cut short.
+ */
 export function heldProvisioning(db: StateDb, workspaceId: string): Hold | undefined {
   const row = db.sql
     .query<{ provider: string; since: number }, [string, number]>(
-      'SELECT provider, since FROM provisioning WHERE workspace_id = ? AND since > ?',
+      `SELECT provider, since FROM provisioning
+       WHERE workspace_id = ? AND (since > ? OR EXISTS (SELECT 1 FROM workspaces WHERE id = workspace_id))`,
     )
     .get(workspaceId, Date.now() - PROVISIONING_MS);
 
