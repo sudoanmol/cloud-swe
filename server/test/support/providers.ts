@@ -7,10 +7,16 @@ import type { Call } from './rig.ts';
  * What a scripted model answers, whichever provider it is of, or the HTTP status its provider fails with instead.
  * `tokens` is how large it says that the request was, when that isn't to follow from its length.
  */
-export type Said = { thinking?: string; text?: string; calls?: Call[]; status?: number; tokens?: number };
+export type Said = {
+  thinking?: string;
+  text?: string;
+  calls?: Call[];
+  status?: number;
+  tokens?: number;
+};
 
 /** One request as a provider got it: the results it holds, in order, and how large it is. */
-type Asked = {
+export type Asked = {
   provider: ModelProvider;
   model: string;
   body: string;
@@ -262,7 +268,11 @@ const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) =>
           finishReason: 'STOP',
         },
       ],
-      usageMetadata: { promptTokenCount: tokens, candidatesTokenCount: 5, totalTokenCount: tokens + 5 },
+      usageMetadata: {
+        promptTokenCount: tokens,
+        candidatesTokenCount: 5,
+        totalTokenCount: tokens + 5,
+      },
     },
   ]);
 
@@ -293,7 +303,11 @@ const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => 
     })),
   ];
 
-  const usage = { input_tokens: tokens, output_tokens: 5, total_tokens: tokens + 5 };
+  const usage = {
+    input_tokens: tokens,
+    output_tokens: 5,
+    total_tokens: tokens + 5,
+  };
 
   return stream([
     { type: 'response.created', response: { id: 'resp' } },
@@ -323,10 +337,9 @@ export const providerOf = (url: string) => HOSTS[new URL(url).hostname];
 export const providers = (...script: Said[]) => answering(() => script.shift());
 
 /** The same, with an answer chosen by what is asked. */
-export function answering(choose: (body: string) => Said | undefined | Promise<Said | undefined>) {
+export function answering(choose: (asked: Asked) => Said | undefined | Promise<Said | undefined>) {
   const asked: Asked[] = [];
   const refused: string[] = [];
-
   const outbound = async (request: Request) => {
     const { pathname } = new URL(request.url);
     const provider = providerOf(request.url);
@@ -337,10 +350,12 @@ export function answering(choose: (body: string) => Said | undefined | Promise<S
     const model = /\/models\/([^:]+):/.exec(pathname)?.[1] ?? z.looseObject({ model: z.string() }).parse(parsed).model;
     const tokens = Math.ceil(body.length / CHARS_PER_TOKEN);
 
+    let taken: Asked;
+
     try {
-      const checked = CHECKS[provider](parsed, model);
+      taken = { provider, model, body, tokens, ...CHECKS[provider](parsed, model) };
       need(tokens <= WINDOW[provider], TOO_LONG[provider]);
-      asked.push({ provider, model, body, tokens, ...checked });
+      asked.push(taken);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       refused.push(`${provider}: ${message}`);
@@ -348,7 +363,7 @@ export function answering(choose: (body: string) => Said | undefined | Promise<S
       return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
     }
 
-    const said = await choose(body);
+    const said = await choose(taken);
 
     if (!said) throw new Error('The script has no answer left');
     const { status } = said;
@@ -357,5 +372,14 @@ export function answering(choose: (body: string) => Said | undefined | Promise<S
     return ANSWERS[provider](said, model, said.tokens ?? tokens);
   };
 
-  return { asked, refused, outbound };
+  /** The same for a rig, which has read the request already. */
+  const answer = async (body: string, { url }: Request) => {
+    const response = await outbound(new Request(url, { method: 'POST', body }));
+
+    if (!response) throw new Error(`No model answers ${url}`);
+
+    return response;
+  };
+
+  return { asked, refused, outbound, answer };
 }

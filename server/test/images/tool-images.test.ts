@@ -4,21 +4,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { HistoryResponse } from '@cloud-swe/protocol';
+import { HistoryResponse, ModelProvider } from '@cloud-swe/protocol';
 import type { ImageContent, Message } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
 import { imageRef } from '../../src/harness/entries.ts';
+import type { RunnerHost } from '../../src/harness/runner.ts';
+import { defineTool } from '../../src/harness/tools.ts';
 import { Attachments } from '../../src/images/attachments.ts';
 import type { ModelImage } from '../../src/images/attachments.ts';
 import { keepImages } from '../../src/images/capture.ts';
 import { toolImages, withImages } from '../../src/images/image-refs.ts';
 import { withheldNote } from '../../src/images/image-size.ts';
+import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { type Call, printed, storedText } from '../support/rig.ts';
+import { breaksAt, LABS } from '../support/prompt-cache.ts';
+import { answering } from '../support/providers.ts';
+import { type Call, call, printed, storedText } from '../support/rig.ts';
+import { runnerRig } from '../support/runner-rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
+import { answerFetch, realFetch } from '../support/server.ts';
 
 const BLACK = [0, 0, 0] as const;
 
@@ -152,33 +159,59 @@ test('a model request gets the newest images that fit, and a note for each one l
   assert.match(JSON.stringify(none), /left out/, 'one that is too large by itself');
 });
 
-test('images that no longer fit are left out in large steps, so that few requests begin another way', async () => {
-  const images = {
-    modelLength: () => 10,
-    modelImage: async (id: string) => ({ data: id.padEnd(10, '.'), mimeType: 'image/png' as const }),
-  };
+for (const provider of ModelProvider.options)
+  test(`images that no longer fit are left out in large steps, so that few requests to ${provider} begin another way`, async () => {
+    const images = {
+      modelLength: () => 10,
+      modelImage: async (id: string) => ({ data: id.padEnd(10, '.'), mimeType: 'image/png' as const }),
+    };
 
-  const messages: Message[] = [];
-  let before: string[] = [];
-  let anew = 0;
-
-  for (let index = 0; index < 100; index++) {
-    messages.push({
-      role: 'user',
-      content: [{ type: 'image', data: imageRef(`${index}`), mimeType: 'image/png' }],
-      timestamp: index,
+    const look = defineTool({
+      name: 'look',
+      description: 'Shows a picture',
+      parameters: z.object({ at: z.number() }),
+      execute: ({ at }) => ({ output: [{ type: 'image', data: imageRef(`${at}`), mimeType: 'image/png' }] }),
     });
 
-    const shown = (await withImages(messages, images, 200)).map((message) => JSON.stringify(message));
-    if (before.some((message, at) => message !== shown[at])) anew++;
-    before = shown;
-    const { length } = shown.filter((message) => message.includes('"type":"image"'));
-    assert.ok(length <= 20 && length >= Math.min(index + 1, 10), `${length} images`);
-  }
+    let looks = 0;
+    const world = answering(() => ({
+      text: 'word '.repeat(1000),
+      calls: looks++ < 45 ? [call('look', { at: looks })] : [],
+    }));
+    answerFetch(world.outbound);
+    const all = sessionModels({ modelKey: () => LABS[provider].key }, images);
 
-  // Twenty fit, and ten more come between two cuts.
-  assert.equal(anew, 8);
-});
+    const models: RunnerHost['models'] = {
+      // Beside the 4 MB that are kept free for text there is room for 200 characters of images.
+      getModel: (...asked) => {
+        const model = all.getModel(...asked);
+
+        return model && { ...model, inputLimits: { maxRequestBytes: 4 * 1024 * 1024 + 200 } };
+      },
+      streamSimple: (...asked) => all.streamSimple(...asked),
+    };
+
+    await using rig = await runnerRig([look], { models });
+    rig.transcript.setModel(rig.conversationId, LABS[provider].model);
+
+    try {
+      rig.send();
+      await rig.idle();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    const anew = world.asked.filter((asked, at) => {
+      assert.ok(asked.images <= 20 && asked.images >= Math.min(at, 10), `${asked.images} images`);
+      const before = world.asked[at - 1];
+
+      return before && breaksAt(before, asked) !== undefined;
+    });
+
+    assert.equal(world.asked.length, 46);
+    // Twenty fit, and ten more come between two cuts.
+    assert.equal(anew.length, 3);
+  });
 
 const RequestBlock = z.looseObject({ type: z.string() });
 
