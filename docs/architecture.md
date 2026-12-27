@@ -237,6 +237,7 @@ Every line has `time`, `level` and `event`, and the IDs that apply: `chat`, `run
 | `Process killed for memory`, `A VM ended by itself` | Inside a sandbox by its kernel, or the whole sandbox, where `reason=oom-kill` is this server's memory running out   |
 | `Sandbox uses`, `Server uses`                       | Every minute: memory held here (`heldMB`) and used inside (`usedMB`), swap, disk, CPU, load, and how many are awake |
 | `Proxy`                                             | A request that got a secret header: the host and the status                                                         |
+| `Tunnel`                                            | The way to a sandbox on somebody else's machine is `up`, `down` or `given up`, and the `reason`                     |
 | `… done`, `… failed`                                | What the server did by itself, such as `Cleaning: drop image`                                                       |
 
 A line never holds a secret, a header, a query, a body, a command, a file's name or content, a prompt, or text from outside. One exception: when a VM doesn't boot, the sandbox server logs the end of its console.

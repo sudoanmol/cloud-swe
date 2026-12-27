@@ -1,12 +1,14 @@
-//! `cswe-exec`: the program inside a sandbox's VM. Each subcommand is a module of its own.
+//! `cswe-exec`: the program inside a sandbox. Each subcommand is a module of its own.
 
 mod process;
 mod serve;
 mod supervise;
+mod up;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cswe-exec serve [--unix <path>] | freeze | supervise <intent>";
+const USAGE: &str =
+    "usage: cswe-exec serve [--unix <path>] | freeze | supervise <intent> | up | keep";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -17,6 +19,8 @@ fn main() -> ExitCode {
         ["serve", "--unix", path] => serve::run(Some(path)),
         ["freeze"] => serve::freeze::hold(),
         ["supervise", intent] => supervise::run(intent),
+        ["up"] => up::up(),
+        ["keep"] => up::keep(),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

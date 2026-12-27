@@ -9,14 +9,39 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// A logged log can be read while something still writes to it.
+type logged struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (l *logged) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *logged) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+func (l *logged) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.text.Reset()
+}
+
 // logInto sends the log to a buffer until the test ends, the way it goes to the journal.
-func logInto(t *testing.T) *bytes.Buffer {
-	var log bytes.Buffer
+func logInto(t *testing.T) *logged {
+	var log logged
 	old := slog.Default()
 	slog.SetDefault(slog.New(newSparing(withChat{slog.NewTextHandler(&log, nil)})))
 	t.Cleanup(func() { slog.SetDefault(old) })
@@ -32,8 +57,8 @@ func TestWhatASandboxCanLog(t *testing.T) {
 	if lines := strings.Count(log.String(), "\n"); lines < 50 || lines > 150 {
 		t.Errorf("1000 lines of one sandbox left %d", lines)
 	}
-	if log.Len() > 150*(maxLogged+200) {
-		t.Errorf("they left %d bytes", log.Len())
+	if len(log.String()) > 150*(maxLogged+200) {
+		t.Errorf("they left %d bytes", len(log.String()))
 	}
 	log.Reset()
 	slog.Warn("caches not cleared", "sandbox", second, "error", long)

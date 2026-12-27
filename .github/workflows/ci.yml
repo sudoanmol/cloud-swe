@@ -61,6 +61,15 @@ jobs:
       - run: sandbox-host/guest/test.sh
       - run: sandbox-host/deploy/test.sh
 
+  # Which connections a sandbox on somebody else's machine sends into its tunnel. That takes systemd, control groups and a
+  # firewall, so it is tried on the runner itself.
+  sandbox-up:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo sandbox-host/test/up.sh "$(sandbox-host/guest/build.sh)"
+
   # One small sandbox on a sandbox server installed right here. GitHub's runners can run VMs, but don't promise it.
   sandbox-vm:
     runs-on: ubuntu-24.04
