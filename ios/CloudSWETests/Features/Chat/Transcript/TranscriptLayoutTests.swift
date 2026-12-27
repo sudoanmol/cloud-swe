@@ -373,6 +373,7 @@ struct TranscriptLayoutTests {
         }
         let command = Sample.toolActivity(outcome: .running(output: nil))
         #expect(words(command) == "Waiting to run pnpm --filter server test proxy")
+        #expect(words(command, workspace: .waiting) == words(command))
         #expect(words(command, workspace: .running) == "Running pnpm --filter server test proxy")
         // It has begun: a sandbox that slept in the middle of it is being woken.
         #expect(words(Sample.toolActivity(outcome: .running(output: "1 of 14"))) == "Running pnpm --filter server test proxy")

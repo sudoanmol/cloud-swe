@@ -205,7 +205,7 @@ test(
         });
 
         // The failure's own log line is the positive control: the server's output was captured.
-        assert.match(output, /Session title not written/);
+        assert.match(output, /Title not written/);
         assert.equal(output.includes(upstream), false, 'no provider text is printed');
         assert.equal(output.includes(key), false, 'the key is not printed');
         assert.equal((await rig.session(session.id)).title, 'Speed up the iOS build');
@@ -276,7 +276,7 @@ test('a title request that hangs is given up at its timeout, keeps the first lin
       await rig.accepted(await rig.send(session.id, first));
       await waitFor(() => held.length > 0 || undefined);
       assert.equal((await rig.settled(session.id)).run.kind, 'completed', 'the run never waits on the title');
-    }, /Session title not written/);
+    }, /Title not written/);
 
     assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
 

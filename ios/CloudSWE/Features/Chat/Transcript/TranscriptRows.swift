@@ -87,7 +87,7 @@ nonisolated final class TranscriptRows {
                 committed.tail
                 + builder.rows(
                     of: live, committed: committed.calls,
-                    sandboxIsStarting: inputs.session?.workspace.state.known == .starting)
+                    sandboxIsStarting: inputs.session?.workspace.isOnItsWay == true)
             rows += builder.running(work, clock: committed.clock)
         }
         for steer in inputs.steers where !committed.sent.contains(steer.operationId) {

@@ -68,12 +68,12 @@ func TestAnEarlierCallThatWaitsForRoom(t *testing.T) {
 	ended, end := context.WithCancel(context.Background())
 	end()
 	must(t, h.box(first).acquire(context.Background()))
-	if now, err := h.create(ended, first, "installation"); !errors.Is(err, errNoMemory) {
+	if now, err := h.create(ended, first, owner{"installation", "chat"}); !errors.Is(err, errNoMemory) {
 		t.Errorf("a second create answers %q, %v", now, err)
 	}
-	_, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
-	if now, err := h.create(ended, first, "installation"); now != starting || err != nil {
+	if now, err := h.create(ended, first, owner{"installation", "chat"}); now != starting || err != nil {
 		t.Errorf("while it is made, a second create answers %q, %v", now, err)
 	}
 	must(t, h.store.setState(first, stopped))
@@ -92,9 +92,9 @@ func TestOnlyASandboxHasASlot(t *testing.T) {
 
 func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	one, err := s.insert(first, "installation", now, time.Minute, time.Hour)
+	one, err := s.insert(first, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 	must(t, err)
-	two, err := s.insert(second, "installation", now, time.Minute, time.Hour)
+	two, err := s.insert(second, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 	must(t, err)
 	if one.slot == two.slot {
 		t.Fatal("two sandboxes share a slot")
@@ -110,7 +110,7 @@ func TestStoreKeepsIDsAndSlotsApart(t *testing.T) {
 		t.Fatalf("a deleted ID is forgotten: %v", err)
 	}
 	// A create may have waited for room since before the delete.
-	if r, err := s.insert(first, "installation", now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
+	if r, err := s.insert(first, owner{"installation", "chat"}, now, time.Minute, time.Hour); !errors.Is(err, errDeleted) {
 		t.Fatalf("a deleted ID has a sandbox again: %+v %v", r, err)
 	}
 	if _, err := s.setWorking(first, now, now); !errors.Is(err, errDeleted) {
@@ -137,7 +137,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 		{"being deleted", -time.Minute, 0, asked, true, false},
 	} {
 		s := testStore(t)
-		_, err := s.insert(first, "installation", now, test.work, test.idle)
+		_, err := s.insert(first, owner{"installation", "chat"}, now, test.work, test.idle)
 		must(t, err)
 		must(t, s.setState(first, running))
 		if test.deleted {
@@ -155,7 +155,7 @@ func TestSleepIsRecordedOnlyWhileItsReasonHolds(t *testing.T) {
 
 func TestAnImageIsUsedOnce(t *testing.T) {
 	s, now := testStore(t), time.Now()
-	_, err := s.insert(first, "installation", now, 0, 0)
+	_, err := s.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	must(t, err)
 	must(t, s.setState(first, running))
 	image, err := s.newImage(first)
@@ -186,7 +186,7 @@ func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
 	t.Setenv("PATH", "") // There is no nft.
 	h := &host{config: config{data: t.TempDir(), anyKernel: true}, store: testStore(t), boxes: map[string]*box{}}
 	now := time.Now()
-	_, err := h.store.insert(first, "installation", now, 0, 0)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	image, err := h.store.newImage(first)
@@ -200,7 +200,7 @@ func TestAServerThatMayStartNoneUsesNoImage(t *testing.T) {
 	if r, err := h.store.get(first); err != nil || r.state != stopped || r.nextImage != image {
 		t.Errorf("it is %s with image %d, not %d: %v", r.state, r.nextImage, image, err)
 	}
-	if _, err := h.create(context.Background(), second, "installation"); err == nil {
+	if _, err := h.create(context.Background(), second, owner{"installation", "chat"}); err == nil {
 		t.Error("made a sandbox")
 	}
 	if _, err := h.store.get(second); !errors.Is(err, errGone) {
@@ -543,8 +543,8 @@ func TestADeleteFindsWhatACreateJustMade(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
 	_, err := h.store.db.Exec(`CREATE TRIGGER late BEFORE INSERT ON deleted WHEN NEW.id = '` + second + `' BEGIN
-		INSERT INTO sandboxes (id, installation, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
-		SELECT '` + second + `', installation, slot + 1, state, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
+		INSERT INTO sandboxes (id, installation, chat, slot, state, created_at, active_at, started_at, working_until, awake_until, idle_ms)
+		SELECT '` + second + `', installation, chat, slot + 1, state, 0, 0, 0, 0, 0, 0 FROM sandboxes WHERE id = '` + first + `'; END`)
 	must(t, err)
 	must(t, h.delete(context.Background(), second))
 	if _, err := h.store.get(second); !errors.Is(err, errDeleted) {
@@ -572,6 +572,8 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		must(t, h.setRules(first, rules{"api.test": {"Authorization": planted}}))
 		b := h.box(first)
 		_, _ = b.console.Write([]byte("its console"))
+		chats.Store(first, "its chat")
+		log := logInto(t)
 		r, err := h.store.get(first)
 		must(t, err)
 		must(t, end(h, b, r))
@@ -584,6 +586,12 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 		// An ID that was never told to be deleted may be made again, by a caller that waits for this box already.
 		if _, kept := h.boxes[first]; kept != (what != "a delete") {
 			t.Errorf("after %s the box is kept: %v", what, kept)
+		}
+		if _, kept := chats.Load(first); kept != (what != "a delete") {
+			t.Errorf("after %s the chat is kept: %v", what, kept)
+		}
+		if what == "a delete" && !strings.Contains(log.String(), `chat="its chat"`) {
+			t.Errorf("the line of the delete doesn't name its chat: %s", log)
 		}
 		if what == "a delete" {
 			for _, path := range []string{"", "/ports/3000/"} {
@@ -609,7 +617,7 @@ func TestAConsoleShowsOnlyItsOwnSandbox(t *testing.T) {
 
 	system("inactive")
 	must(t, h.delete(context.Background(), first))
-	next, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
+	next, err := h.store.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	if next.slot != old.slot {
 		t.Fatalf("slot %d is not given again, but %d", old.slot, next.slot)
@@ -746,7 +754,7 @@ func TestRoomIsMadeByASleepThatIsUnderWay(t *testing.T) {
 func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	c := config{data: t.TempDir()}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(nil), boxes: map[string]*box{}}
-	_, err := h.store.insert(first, "installation", time.Now(), 0, 0)
+	_, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), 0, 0)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 
@@ -772,7 +780,7 @@ func TestCallsAndSleepExcludeEachOther(t *testing.T) {
 	defer cancel()
 	// The sleeper holds the sandbox. A resume that can't wait any longer must not say that it runs.
 	must(t, b.acquire(context.Background()))
-	if to, err := h.create(waiting, first, "installation"); to != stopped || err != nil {
+	if to, err := h.create(waiting, first, owner{"installation", "chat"}); to != stopped || err != nil {
 		t.Errorf("made again while it falls asleep, it is %s: %v", to, err)
 	}
 	if to, err := h.resume(waiting, first, time.Minute); to != starting || err != nil {
@@ -858,7 +866,7 @@ func testServer(t *testing.T) (*server, place) {
 	must(t, os.Chmod(dir, 0o711))
 	c := config{data: dir}
 	h := &host{config: c, store: testStore(t), book: newRuleBook(map[string]rules{}), boxes: map[string]*box{}}
-	r, err := h.store.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	r, err := h.store.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(first, running))
 	s := newServer(c, testToken)
@@ -877,7 +885,7 @@ func call(s *server, method, path string, body io.Reader) *httptest.ResponseReco
 func TestRefusals(t *testing.T) {
 	s, _ := testServer(t)
 	h := s.host.Load()
-	_, err := h.store.insert(second, "installation", time.Now(), time.Minute, time.Hour)
+	_, err := h.store.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	must(t, h.store.setState(second, stopped))
 	unknown := "00000000-0000-4000-8000-000000000009"
@@ -894,14 +902,14 @@ func TestRefusals(t *testing.T) {
 		{"POST", "/v1/sandboxes/" + second + "/renew", `{"idleSeconds":60}`, 409},
 		{"POST", "/v1/sandboxes/" + first + "/renew", `{"idleSeconds":0}`, 400},
 		// The source of a copy must be awake, and another sandbox.
-		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation"}`, 409},
-		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation"}`, 400},
+		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation","chat":"` + first + `"}`, 409},
+		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation","chat":"` + first + `"}`, 400},
 		{"GET", "/v1/sandboxes/" + second + "/ports/3000/", "", 409},
 		{"GET", "/v1/sandboxes/" + first + "/ports/70000/", "", 400},
 		{"PUT", "/v1/sandboxes/" + first + "/file?path=a&maxBytes=2", "abc", 413},
 		// Deleting what never existed succeeds, and a create that arrives after it makes nothing.
 		{"DELETE", "/v1/sandboxes/" + unknown, "", 200},
-		{"PUT", "/v1/sandboxes/" + unknown, `{"installationId":"installation"}`, 410},
+		{"PUT", "/v1/sandboxes/" + unknown, `{"installationId":"installation","chat":"` + first + `"}`, 410},
 	} {
 		if got := call(s, test.method, test.path, strings.NewReader(test.body)); got.Code != test.status {
 			t.Errorf("%s %s: %d %s, not %d", test.method, test.path, got.Code, got.Body, test.status)
@@ -1032,7 +1040,7 @@ func TestCleaning(t *testing.T) {
 	}
 
 	s := testStore(t)
-	r, err := s.insert(first, "installation", now, 0, 0)
+	r, err := s.insert(first, owner{"installation", "chat"}, now, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1230,7 +1238,7 @@ func TestAFullDiskCanBeEmptied(t *testing.T) {
 	defer s.db.Close()
 	now := time.Now()
 	for _, id := range []string{first, second} {
-		_, err = s.insert(id, "installation", now, time.Minute, time.Hour)
+		_, err = s.insert(id, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 		must(t, err)
 		must(t, s.setState(id, running))
 	}
@@ -1262,7 +1270,7 @@ func TestAFullDiskCanBeEmptied(t *testing.T) {
 	}
 	// A change of a rule empties the log, and what still writes would take any space that this gave back.
 	third := "00000000-0000-4000-8000-000000000003"
-	_, err = s.insert(third, "installation", now, time.Minute, time.Hour)
+	_, err = s.insert(third, owner{"installation", "chat"}, now, time.Minute, time.Hour)
 	must(t, err)
 	fill()
 	for range 3 {
@@ -1320,7 +1328,7 @@ func TestAPowerCutWhileTheLogIsEmptiedLosesNothing(t *testing.T) {
 	s, err := openStore(path)
 	must(t, err)
 	defer s.db.Close()
-	_, err = s.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	_, err = s.insert(first, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	newest := time.UnixMilli(0)
 	for range 40 {
@@ -1355,7 +1363,7 @@ func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	s, err := openStore(path)
 	must(t, err)
 	defer s.db.Close()
-	_, err = s.insert(first, "installation", time.Now(), time.Minute, time.Hour)
+	_, err = s.insert(first, owner{"installation", first}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	written := func() (times int) {
 		for _, file := range []string{path, path + "-wal"} {
@@ -1398,7 +1406,7 @@ func TestOldRulesAreGoneFromTheDisk(t *testing.T) {
 	}
 
 	// What is written after the log was emptied is found after a crash, which leaves the files as they are.
-	_, err = s.insert(second, "installation", time.Now(), time.Minute, time.Hour)
+	_, err = s.insert(second, owner{"installation", "chat"}, time.Now(), time.Minute, time.Hour)
 	must(t, err)
 	crashed := filepath.Join(t.TempDir(), "host.db")
 	for _, end := range []string{"", "-wal"} {

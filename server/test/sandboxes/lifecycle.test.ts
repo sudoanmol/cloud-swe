@@ -17,9 +17,12 @@ const KEEPALIVE = {
   COMMAND_RECONCILE_MS: '500',
 };
 
-const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls({
-  KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
-});
+const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls(
+  {
+    KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
+  },
+  'docker',
+);
 
 const NOTICE = 'Your previous sandbox was deleted after a long period of inactivity';
 

@@ -124,7 +124,7 @@ func (h *host) sleep(b *box, id string, because reason) error {
 		return errors.Join(errBusy, err, h.thaw(p, r))
 	}
 	at("sleep: recorded")
-	slog.Info("asleep", "sandbox", id, "because", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20, "swapMB", swap>>20)
+	slog.Info("asleep", "sandbox", id, "reason", because, "ms", time.Since(began).Milliseconds(), "heldMB", held>>20, "swapMB", swap>>20)
 	h.book.drop(id, false)
 	if err := p.stopUnit(context.Background()); err != nil {
 		return err

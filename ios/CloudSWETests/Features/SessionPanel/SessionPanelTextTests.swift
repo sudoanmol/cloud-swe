@@ -22,9 +22,9 @@ import Testing
     }
 
     @Test func thePanelsRowsSayWhatTheSandboxAndTheTokensAre() {
-        let states: [Workspace.State] = [.stopped, .starting, .deleted, .unreachable]
+        let states: [Workspace.State] = [.stopped, .starting, .waiting, .deleted, .unreachable]
         #expect(states.map { SessionPanelText.sandboxRowValue(Open($0)) } == [
-            "Sandbox asleep", "Sandbox starting", "Sandbox deleted", "Sandbox unreachable",
+            "Sandbox asleep", "Sandbox starting", "Waiting for room", "Sandbox deleted", "Sandbox unreachable",
         ])
         #expect([1, 999, 1_500, 184_000, 2_000_000].map(SessionPanelText.tokens) == [
             "1 token", "999 tokens", "1.5k tokens", "184k tokens", "2M tokens",

@@ -3,19 +3,32 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
+import { pushKeys } from '../environments/sync.ts';
+import { SessionStore } from '../harness/session-store.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logFault, type Result } from '../lib/errors.ts';
+import { logEvent, logFault, type Result } from '../lib/errors.ts';
+import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
 import { SessionController } from './controller.ts';
 import type { SessionDeps } from './session-host.ts';
 
+const KEY_PUSH_RETRY_MS = 30_000;
+
 export class Sessions {
   private readonly deps: SessionDeps;
   private readonly controllers = new Map<string, SessionController>();
+  private readonly keyPush: Job;
 
   constructor(deps: SessionDeps) {
     this.deps = deps;
+    this.keyPush = new Job({
+      name: 'key-push',
+      step: () => this.pushKeys(),
+      everyMs: KEY_PUSH_RETRY_MS,
+      firstAfterMs: 0,
+    });
+    deps.db.environmentChanged = () => this.keyPush.watch();
   }
 
   private exists(id: string): boolean {
@@ -47,9 +60,31 @@ export class Sessions {
     await this.get(creation.sessionId)?.prepareSandbox(creation, sandbox);
   }
 
-  /** The session's first sandbox is ready, or could not be made: its clients see which. */
-  sandboxSettled(sessionId: string) {
+  /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
+  sandboxChanged(sessionId: string) {
     this.controllers.get(sessionId)?.publish();
+  }
+
+  /** Gives every sandbox on our own server the keys that changed. Returns whether one couldn't be reached. */
+  private async pushKeys(): Promise<boolean> {
+    const { env, db, credentials } = this.deps;
+
+    const chats = db.sql
+      .query<{ id: string }, []>(
+        `SELECT DISTINCT session_id AS id FROM workspaces WHERE record ->> 'provider' = 'vm'
+           AND record ->> 'state' IN ('running', 'stopped') AND session_id IN (SELECT id FROM sessions)`,
+      )
+      .all();
+
+    // A chat that is open takes turns with its own syncs. Any other is not opened for this.
+    const again = await Promise.all(
+      chats.map(
+        ({ id }) =>
+          this.controllers.get(id)?.pushKeys() ?? pushKeys({ env, credentials, store: new SessionStore(db, id) }),
+      ),
+    );
+
+    return again.some(Boolean);
   }
 
   /** Called once, before the first request: clears what a stop cut short, and goes on with the work it left. */
@@ -67,7 +102,13 @@ export class Sessions {
       )
       .all();
 
-    for (const { id } of unfinished) this.controller(id).resume();
+    for (const { id } of unfinished) {
+      logEvent('Chat goes on after a restart', { chat: id });
+      this.controller(id).resume();
+    }
+
+    // A stop may have come between a change and its push.
+    this.keyPush.watch();
   }
 
   /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
@@ -90,13 +131,13 @@ export class Sessions {
       try {
         if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
       } catch (error) {
-        logFault('Session deletion failed', error, id);
+        logFault('Session deletion failed', error, { chat: id });
       }
     }
   }
 
   /** Stops every session's work, which goes on after the next start. */
   async close(): Promise<void> {
-    await Promise.all([...this.controllers.values()].map((controller) => controller.close()));
+    await Promise.all([this.keyPush.stop(), ...[...this.controllers.values()].map((controller) => controller.close())]);
   }
 }

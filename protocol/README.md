@@ -19,7 +19,8 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 
 - **`title`** is the first message's first line until a model writes a better one, a few seconds later. A rename always wins.
 - **`updatedAt`** is the time of the newest message, or of the last rewind.
-- **`workspace.state`** comes from the provider and can be 15 seconds old. `unreachable` doesn't mean stopped.
+- **`workspace.state`** comes from the provider and can be 15 seconds old. `unreachable` doesn't mean stopped. `starting` ends by itself, and so does `waiting`: our own sandbox server has no memory left, and a run waits in line for it, 10 minutes at most. A cancel ends the wait.
+- **`sandbox_no_room`** (503) answers what doesn't wait in line: files, changes and a message to a chat whose sandbox was deleted. Nothing was started, so the same request can be sent again.
 - **`backgroundCommands[].checkedAt`** says when the server last looked. After a run nothing looks, so one can read `running` with an old time. Reading its output looks, and keeps a running sandbox awake. A stop for a sleeping sandbox answers `running` with `stopping: true` and happens when it wakes.
 - **Files and changes** wake a sleeping sandbox and keep it awake for some minutes after each read. Read when the person opens or refreshes a view, never on a timer. No run starts. When `truncated`, the totals count only what was read, and a null patch means left out, not empty.
 - **A network secret's value** never comes back, nor its placeholder. Environment changes don't come over the stream: read `GET /v1/environments` again.

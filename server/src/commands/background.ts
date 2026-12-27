@@ -13,7 +13,7 @@ import { deterministicUuid } from '../lib/ids.ts';
 import { cutText } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { look, moveCommand, openCommands, readProgress, writeCancelMarker } from './records.ts';
+import { logCommand, look, moveCommand, openCommands, readProgress, writeCancelMarker } from './records.ts';
 import {
   type CommandEvent,
   CommandRecord,
@@ -150,7 +150,11 @@ function move(
     };
 
     saveBackground(store, next);
-    if (hasEnded) prune(store);
+
+    if (hasEnded) {
+      logCommand({ ...next, chat: store.id, kind: 'background' });
+      prune(store);
+    }
 
     return next;
   });
@@ -209,6 +213,7 @@ export async function startBackground(
   });
 
   if (!saved) return 'limit';
+  logCommand({ ...row, chat: store.id, run: call.runId, kind: 'background' });
 
   try {
     await sandbox.dispatch(supervisorCommand(row.record.identity, input, envPath), AbortSignal.timeout(5000));

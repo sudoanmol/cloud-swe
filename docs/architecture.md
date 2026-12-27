@@ -10,7 +10,7 @@ Bun process on 127.0.0.1:8787, run by systemd
   sign-in, routes, body limits                    app.ts, account/
   one controller per chat                         sessions/controller.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI
-    tools and commands                            tools/, commands/  --> E2B sandbox, one per chat
+    tools and commands                            tools/, commands/  --> a sandbox per chat, at E2B or on our own server
     MCP servers                                   mcp/  --> each server's own address
   hourly sweep                                    services.ts
       |
@@ -46,7 +46,7 @@ A command can outlive the request, the server and a pause of its sandbox. These 
 
 1. The server saves the command's ID and intent, then sends it.
 2. In the sandbox, a small supervisor claims that ID. A second delivery of the same ID finds the claim and does nothing.
-3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. After any interruption the server reads those by ID.
+3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. The server stays connected to a command it waits for, to read the end at once, and otherwise reads every half second. After any interruption it reads those by ID.
 4. A command that stops reporting ends as `lost`. A cancel marker is written first, so it can't start late. What it already did may have happened, and the agent is told so.
 5. While the sandbox can't be read, the outcome is `uncertain`, and the chat takes no new work until it is known.
 
@@ -58,17 +58,28 @@ A job looks every 5 seconds while a command nobody waits for is open. `specs/Com
 
 ```text
 created -> running <-> paused -> deleted
-                deadline   tool call   7 days without activity
+                deadline   tool call   a time without activity
 ```
 
-- **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
+Two **sandbox providers** can run them: E2B, and [a server of our own](../sandbox-host/AGENTS.md) with a VM per sandbox. `WORKSPACE_BACKEND` says where new ones go. A chat keeps the one its sandbox was made at, so both can be in use.
+
+|                                | E2B                                                            | Our own server                                  |
+| ------------------------------ | -------------------------------------------------------------- | ----------------------------------------------- |
+| How many run at once           | `MAX_SANDBOXES`                                                | As many as its memory holds; the server decides |
+| No room                        | The chat is refused at once                                    | The chat waits in line, 10 minutes at most      |
+| Stays awake after a run        | About 6 minutes                                                | 1 hour, or until another chat needs the memory  |
+| Deleted without activity after | 7 days                                                         | 30 days, or sooner when its disk is nearly full |
+| A changed or deleted key       | Reaches it with the next command, or within 2 minutes of a run | Reaches it at once, asleep too                  |
+
+- **A new chat** is answered with `workspace.state` `starting`, as soon as the cap has a slot for its sandbox. The sandbox is made in the background and gets its environment, and then the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
 - **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`. The next message, tool call or app read tries again. After a clear refusal it needs a new slot. A clone that fails, or that a crash cut off, is left to the agent's `git_clone`.
-- **Creation:** E2B has no idempotency key, so each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
-- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that E2B paused under a command at its plan's 1-hour limit. After the run it has about 6 minutes left.
+- **Creation:** our own server takes the ID the sandbox should have, so asking twice makes one. It may answer while the VM still starts, and the sandbox gets its row once it runs: if the wait for it fails, the next try finds the same one, wakes it if it sleeps, and sets it up. One that the server deleted before then counts as deleted. E2B has no such key, so there each sandbox is labelled with the chat's workspace ID. Before creating one whose ID was never recorded, the server lists by that label. One match is used; more than one, or an incomplete list, stops with an error instead of making another. E2B's list shows a new sandbox up to half a second late, so after a create without a clear answer the next attempt first waits 5 seconds (`SANDBOX_LANDING_MS`).
+- **Running:** a sandbox pauses at its deadline and keeps its files and processes. While a run is active, a tick every 2 minutes pushes the deadline out and also resumes one that was paused under a command: by E2B at its plan's 1-hour limit, or by our own server when its machine shut down. Without room for it there, the tick waits in line for the chat. After the run it gets the shorter time in the table.
 - **Paused:** a tool that needs the sandbox, or opening files or changes, wakes it. A message alone doesn't, so a question, an MCP call or a to-do list costs no sandbox time and works while the cap is full. Nor does a background command's output or stop in the app.
-- **Deleted:** the sweep deletes one after 7 days without activity. The next message gets a new, empty one, and the model is told once which repositories and commands went with the old.
-- **The cap:** `MAX_SANDBOXES` running at once. A slot is taken in the same transaction as the check. When the cap looks full, the stored states are first corrected against E2B. `specs/SandboxCap.tla` checks this. Known limit: E2B resumes a paused sandbox on any file or command call, so one that pauses just before such a call can pass the cap by one.
-- **Orphans:** each installation stamps its sandboxes with an ID of its own, and the sweep deletes only those, when no row points to them.
+- **Deleted:** the sweep deletes one that had no activity for the time in the table, at the provider it was made at. The next message gets a new, empty one, and the model is told once which repositories and commands went with the old. A row stays `deleting` until the provider confirmed it.
+- **The cap** counts sandboxes at E2B. A slot is taken in the same transaction as the check. When the cap looks full, the stored states are first corrected against E2B. `specs/SandboxCap.tla` checks this. Known limit: E2B resumes a paused sandbox on any file or command call, so one that pauses just before such a call can pass the cap by one.
+- **Waiting for room:** when our own server has no memory left for a sandbox, nothing was made or woken, so asking again is safe. The chats wait in one line, first come, first served (`sandboxes/room.ts`), and the first asks every 3 seconds. The chat reads `waiting`, and stopping the run ends the wait. After 10 minutes the tool fails with `sandbox_no_room`, and after a minute without an answer, or with a sandbox that can't start, with an error that says so. What the app reads, a stop and a message to a chat whose sandbox was deleted don't wait: without room they fail at once. A sandbox that works is never put to sleep for another chat. The line is only in memory: after a restart, the runs that go on ask again.
+- **Orphans:** each installation stamps its sandboxes with an ID of its own. The sweep looks at every provider it has a key for and deletes only those, when no row points to them.
 
 ## The harness
 
@@ -107,7 +118,7 @@ What the agent has already is read from the transcript, so after a summary or a 
 
 ## GitHub
 
-- **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. E2B adds it to each request to `github.com`, `api.github.com` and `uploads.github.com` outside the sandbox, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.
+- **Access:** the GitHub App makes one token per account it is installed on, for every repository picked there. What runs the sandbox adds it, outside, to each request to `github.com`, `api.github.com` and `uploads.github.com`, so `git`, `gh`, package managers and containers work with no setup. `GH_TOKEN` in the sandbox is a placeholder that makes `gh` count as signed in. A `GH_TOKEN` or `GITHUB_TOKEN` of the user's own wins for the API.
 - **One account per sandbox:** the base repository's owner if the App is installed there, else the signed-in account, else any. A second account's private repositories answer "not found", and `git_clone` says why. Public ones always work.
 - **Tokens** last an hour, stay in memory and are replaced 15 minutes before they end.
 - **Limits** are GitHub's: the App's permissions, the repositories picked, and branch rules. Put a ruleset on `main`, or an agent that was taken over can merge or force push.
@@ -126,11 +137,11 @@ The server is the client of every MCP server, with the official SDK, over HTTP (
 
 ## Keys and secrets
 
-| Tier                 | Examples                                     | Rule                                                  |
-| -------------------- | -------------------------------------------- | ----------------------------------------------------- |
-| Platform credentials | Model key, GitHub token, an MCP server's key | Never enter a sandbox                                 |
-| Network secrets      | Any API key sent in a header                 | The sandbox holds a placeholder; E2B sets the header  |
-| Variables            | Database URL                                 | Enter the sandbox; the agent can read and change them |
+| Tier                 | Examples                                     | Rule                                                          |
+| -------------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| Platform credentials | Model key, GitHub token, an MCP server's key | Never enter a sandbox                                         |
+| Network secrets      | Any API key sent in a header                 | The sandbox holds a placeholder; the header is set outside it |
+| Variables            | Database URL                                 | Enter the sandbox; the agent can read and change them         |
 
 [`network-secrets.md`](network-secrets.md) says how the second kind works and what it doesn't cover. An **environment** is a named set of the last two, chosen when a chat is created. It holds for later commands: a process that already runs keeps its old values.
 
@@ -152,6 +163,35 @@ agent.run                 from the message to the end of the run
 What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.
 
 Before anything is sent, `lib/redact.ts` takes out every value of 8 characters or more that the server knows to be secret, keys of well-known formats, the password in an address, and whatever follows a word like `password=` or `STRIPE_SECRET_KEY=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
+
+## Logs
+
+Each server writes one line of JSON per event to its own journal. `deploy/logs.sh` puts the two in order of time, with the chat's runs and commands from the database. What the model was asked and answered is in Langfuse, under the chat's ID.
+
+Every line has `time`, `level` and `event`, and the IDs that apply: `chat`, `run`, `command`, `sandbox`. A chat's sandbox is made with the chat's ID, so the sandbox server's lines have it too. `ms` is how long it took, `reason` why.
+
+| App server                                                                                               | When                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Server started`, `Server stopping`, `Chat goes on after a restart`                                      | With the commit that runs                                                                                                |
+| `Run started`, `Run ended`, `A run failed`                                                               | With the outcome                                                                                                         |
+| `Command started`, `Command ended`                                                                       | With the exit code, or `lost` and why. Never its text                                                                    |
+| `Sandbox made`, `awake`, `not made`, `not woken`, `found asleep`, `found deleted`, `replaced`, `deleted` | With the sandbox provider                                                                                                |
+| `Waiting for room`, `Waited for room`                                                                    | The sandbox server had no memory for it                                                                                  |
+| `Call failed`                                                                                            | A service didn't do what was asked. `to` is the model provider, GitHub, Firecrawl, an MCP server or the sandbox provider |
+| `Request failed`, `Request slow`                                                                         | An answer of 400 or more, or one that took over a second. By the route's pattern, never the path                         |
+| Any other line at level `error`                                                                          | Something unexpected was thrown: `error` is its class                                                                    |
+
+| Sandbox server                                      | When                                                                                                                |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `Booted`, `Awake`, `Asleep`                         | `reason` is `idle`, `room` when it made some for another, or `asked`                                                |
+| `Room asked for`                                    | A sandbox is to start: what it needs, what is free, and whether it was `given`                                      |
+| `Memory is short`, `Caches cleared`                 | What is done about it, and the three biggest processes of each sandbox, by name                                     |
+| `Process killed for memory`, `A VM ended by itself` | Inside a sandbox by its kernel, or the whole sandbox, where `reason=oom-kill` is this server's memory running out   |
+| `Sandbox uses`, `Server uses`                       | Every minute: memory held here (`heldMB`) and used inside (`usedMB`), swap, disk, CPU, load, and how many are awake |
+| `Proxy`                                             | A request that got a secret header: the host and the status                                                         |
+| `… done`, `… failed`                                | What the server did by itself, such as `Cleaning: drop image`                                                       |
+
+A line never holds a secret, a header, a query, a body, a command, a file's name or content, a prompt, or text from outside. One exception: when a VM doesn't boot, the sandbox server logs the end of its console.
 
 ## Models
 

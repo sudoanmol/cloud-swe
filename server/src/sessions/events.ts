@@ -10,10 +10,15 @@ import type { ConversationState } from './transcript.ts';
 // Streaming text stays live at roughly this rate; bursts of changes inside one window share a frame.
 const FRAME_WINDOW = '100 millis';
 
+// The states of a sandbox that change without a heartbeat to say so.
+const CHANGING: ReadonlySet<WorkspaceState> = new Set(['starting', 'waiting', 'unreachable']);
+
 /** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
 export type EventSource = {
   read: (workspace: WorkspaceState) => ConversationState;
   workspace: () => Promise<WorkspaceState>;
+  /** Whether something waits until the sandbox server has room for the sandbox. */
+  waitsForRoom: () => boolean;
   /** Calls the listener on every change, until the function it returns is called. */
   subscribe: (listener: () => void) => () => void;
   /** Aborted when the session's work stops, which ends its streams. */
@@ -171,8 +176,9 @@ export function events(source: EventSource, after: string | undefined, heartbeat
         const heartbeat = !sent || signals.includes('heartbeat');
 
         // One that is starting, or that could not be made and may be tried again, is looked up on every frame, so a
-        // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer.
-        if (heartbeat || workspace === 'starting' || workspace === 'unreachable') workspace = await source.workspace();
+        // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer. So
+        // is one that waits for room, or did until now.
+        if (heartbeat || CHANGING.has(workspace) || source.waitsForRoom()) workspace = await source.workspace();
         const state = source.read(workspace);
 
         if (resume !== undefined) sent = resumed(state, resume);

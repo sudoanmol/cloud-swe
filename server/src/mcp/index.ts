@@ -11,7 +11,7 @@ import { Cache, Effect, Exit, RcMap, Scope } from 'effect';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { untilAborted, waitAtMost } from '../lib/concurrency.ts';
-import { failure, logFault, type Result, success } from '../lib/errors.ts';
+import { failure, logCallFailed, logFault, type Result, success } from '../lib/errors.ts';
 import { redactKnown } from '../lib/redact.ts';
 import { boundedFetch } from './bounded-fetch.ts';
 import { callFailure, connectFailure, McpFailure } from './failures.ts';
@@ -117,7 +117,11 @@ export class Mcp {
       Effect.mapError(connectFailure),
       Effect.flatMap((client) => ask((signal) => work(client, signal)).pipe(Effect.mapError(callFailure))),
       // It may be the connection that is broken, so none is kept that has failed.
-      Effect.tapError(() => RcMap.invalidate(this.#connections, id)),
+      Effect.tapError(({ cause }) => {
+        logCallFailed('mcp', { server: id, reason: cause instanceof Error ? cause.name : 'unknown' });
+
+        return RcMap.invalidate(this.#connections, id);
+      }),
       Effect.scoped,
     );
   }

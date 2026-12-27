@@ -82,19 +82,19 @@ test(
   async () => {
     // The real template, built by bun run --cwd server e2b:template.
     const creation = creationFor(E2B_TEMPLATE);
-    const sandboxId = await run(provisionWorkspace(env, creation, installationId));
+    const sandboxId = await run(provisionWorkspace(env, 'e2b', creation, installationId));
 
     const sandbox = openSandbox(env, { id: creation.workspaceId, provider: 'e2b', sandboxId });
 
     try {
-      assert.equal(await run(waitForWorkspace(env, sandboxId)), 'running');
+      assert.equal(await run(waitForWorkspace(env, { provider: 'e2b', sandboxId })), 'running');
       assert.equal(
-        await run(provisionWorkspace(env, creation, installationId)),
+        await run(provisionWorkspace(env, 'e2b', creation, installationId)),
         sandboxId,
         'a lost create is recovered',
       );
 
-      await checkSandboxListing(env, installationId, sandboxId);
+      await checkSandboxListing(env, 'e2b', installationId, sandboxId);
       await checkSandboxAdapter(sandbox);
 
       const home = await sandbox.info('.', signal());
@@ -111,14 +111,18 @@ test(
       );
 
       // The full lifecycle mid-command: renew, pause by E2B, the renewal that can't see it, then resume.
-      await run(renewWorkspace(env, sandboxId, 300));
+      await run(renewWorkspace(env, { provider: 'e2b', sandboxId }, 300));
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
-      assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped');
-      await assert.rejects(run(renewWorkspace(env, sandboxId, 300)));
-      assert.equal(await run(inspectWorkspace(env, sandboxId)), 'stopped', 'a failed renewal is not a deletion');
+      assert.equal(await run(inspectWorkspace(env, { provider: 'e2b', sandboxId })), 'stopped');
+      await assert.rejects(run(renewWorkspace(env, { provider: 'e2b', sandboxId }, 300)));
+      assert.equal(
+        await run(inspectWorkspace(env, { provider: 'e2b', sandboxId })),
+        'stopped',
+        'a failed renewal is not a deletion',
+      );
 
-      await run(resumeWorkspace(env, sandboxId, 300));
-      assert.equal(await run(inspectWorkspace(env, sandboxId)), 'running');
+      await run(resumeWorkspace(env, { provider: 'e2b', sandboxId }, 300));
+      assert.equal(await run(inspectWorkspace(env, { provider: 'e2b', sandboxId })), 'running');
 
       const done = await commandExited(sandbox, running);
       assert.equal(done.kind === 'exited' && done.exitCode, 0, done.output);
@@ -127,30 +131,30 @@ test(
       // Reading a paused sandbox wakes it, which is how a polled command continues past E2B's hour.
       assert.equal(await Sandbox.pause(sandboxId, { apiKey }), true);
       assert.equal((await sandbox.info('.', signal())).kind, 'directory');
-      assert.equal(await run(inspectWorkspace(env, sandboxId)), 'running');
+      assert.equal(await run(inspectWorkspace(env, { provider: 'e2b', sandboxId })), 'running');
 
       // A finished run's short deadline really shortens the sandbox's life, and it pauses rather than dies.
-      await run(renewWorkspace(env, sandboxId, 5));
+      await run(renewWorkspace(env, { provider: 'e2b', sandboxId }, 5));
       const info = await Sandbox.getInfo(sandboxId, { apiKey });
       assert.equal(info.lifecycle?.onTimeout, 'pause');
       assert.ok(info.endAt.getTime() - Date.now() < 10_000);
 
-      let state = await run(inspectWorkspace(env, sandboxId));
+      let state = await run(inspectWorkspace(env, { provider: 'e2b', sandboxId }));
 
       for (let tries = 0; state === 'running' && tries < 30; tries++) {
         // E2B pushes no state changes, so poll it.
         await setTimeout(2000);
-        state = await run(inspectWorkspace(env, sandboxId));
+        state = await run(inspectWorkspace(env, { provider: 'e2b', sandboxId }));
       }
 
       assert.equal(state, 'stopped', 'the sandbox paused at its short deadline');
-      await checkDeletePaused(env, sandboxId);
+      await checkDeletePaused(env, { provider: 'e2b', sandboxId });
     } finally {
-      await run(deleteWorkspace(env, sandboxId));
+      await run(deleteWorkspace(env, { provider: 'e2b', sandboxId }));
     }
 
-    await checkDeleteGone(env, sandboxId);
-    await assert.rejects(run(resumeWorkspace(env, sandboxId, 300)), { reason: 'expired' });
+    await checkDeleteGone(env, { provider: 'e2b', sandboxId });
+    await assert.rejects(run(resumeWorkspace(env, { provider: 'e2b', sandboxId }, 300)), { reason: 'expired' });
     await assert.rejects(sandbox.readText('/tmp/anything', signal()), { code: 'not_found' });
   },
 );
@@ -159,13 +163,13 @@ test('E2B refuses an unknown template with nothing created', { skip: !live }, as
   // A installation ID of this test's own, so a sandbox listed under it can only be one this refusal made.
   const refused = crypto.randomUUID();
 
-  await assert.rejects(run(provisionWorkspace(env, creationFor('cloud-swe-no-such-template'), refused)), {
+  await assert.rejects(run(provisionWorkspace(env, 'e2b', creationFor('cloud-swe-no-such-template'), refused)), {
     reason: 'refused',
   });
 
   // E2B's list takes up to about half a second to show a new sandbox, so keep looking for three seconds.
   for (let attempt = 0; attempt < 12; attempt++) {
-    const listed = await run(listSandboxes(env, refused));
+    const listed = await run(listSandboxes(env, 'e2b', refused));
 
     for (const { sandboxId } of listed) await Sandbox.kill(sandboxId, { apiKey });
     assert.deepEqual(listed, [], 'the refused create made no sandbox');

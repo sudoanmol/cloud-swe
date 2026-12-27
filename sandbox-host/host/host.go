@@ -86,6 +86,13 @@ func openHost(c config) (*host, error) {
 	if err != nil {
 		return nil, err
 	}
+	records, err := store.all()
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range records {
+		chats.Store(r.id, r.chat)
+	}
 	saved, err := store.allRules()
 	if err != nil {
 		return nil, err
@@ -108,6 +115,7 @@ func openHost(c config) (*host, error) {
 		return nil, err
 	}
 	go h.tend()
+	go h.measure()
 	return h, nil
 }
 
@@ -143,9 +151,13 @@ func (h *host) logged(what, id string, err error) {
 	case err == nil:
 		slog.Info(what+" done", "sandbox", id)
 	case errors.Is(err, errNoMemory) || errors.Is(err, errBusy):
-		slog.Info(what+" can't be done now", "sandbox", id, "why", err)
+		slog.Info(what+" can't be done now", "sandbox", id, "reason", err)
 	default:
 		slog.Error(what+" failed", "sandbox", id, "error", err)
+	}
+	// Not before that line, which names the chat too.
+	if _, err := h.store.get(id); errors.Is(err, errDeleted) {
+		chats.Delete(id)
 	}
 }
 
@@ -153,7 +165,7 @@ func (h *host) box(id string) *box {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.boxes[id] == nil {
-		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{}}
+		h.boxes[id] = &box{changing: make(chan struct{}, 1), console: &console{sandbox: id}}
 	}
 	return h.boxes[id]
 }
@@ -227,12 +239,12 @@ func (h *host) taken(id string) (state, error) {
 
 // create makes the sandbox, or finds the one an earlier call with this ID made. It answers when the sandbox is ready,
 // or with `starting` when that takes long.
-func (h *host) create(ctx context.Context, id, installation string) (state, error) {
-	return h.make(ctx, id, installation, nil)
+func (h *host) create(ctx context.Context, id string, of owner) (state, error) {
+	return h.make(ctx, id, of, nil)
 }
 
 // make is create, from the image or, with a source, from the disk of another sandbox.
-func (h *host) make(ctx context.Context, id, installation string, from *source) (state, error) {
+func (h *host) make(ctx context.Context, id string, of owner, from *source) (state, error) {
 	b := h.box(id)
 	waiting, cancel := context.WithTimeout(ctx, answerWithin)
 	defer cancel()
@@ -244,6 +256,7 @@ func (h *host) make(ctx context.Context, id, installation string, from *source) 
 		b.release()
 		return r.state, err
 	}
+	chats.Store(id, of.chat)
 	if err := h.checkDisk(0); err != nil {
 		b.release()
 		return "", err
@@ -256,8 +269,8 @@ func (h *host) make(ctx context.Context, id, installation string, from *source) 
 	return h.begin(waiting, b, "create", id, func(o *offer) error {
 		defer from.release()
 		var r record
-		err := h.admit(o, 0, func() (err error) {
-			r, err = h.store.insert(id, installation, time.Now(), workingAfterCreate, idleTime)
+		err := h.admit(o, id, 0, func() (err error) {
+			r, err = h.store.insert(id, of, time.Now(), workingAfterCreate, idleTime)
 			return err
 		})
 		if err != nil {
@@ -523,7 +536,7 @@ func (h *host) resume(ctx context.Context, id string, working time.Duration) (st
 		if r.nextImage == 0 {
 			held = 0
 		}
-		err := h.admit(o, held, func() (err error) {
+		err := h.admit(o, id, held, func() (err error) {
 			r, err = h.store.setStarting(id, time.Now())
 			return err
 		})

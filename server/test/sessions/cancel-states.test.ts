@@ -14,8 +14,11 @@ const FAST = { COMMAND_STOP_MS: '1500', COMMAND_SILENCE_MS: '2500', COMMAND_RECO
 /** A session whose run is in a `bash` call, with the requests a client makes to cancel it. */
 async function running(command: string, intercept: Intercept) {
   const rig = await lifecycleRig(FAST);
+  const { id, workspace } = await rig.create();
+  // An older environment, so the command first updates it.
+  const old = '0'.repeat(64);
+  rig.store(id).saveSandboxSync(JSON.stringify({ workspaceId: workspace.id, envFile: old, secrets: old }));
   rig.setIntercept(intercept);
-  const { id } = await rig.create();
   const { runId } = await rig.accepted(await rig.send(id, 'Run it', undefined, rig.bash(command)));
   const operationId = crypto.randomUUID();
 
@@ -36,6 +39,11 @@ test('a cancelled run shows as cancelling until it has ended, needs no model key
 
   try {
     await writing.held();
+    // The keep-alive brings the environment too, and may have been first: before the call, a cancel has nothing to wait for.
+    await waitFor(
+      () => rig.snapshot(id),
+      ({ live }) => live.tools.length > 0,
+    );
     assert.equal((await rig.api('/v1/credentials/models/anthropic', {}, 'DELETE')).status, 200);
     const cancelled = cancel();
     const during = await waitFor(
@@ -120,6 +128,8 @@ test('while a command nobody can account for may still run, nothing new starts o
     assert.equal(isError, true, callId);
     assert.match(output, /Remote command outcome is unresolved; no automatic re-execution/, callId);
   }
+
+  assert.deepEqual((await rig.session(id)).repos, [], 'the refused clone registered nothing');
 
   // The app shows it as a command whose outcome nobody knows.
   const { tools } = (await rig.snapshot(id)).live;

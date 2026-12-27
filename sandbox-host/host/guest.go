@@ -52,6 +52,11 @@ type guestAnswer struct {
 	Use    int64 `json:"use,string"`
 	Before int64 `json:"before,string"`
 	After  int64 `json:"after,string"`
+	// The processes that hold most of it.
+	Largest []struct {
+		Name  string `json:"name"`
+		Bytes int64  `json:"bytes,string"`
+	} `json:"largest"`
 	// Bytes swapped out to the in-VM swapfile. The host can't see this through the balloon, so the guest reports it.
 	Swap int64 `json:"swap,string"`
 }

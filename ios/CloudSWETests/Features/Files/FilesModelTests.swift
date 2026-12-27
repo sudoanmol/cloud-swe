@@ -95,6 +95,7 @@ struct SandboxReadTests {
 
     @Test func theSandboxFailuresAreToldApart() {
         #expect(SandboxFailure(.refusal(.sandboxDeleted)) == .deleted)
+        #expect(SandboxFailure(.refusal(.sandboxNoRoom)) == .limit)
         #expect(SandboxFailure(.refusal(.sandboxLimitReached)) == .limit)
         #expect(SandboxFailure(.refusal(.sandboxUnreachable)) == .unreachable)
         for code in [ApiErrorCode.pathNotFound, .repoNotFound, .refNotFound] {

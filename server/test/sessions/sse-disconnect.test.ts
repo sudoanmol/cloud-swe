@@ -6,7 +6,7 @@ import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { streamedAnswer } from '../support/model-answer.ts';
 import { model, printed, runEnded } from '../support/rig.ts';
 
-test('a client dropping its event stream, idle or mid-run, makes the server log nothing', async () => {
+test('a client dropping its event stream, idle or mid-run, is nothing the server logs', async () => {
   await using rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '800' });
 
   const session = await rig.create();
@@ -30,5 +30,5 @@ test('a client dropping its event stream, idle or mid-run, makes the server log 
     await setTimeout(1_000);
   });
 
-  assert.equal(output, '');
+  assert.deepEqual(output.match(/"event":"[^"]+"/g), ['"event":"Run started"', '"event":"Run ended"']);
 });

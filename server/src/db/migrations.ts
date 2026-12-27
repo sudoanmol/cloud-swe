@@ -275,10 +275,12 @@ export const MIGRATIONS = [
     record TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
-  -- Workspaces that may have a sandbox but no row in workspaces yet, and since when they have held a slot for it.
+  -- Workspaces that may have a sandbox but no row in workspaces yet: since when they have held a slot for it, and where it
+  -- was asked for.
   CREATE TABLE provisioning (
     workspace_id TEXT PRIMARY KEY,
-    since INTEGER NOT NULL
+    since INTEGER NOT NULL,
+    provider TEXT NOT NULL
   ) STRICT, WITHOUT ROWID;
 
   -- Every sandbox ever made, never removed, so a sandbox at the provider with no row here is known to be an orphan.

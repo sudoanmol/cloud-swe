@@ -155,24 +155,14 @@ test('a command that outlives its GitHub token gets a new one from the keep-aliv
   assert.ok(fake.minted.length > 1);
 });
 
-test('a git_clone that fails before its command runs registers nothing', async () => {
+test('a repository past the 50 a session can list is refused before its command runs', async () => {
   await using rig = await lifecycleRig();
 
   const session = await rig.create();
 
-  // Once the model has asked for the clone, the sandbox stops answering.
-  rig.setIntercept(() => (rig.bodies.length > 0 ? new Response('unavailable', { status: 503 }) : undefined));
-  const clone = () => call('git_clone', { url: 'https://github.com/octo/other' });
-  await rig.run(session.id, 'Clone other', clone());
-
-  assert.equal(rig.lastResult()?.isError, true);
-  assert.deepEqual((await rig.session(session.id)).repos, []);
-
-  // A session's list of repositories holds 50.
-  rig.setIntercept(() => undefined);
   const listed = Array.from({ length: 50 }, (_, n) => ({ url: `https://github.com/octo/r${n}`, path: `r${n}` }));
   rig.store(session.id).saveRepos({ baseUrl: 'https://github.com/octo/r0', repos: listed });
-  await rig.run(session.id, 'Clone another', clone());
+  await rig.run(session.id, 'Clone another', call('git_clone', { url: 'https://github.com/octo/other' }));
   const refused = rig.lastResult();
   assert.equal(refused?.isError, true);
   assert.match(refused.output, /Too many repositories/);

@@ -29,7 +29,6 @@ export type ProviderKeys = Pick<
   | 'SANDBOX_HOST_DISK_KEY'
 > &
   Partial<Pick<Env, 'MASTER_KEY'>>;
-export type ProviderEnv = ProviderKeys & Pick<Env, 'WORKSPACE_BACKEND'>;
 export type WorkspaceState = Session['workspace']['state'];
 
 /** A sandbox as its provider lists it. `installationId` is the installation that created it, if it carries one. */

@@ -17,10 +17,9 @@ import { DOCKER } from '../support/server.ts';
 const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 
 const dockerConfig = {
-  WORKSPACE_BACKEND: 'docker',
   DOCKER_SANDBOX_URL: 'http://sandbox.invalid',
   DOCKER_SANDBOX_TOKEN: 'transport-only',
-} satisfies Parameters<typeof inspectWorkspace>[0];
+};
 
 function creation(): SessionCreation {
   return SessionCreation.parse({
@@ -48,7 +47,7 @@ test('readiness polling waits until a sandbox leaves starting and stops after 30
   });
   let reply = () => sandboxInfo(states.shift() ?? 'running');
   t.mock.method(globalThis, 'fetch', async () => reply());
-  assert.equal(await waitForWorkspace(dockerConfig, sandboxId), 'running');
+  assert.equal(await waitForWorkspace(dockerConfig, { provider: 'docker', sandboxId }), 'running');
   assert.deepEqual(waits, [2000]);
   assert.deepEqual(states, []);
 
@@ -60,32 +59,33 @@ test('readiness polling waits until a sandbox leaves starting and stops after 30
     return sandboxInfo('starting');
   };
 
-  assert.equal(await waitForWorkspace(dockerConfig, sandboxId), 'starting');
+  assert.equal(await waitForWorkspace(dockerConfig, { provider: 'docker', sandboxId }), 'starting');
   assert.equal(waits.length, 30, 'one wait between two inspections');
   assert.equal(inspections, 30);
 });
 
 test('the Docker double provisions idempotently, passes the checks every provider must, and refuses a wrong token', async () => {
-  const config = { WORKSPACE_BACKEND: 'docker', ...DOCKER } as const;
+  const config = DOCKER;
   const input = creation();
   const installationId = crypto.randomUUID();
+  const made = { provider: 'docker', sandboxId: input.workspaceId } as const;
   await using sandboxes = sandboxLedger();
   sandboxes.add(input.workspaceId);
 
-  assert.equal(await run(inspectWorkspace(config, input.workspaceId)), 'deleted', 'not provisioned');
-  assert.equal(await run(provisionWorkspace(config, input, installationId)), input.workspaceId);
+  assert.equal(await run(inspectWorkspace(config, made)), 'deleted', 'not provisioned');
+  assert.equal(await run(provisionWorkspace(config, 'docker', input, installationId)), input.workspaceId);
   assert.equal(
-    await run(provisionWorkspace(config, input, installationId)),
+    await run(provisionWorkspace(config, 'docker', input, installationId)),
     input.workspaceId,
     'provisioning is idempotent',
   );
-  assert.equal(await run(inspectWorkspace(config, input.workspaceId)), 'running');
-  await checkSandboxListing(config, installationId, input.workspaceId);
-  await assert.rejects(run(inspectWorkspace(config, 'not-a-workspace-id')), {
+  assert.equal(await run(inspectWorkspace(config, made)), 'running');
+  await checkSandboxListing(config, 'docker', installationId, input.workspaceId);
+  await assert.rejects(run(inspectWorkspace(config, { ...made, sandboxId: 'not-a-workspace-id' })), {
     reason: 'invalid_response',
   });
   // The double answers 401, which is a refusal: nothing was acted on.
-  await assert.rejects(run(inspectWorkspace({ ...config, DOCKER_SANDBOX_TOKEN: 'wrong-token' }, input.workspaceId)), {
+  await assert.rejects(run(inspectWorkspace({ ...config, DOCKER_SANDBOX_TOKEN: 'wrong-token' }, made)), {
     reason: 'refused',
   });
 
@@ -96,11 +96,12 @@ test('the Docker double provisions idempotently, passes the checks every provide
 
   // `stop` is the double's stand-in for an E2B pause.
   assert.equal((await sandboxFetch(input.workspaceId, '/stop', { method: 'POST', body: '{}' })).status, 200);
-  await checkDeletePaused(config, input.workspaceId);
-  await checkDeleteGone(config, input.workspaceId);
+  await checkDeletePaused(config, made);
+  await checkDeleteGone(config, made);
 });
 
-test('the run deadline is three keep-alive intervals', () => {
-  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1 }), { active: 3, idle: 3 });
-  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 300 }), { active: 900, idle: 600 });
+test('the run deadline is three keep-alive intervals, and our own server keeps an idle sandbox awake for an hour', () => {
+  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1 }, 'e2b'), { active: 3, idle: 3 });
+  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 300 }, 'e2b'), { active: 900, idle: 600 });
+  assert.deepEqual(sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120 }, 'vm'), { active: 360, idle: 3600 });
 });

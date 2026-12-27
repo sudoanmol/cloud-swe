@@ -201,3 +201,30 @@ test('stopping the server leaves a running command as it is, and starts one afte
   assert.equal(await sandboxFile(other.workspace.id, 'runs.txt'), 'y');
   assert.equal(rig.dispatches().length, 2);
 });
+
+test('a command is read the moment it ends, and polled as before when its connection drops', async () => {
+  await using rig = await lifecycleRig();
+  const reads = () => rig.requests('GET', /\/file$/).length;
+  const { id } = await rig.create();
+
+  const readsFor = async (command: string) => {
+    const before = reads();
+    await rig.run(id, 'go', rig.bash(command));
+
+    return reads() - before;
+  };
+
+  assert.equal(await readsFor('printf quick'), 1, 'one read, once there is something to read');
+  assert.match(rig.lastOutput(), /quick/);
+
+  rig.setIntercept(async ({ path }, forward) => {
+    if (!path.endsWith('/commands')) return undefined;
+    await forward();
+
+    return new Response('');
+  });
+
+  assert.ok((await readsFor('sleep 1.2; printf dropped')) > 1);
+  assert.match(rig.lastOutput(), /dropped/);
+  assert.equal(rig.dispatches().length, 2);
+});

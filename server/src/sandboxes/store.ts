@@ -18,7 +18,9 @@ const Model = z.object({ provider: ModelProvider, id: z.string() });
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
 const GrantedModel = Model.extend({ effort: ThinkingEffort });
-const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm']);
+export const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm']);
+
+export type WorkspaceProvider = z.infer<typeof WorkspaceProvider>;
 
 export const SessionCreation = z.object({
   // What the client sent, so a retry with another body under the same operation ID is told apart.
@@ -39,19 +41,24 @@ export const SessionCreation = z.object({
 
 export type SessionCreation = z.infer<typeof SessionCreation>;
 
-// A session's sandbox: the provider's own ID for it, and what was last observed. `running` counts toward MAX_SANDBOXES.
+// A session's sandbox: the provider it was made at, that provider's own ID for it, and what was last observed. `running`
+// counts toward MAX_SANDBOXES.
 export const WorkspaceEntry = z.object({
   id: WorkspaceId,
   sessionId: SessionId,
   provider: WorkspaceProvider,
   sandboxId: z.string().min(1).max(128),
-  state: z.enum(['running', 'stopped', 'deleted']),
-  // Marked `deleted` before the provider call, so a message arriving meanwhile gets a replacement. Set until the provider confirms.
-  deletePending: z.boolean().optional(),
+  // `deleting` is written before the provider is asked, so a message arriving meanwhile gets a replacement, and stays
+  // until the provider confirms.
+  state: z.enum(['running', 'stopped', 'deleting', 'deleted']),
   lastActiveAt: Timestamp,
 });
 
 export type WorkspaceEntry = z.infer<typeof WorkspaceEntry>;
+
+/** Whether the sandbox is gone for good, or about to be: nothing may use it again. */
+export const isGone = ({ state }: Pick<WorkspaceEntry, 'state'>): boolean =>
+  state === 'deleting' || state === 'deleted';
 
 // After a day, a creation that never got a sandbox row no longer holds a slot: any sandbox it made has long since
 // paused at its first deadline, and a paused E2B sandbox doesn't run.
@@ -99,11 +106,11 @@ export function sessionCreation(db: StateDb, sessionId: string): SessionCreation
 }
 
 /** Called inside the admission's transaction, as `writeReplacement` is, so the cap sees a sandbox about to exist. */
-export function writeCreation(db: StateDb, creation: SessionCreation) {
+export function writeCreation(db: StateDb, creation: SessionCreation, provider: WorkspaceProvider) {
   db.sql
     .query('INSERT INTO creations (operation_id, session_id, record) VALUES (?, ?, ?)')
     .run(creation.request.operationId, creation.sessionId, encode(SessionCreation, creation));
-  holdProvisioning(db, creation.workspaceId);
+  holdProvisioning(db, creation.workspaceId, provider);
 }
 
 /**
@@ -132,24 +139,36 @@ export function readReplacement(db: StateDb, oldWorkspaceId: string): SessionCre
   return db.record(SessionCreation, 'SELECT record FROM replacements WHERE old_workspace_id = ?', oldWorkspaceId);
 }
 
-export function writeReplacement(db: StateDb, oldWorkspaceId: string, creation: SessionCreation) {
+export function writeReplacement(
+  db: StateDb,
+  oldWorkspaceId: string,
+  creation: SessionCreation,
+  provider: WorkspaceProvider,
+) {
   db.sql
     .query('INSERT INTO replacements (old_workspace_id, record) VALUES (?, ?)')
     .run(oldWorkspaceId, encode(SessionCreation, creation));
-  holdProvisioning(db, creation.workspaceId);
+  holdProvisioning(db, creation.workspaceId, provider);
 }
 
-/** Whether the workspace still holds a slot without a sandbox row. A hold past its day must be won again. */
-export function holdsProvisioning(db: StateDb, workspaceId: string): boolean {
-  return (
-    db.sql
-      .query('SELECT 1 FROM provisioning WHERE workspace_id = ? AND since > ?')
-      .get(workspaceId, Date.now() - PROVISIONING_MS) !== null
-  );
+/**
+ * Where the workspace's sandbox was asked for, while it holds a slot without a sandbox row: it may be there already. A
+ * hold past its day must be won again.
+ */
+export function heldProvisioning(db: StateDb, workspaceId: string): WorkspaceProvider | undefined {
+  const row = db.sql
+    .query<{ provider: string }, [string, number]>(
+      'SELECT provider FROM provisioning WHERE workspace_id = ? AND since > ?',
+    )
+    .get(workspaceId, Date.now() - PROVISIONING_MS);
+
+  return row ? WorkspaceProvider.parse(row.provider) : undefined;
 }
 
-export function holdProvisioning(db: StateDb, workspaceId: string) {
-  db.sql.query('INSERT OR REPLACE INTO provisioning (workspace_id, since) VALUES (?, ?)').run(workspaceId, Date.now());
+export function holdProvisioning(db: StateDb, workspaceId: string, provider: WorkspaceProvider) {
+  db.sql
+    .query('INSERT OR REPLACE INTO provisioning (workspace_id, since, provider) VALUES (?, ?, ?)')
+    .run(workspaceId, Date.now(), provider);
 }
 
 /** For a creation that is known to have made nothing, or whose sandbox has its row now. */
@@ -170,7 +189,7 @@ export function writeWorkspace(db: StateDb, workspace: WorkspaceEntry) {
     .run(workspace.id, encode(WorkspaceEntry, workspace));
 }
 
-/** Changes one sandbox's row as one write. A deleted one never comes back. */
+/** Changes one sandbox's row as one write. One that is gone never comes back. */
 export function changeWorkspace(db: StateDb, id: string, change: (entry: WorkspaceEntry) => WorkspaceEntry) {
   db.transaction(() => {
     const current = readWorkspace(db, id);
@@ -178,7 +197,7 @@ export function changeWorkspace(db: StateDb, id: string, change: (entry: Workspa
     if (!current) throw new Error('Workspace not found');
     const next = change(current);
 
-    if (current.state !== 'deleted' || next.state === 'deleted') writeWorkspace(db, next);
+    if (!isGone(current) || next.state === 'deleted') writeWorkspace(db, next);
   });
 }
 
@@ -192,12 +211,12 @@ export const knownSandbox = (db: StateDb, sandboxId: string): boolean =>
 
 /**
  * A new sandbox's first row, which takes over the slot its creation held. One made for a session deleted meanwhile is
- * written delete-pending, and the next sweep deletes it.
+ * written as `deleting`, and the next sweep deletes it.
  */
 export function adoptWorkspace(db: StateDb, workspace: WorkspaceEntry) {
   db.transaction(() => {
     const deleted = sessionCreation(db, workspace.sessionId) === undefined;
-    writeWorkspace(db, deleted ? { ...workspace, state: 'deleted', deletePending: true } : workspace);
+    writeWorkspace(db, deleted ? { ...workspace, state: 'deleting' } : workspace);
     releaseProvisioning(db, workspace.id);
   });
 }
@@ -210,18 +229,20 @@ export function releaseSession(db: StateDb, sessionId: string) {
       .run(new Date().toISOString(), sessionId);
 
     for (const entry of listWorkspaces(db)) {
-      if (entry.sessionId === sessionId && entry.state !== 'deleted')
-        writeWorkspace(db, { ...entry, state: 'deleted', deletePending: true });
+      if (entry.sessionId === sessionId && !isGone(entry)) writeWorkspace(db, { ...entry, state: 'deleting' });
     }
   });
 }
 
-/** Sandboxes that run or are being created. Stored state only, so it costs no provider call. */
+/**
+ * Sandboxes that run or are being created, but for those of our own server, which has no fixed number. Stored state only,
+ * so it costs no provider call.
+ */
 export function runningCount(db: StateDb, except = ''): number {
   const row = db.sql
     .query<{ running: number }, [string, number]>(
-      `SELECT (SELECT count(*) FROM workspaces WHERE state = 'running' AND id <> ?)
-            + (SELECT count(*) FROM provisioning WHERE since > ?) AS running`,
+      `SELECT (SELECT count(*) FROM workspaces WHERE state = 'running' AND id <> ? AND record ->> 'provider' <> 'vm')
+            + (SELECT count(*) FROM provisioning WHERE since > ? AND provider <> 'vm') AS running`,
     )
     .get(except, Date.now() - PROVISIONING_MS);
 

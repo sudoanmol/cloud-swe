@@ -121,7 +121,7 @@ export function cleanTitle(answer: string): string | undefined {
  */
 export async function writeTitle(host: TitleHost): Promise<void> {
   const { store, inputs, models, provider } = host;
-  const fail = (reason: string) => logEvent('Session title not written', { reason, sessionId: store.id });
+  const fail = (reason: string) => logEvent('Title not written', { chat: store.id, reason }, 'warn');
 
   try {
     const from = store.session()?.titleFrom;

@@ -18,7 +18,7 @@ import (
 func logInto(t *testing.T) *bytes.Buffer {
 	var log bytes.Buffer
 	old := slog.Default()
-	slog.SetDefault(slog.New(newSparing(slog.NewTextHandler(&log, nil))))
+	slog.SetDefault(slog.New(newSparing(withChat{slog.NewTextHandler(&log, nil)})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	return &log
 }

@@ -36,7 +36,7 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
     try {
       return await read(sandbox, host.store);
     } catch (error) {
-      logFault('Sandbox read failed', error, id);
+      logFault('Sandbox read failed', error, { chat: id });
 
       return failure('sandbox_unreachable');
     } finally {
@@ -45,8 +45,8 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
   });
 
   if (done.ok) return done.value;
-
   if (done.refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
+  if (done.refused === 'no_room') return failure('sandbox_no_room');
 
   return failure(done.refused === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');
 }

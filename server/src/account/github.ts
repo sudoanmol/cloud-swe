@@ -4,6 +4,7 @@ import { importPKCS8, SignJWT } from 'jose';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
+import { logCallFailed } from '../lib/errors.ts';
 
 // Resolved at sign-in from the allowed GitHub account; identity values are not secrets and may enter a sandbox.
 export const GitIdentity = z.strictObject({
@@ -27,12 +28,16 @@ export class GitHubError extends Error {
 /** One request to GitHub. The text of its own errors is never surfaced. */
 async function send<S extends z.ZodType>(schema: S, url: string, init: RequestInit): Promise<z.output<S>> {
   const response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(15_000) }).catch(() => {
+    logCallFailed('github', { status: 0 });
     throw new GitHubError(0);
   });
 
   const parsed = schema.safeParse(await response.json().catch(() => null));
 
-  if (!response.ok || !parsed.success) throw new GitHubError(response.status);
+  if (!response.ok || !parsed.success) {
+    logCallFailed('github', { status: response.status });
+    throw new GitHubError(response.status);
+  }
 
   return parsed.data;
 }

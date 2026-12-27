@@ -316,7 +316,20 @@ const variants = <V>(name: string, schema: z.ZodType, values: Readonly<Record<st
 
 const FIXTURES = new Map<string, Sample>([
   ['ApiError', [ApiError, { error: { code: 'session_not_found', message: "That session doesn't exist." } }]],
+  [
+    'ApiError.no_room',
+    [
+      ApiError,
+      {
+        error: {
+          code: 'sandbox_no_room',
+          message: 'The sandbox server has no memory left. Wait for other chats to finish, then try again.',
+        },
+      },
+    ],
+  ],
   ['Session', [Session, session]],
+  ['Session.waiting', [Session, { ...session, workspace: { id: workspaceId, state: 'waiting' } }]],
   ['CreateSessionResponse', [CreateSessionResponse, { operationId, session }]],
   ['ListSessionsResponse', [ListSessionsResponse, { sessions: [summary], nextCursor: null }]],
   [

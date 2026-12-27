@@ -6,7 +6,7 @@ import { admitReplacement, newCreation } from '../../src/sandboxes/provision.ts'
 import {
   adoptWorkspace,
   changeWorkspace,
-  holdsProvisioning,
+  heldProvisioning,
   installationId,
   readCreation,
   readReplacement,
@@ -26,7 +26,7 @@ function admitted(db: StateDb) {
   const model = { provider: 'anthropic', id: 'm', effort: 'high' } as const;
   const request = { operationId: crypto.randomUUID() };
   const creation = newCreation({ request, template: 'base', model }, crypto.randomUUID());
-  writeCreation(db, creation);
+  writeCreation(db, creation, 'e2b');
 
   return creation;
 }
@@ -50,13 +50,13 @@ test('a sandbox being made holds a slot for a day, then neither counts nor excus
   assert.equal(runningCount(db), 2);
 
   t.mock.timers.tick(23 * HOUR);
-  assert.equal(holdsProvisioning(db, recent.workspaceId), true);
-  assert.equal(holdsProvisioning(db, old.workspaceId), false, 'a retry must win a slot again');
+  assert.equal(heldProvisioning(db, recent.workspaceId), 'e2b');
+  assert.equal(heldProvisioning(db, old.workspaceId), undefined, 'a retry must win a slot again');
   assert.equal(runningCount(db), 1);
 
   // The row takes the slot over, and only a running sandbox keeps one.
   adoptWorkspace(db, entry(recent));
-  assert.equal(holdsProvisioning(db, recent.workspaceId), false);
+  assert.equal(heldProvisioning(db, recent.workspaceId), undefined);
   assert.equal(runningCount(db), 1);
   assert.equal(runningCount(db, recent.workspaceId), 0);
   changeWorkspace(db, recent.workspaceId, (current) => ({ ...current, state: 'stopped' }));
@@ -67,29 +67,28 @@ test("a deleted session's sandboxes go to the sweep, and nothing written late br
   const db = memoryDb();
   const creation = admitted(db);
   adoptWorkspace(db, entry(creation));
-  const replacement = admitReplacement(db, { MAX_SANDBOXES: 5 }, creation.sessionId, creation.workspaceId);
+  const replacement = admitReplacement(
+    db,
+    { MAX_SANDBOXES: 5, WORKSPACE_BACKEND: 'e2b' },
+    creation.sessionId,
+    creation.workspaceId,
+  );
   assert.ok(typeof replacement !== 'string');
 
   releaseSession(db, creation.sessionId);
   const { operationId } = creation.request;
   assert.equal(readCreation(db, operationId)?.deleted, true, 'a retried creation finds its session deleted');
   assert.equal(sessionCreation(db, creation.sessionId), undefined);
-  assert.deepEqual(
-    [readWorkspace(db, creation.workspaceId)?.state, readWorkspace(db, creation.workspaceId)?.deletePending],
-    ['deleted', true],
-  );
+  assert.equal(readWorkspace(db, creation.workspaceId)?.state, 'deleting');
 
   // The replacement raced the deletion: its sandbox is handed to the sweep as soon as it has a row.
   adoptWorkspace(db, entry(replacement));
-  assert.deepEqual(
-    [readWorkspace(db, replacement.workspaceId)?.state, readWorkspace(db, replacement.workspaceId)?.deletePending],
-    ['deleted', true],
-  );
+  assert.equal(readWorkspace(db, replacement.workspaceId)?.state, 'deleting');
 
   changeWorkspace(db, creation.workspaceId, (current) => ({ ...current, state: 'running' }));
   assert.equal(
     readWorkspace(db, creation.workspaceId)?.state,
-    'deleted',
+    'deleting',
     'a late read of the provider changes nothing',
   );
   assert.equal(runningCount(db), 0);
@@ -102,7 +101,7 @@ test('retried messages share one replacement, which needs a slot of its own', ()
   const other = admitted(db);
 
   const replace = (max: number) =>
-    admitReplacement(db, { MAX_SANDBOXES: max }, creation.sessionId, creation.workspaceId);
+    admitReplacement(db, { MAX_SANDBOXES: max, WORKSPACE_BACKEND: 'e2b' }, creation.sessionId, creation.workspaceId);
 
   assert.deepEqual(replace(1), 'limit');
   assert.equal(readReplacement(db, creation.workspaceId), undefined);
@@ -111,7 +110,7 @@ test('retried messages share one replacement, which needs a slot of its own', ()
   assert.deepEqual(replace(1), first, 'a stored one is not counted against itself');
   assert.equal(first.sessionId, creation.sessionId);
   assert.notEqual(first.workspaceId, creation.workspaceId);
-  assert.ok(holdsProvisioning(db, other.workspaceId));
+  assert.ok(heldProvisioning(db, other.workspaceId));
 });
 
 test('an installation keeps its ID', () => {

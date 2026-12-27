@@ -130,7 +130,7 @@ test("a prepared command's first progress advances it, even a heartbeat 0 read l
   assert.equal(judge({ ...record, kind: 'running' }, late, limits, 60_000).kind, 'silent');
 });
 
-test('a command that ends soon is seen at once, and a replay after a restart answers with the same report', async (t) => {
+test('a command whose end is heard is read at once, and a replay after a restart answers with the same report', async (t) => {
   const identity = newIdentity();
 
   const env = {
@@ -166,25 +166,19 @@ test('a command that ends soon is seen at once, and a replay after a restart ans
     call: { entryId: 1, callId: 'call' },
     messageOperationId: crypto.randomUUID(),
     runId: crypto.randomUUID(),
+    startedAt: new Date().toISOString(),
     intent: '{}',
   });
 
   // SAFETY: the poll uses only the env and store members above.
-  const poll = (operation: CommandOperation) =>
-    Effect.runPromise(pollCommand(host as never, sandbox, operation, { every: '10 seconds', deadline: 2000 }));
+  const poll = (operation: CommandOperation, heard?: Promise<void>) =>
+    Effect.runPromise(
+      pollCommand(host as never, sandbox, operation, { every: '10 seconds', ended: heard, deadline: 2000 }),
+    );
 
   saveCommand(host.store, started);
-  const running = ShellProgress.parse({
-    kind: 'running',
-    identity,
-    output: '',
-    outputBytes: 0,
-    outputNewlines: 0,
-    heartbeat: 2,
-  });
-  const reports = [running, running];
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ content: JSON.stringify(reports.shift() ?? ended) }));
-  const first = await poll(started);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ content: JSON.stringify(ended) }));
+  const first = await poll(started, Bun.sleep(50));
   assert.deepEqual(first.progress, ended);
 
   // The exit is saved, and the call never answered. The replay reads the server's own copy: the sandbox may have lost the file.

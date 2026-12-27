@@ -16,12 +16,17 @@ nonisolated enum SessionLimits {
 nonisolated struct Workspace: Hashable, Sendable, Decodable {
     enum State: String, Hashable, Sendable, Decodable {
         case starting, running, stopped, unreachable
+        /// The sandbox server has no memory for it yet, and the run waits in line.
+        case waiting
         /// Gone for good; a message makes a new one.
         case deleted
     }
 
     let id: WorkspaceID
     let state: Open<State>
+
+    /// What works in the sandbox can't have begun.
+    var isOnItsWay: Bool { state.known == .starting || state.known == .waiting }
 }
 
 /// The model and effort the next model request uses.

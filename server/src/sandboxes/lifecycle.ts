@@ -1,7 +1,9 @@
+import type { ApiErrorCode } from '@cloud-swe/protocol';
+
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { singleFlight, untilAborted } from '../lib/concurrency.ts';
-import { renderMessage, type Result, success } from '../lib/errors.ts';
+import { logEvent, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { WorkspaceError } from './errors.ts';
 import {
@@ -14,10 +16,12 @@ import {
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
 import { admitReplacement, atCapacity, type FirstSandbox, Provisioner } from './provision.ts';
+import { RoomLine, type TurnedAway } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
-  holdsProvisioning,
+  heldProvisioning,
+  isGone,
   listWorkspaces,
   readWorkspace,
   type SessionCreation,
@@ -25,17 +29,37 @@ import {
   unanswered,
   unfinishedCreations,
   type WorkspaceEntry,
+  type WorkspaceProvider,
   writeWorkspace,
 } from './store.ts';
 
-/** Why a sandbox can't run: the cap is full, it is gone for good, or the provider didn't answer. */
-type Refusal = 'limit' | 'expired' | 'unavailable';
+/** Why a sandbox can't run: the cap or our own server is full, it is gone for good, or the provider didn't answer. */
+export type Refusal = 'limit' | 'no_room' | 'expired' | 'unavailable';
 
 const RESUME_REFUSED = {
   limit: 'The session workspace is stopped and the sandbox limit is reached; stop another session to resume it',
+  no_room: `The session workspace is stopped, and it could not be resumed. ${renderMessage('sandbox_no_room')}`,
   expired: 'The session workspace was deleted or its saved disk expired',
   unavailable: 'The session workspace is stopped and could not be resumed; try again',
 } as const;
+
+/** Why one that could not be made can't run. */
+function refusalOf(code: ApiErrorCode): Refusal {
+  if (code === 'sandbox_limit_reached') return 'limit';
+
+  return code === 'sandbox_no_room' ? 'no_room' : 'unavailable';
+}
+
+/** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
+const notWoken = (refused: Refusal | 'unneeded' | undefined) =>
+  refused === 'limit' || refused === 'expired' ? undefined : refused;
+
+function notMade(made: Result<WorkspaceEntry>) {
+  if (made.ok) return undefined;
+  if (made.code === 'sandbox_no_room') return 'no_room';
+
+  return made.code === 'sandbox_unreachable' ? 'unavailable' : undefined;
+}
 
 /** An unanswered look says nothing about the sandbox. */
 const stateOr = (answer: State | WorkspaceError): State => (answer instanceof WorkspaceError ? 'unreachable' : answer);
@@ -57,6 +81,7 @@ export class Workspaces {
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
   // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
   private readonly flights = new Map<string, { open: number; moves: number }>();
+  private readonly room: RoomLine;
   private readonly provisioner: Provisioner;
   private readonly db: StateDb;
   private readonly env: Env;
@@ -65,15 +90,22 @@ export class Workspaces {
     this.db = db;
     this.env = env;
 
-    this.provisioner = new Provisioner(db, env, {
-      ...first,
-      prepare: (creation, sandbox) => {
-        // It was made a moment ago, so whoever looks next needn't wait for the provider to say that it runs.
-        this.checked.set(sandbox.id, { state: 'running', at: Date.now() });
+    this.room = new RoomLine(env, first.changed);
 
-        return first.prepare(creation, sandbox);
+    this.provisioner = new Provisioner(
+      db,
+      env,
+      {
+        ...first,
+        prepare: (creation, sandbox) => {
+          // It was made a moment ago, so whoever looks next needn't wait for the provider to say that it runs.
+          this.checked.set(sandbox.id, { state: 'running', at: Date.now() });
+
+          return first.prepare(creation, sandbox);
+        },
       },
-    });
+      this.room,
+    );
   }
 
   /** The session's creation, and its sandbox's row: none while its first sandbox is being made, or could not be. */
@@ -99,8 +131,8 @@ export class Workspaces {
 
     if (started()) return true;
 
-    if (!holdsProvisioning(this.db, workspaceId)) {
-      await this.hasRoom();
+    if (!heldProvisioning(this.db, workspaceId)) {
+      await this.hasSlot(this.env.WORKSPACE_BACKEND);
 
       if (started()) return true;
 
@@ -148,6 +180,14 @@ export class Workspaces {
     changeWorkspace(this.db, id, (entry) => ({ ...entry, state }));
   }
 
+  /** Saves what the provider says of a sandbox that nobody here changed. */
+  private found({ id, sessionId, provider }: WorkspaceEntry, state: WorkspaceEntry['state']) {
+    this.setState(id, state);
+    if (state === 'running') return;
+    const event = state === 'stopped' ? 'Sandbox found asleep' : 'Sandbox found deleted';
+    logEvent(event, { chat: sessionId, sandbox: id, provider }, state === 'stopped' ? 'info' : 'warn');
+  }
+
   /**
    * Makes the entry count toward the cap and records activity. One stored as running already holds a slot. One stored
    * as stopped gave its slot up, so it takes one only while the cap has room, in the same step as that check. One the
@@ -158,8 +198,8 @@ export class Workspaces {
       const current = readWorkspace(this.db, id);
 
       if (!current) throw new Error('Workspace not found');
-      if (current.state === 'deleted') return 'expired';
-      if (current.state === 'stopped' && atCapacity(this.db, this.env, id)) return 'limit';
+      if (isGone(current)) return 'expired';
+      if (current.state === 'stopped' && atCapacity(this.db, this.env, current.provider, id)) return 'limit';
       writeWorkspace(this.db, { ...current, state: 'running', lastActiveAt: new Date().toISOString() });
 
       return undefined;
@@ -170,7 +210,7 @@ export class Workspaces {
   private async claim(entry: WorkspaceEntry): Promise<Refusal | undefined> {
     const refused = this.takeSlot(entry.id);
 
-    return refused === 'limit' && (await this.hasRoom(entry.id)) ? this.takeSlot(entry.id) : refused;
+    return refused === 'limit' && (await this.hasSlot(entry.provider, entry.id)) ? this.takeSlot(entry.id) : refused;
   }
 
   private flight(id: string) {
@@ -190,7 +230,7 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await resumeWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).active);
+      return await resumeWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider).active);
     } finally {
       flight.open--;
       flight.moves++;
@@ -200,12 +240,7 @@ export class Workspaces {
   private async inspect(entry: WorkspaceEntry): Promise<State> {
     const flight = this.flight(entry.id);
     const { moves } = flight;
-
-    // After a provider switch this server can't reach the old sandbox, and an unreachable read would keep its slot.
-    const live =
-      entry.provider === this.env.WORKSPACE_BACKEND
-        ? stateOr(await inspectWorkspace(this.env, entry.sandboxId))
-        : 'deleted';
+    const live = stateOr(await inspectWorkspace(this.env, entry));
 
     // A resume turns `stopped` into `running`. One that overlapped this read may have done so since, and writing
     // `stopped` then would give the running sandbox's slot away.
@@ -216,13 +251,13 @@ export class Workspaces {
     const believed = live === 'starting' ? 'running' : live;
 
     if ((believed === 'running' || believed === 'stopped' || believed === 'deleted') && believed !== entry.state)
-      this.setState(entry.id, believed);
+      this.found(entry, believed);
 
     return live;
   }
 
   private async stateOf(entry: WorkspaceEntry, fresh: boolean): Promise<State> {
-    if (entry.state === 'deleted') return 'deleted';
+    if (isGone(entry)) return 'deleted';
 
     if (this.waking.has(entry.id)) return 'starting';
     const hit = this.checked.get(entry.id);
@@ -232,18 +267,18 @@ export class Workspaces {
     return this.inspect(entry);
   }
 
-  /** Whether another sandbox may run. When the stored count says no, correct it against the provider before refusing. */
-  private async hasRoom(except?: string): Promise<boolean> {
-    if (!atCapacity(this.db, this.env, except)) return true;
+  /** Whether another sandbox may run there. When the stored count says no, it is corrected before that is believed. */
+  private async hasSlot(provider: WorkspaceProvider, except?: string): Promise<boolean> {
+    if (!atCapacity(this.db, this.env, provider, except)) return true;
 
     // A sandbox being resumed may still read `stopped`; its resume sets the state when it is done.
     await Promise.all(
       listWorkspaces(this.db)
-        .filter((entry) => entry.state === 'running' && !this.resuming.has(entry.id))
+        .filter(({ id, state, provider: at }) => state === 'running' && at !== 'vm' && !this.resuming.has(id))
         .map((entry) => this.inspect(entry)),
     );
 
-    return !atCapacity(this.db, this.env, except);
+    return !atCapacity(this.db, this.env, provider, except);
   }
 
   /**
@@ -251,42 +286,66 @@ export class Workspaces {
    * pass the cap together. A full cap is corrected against the provider first.
    */
   async admit<T>(admission: () => T): Promise<T> {
-    await this.hasRoom();
+    await this.hasSlot(this.env.WORKSPACE_BACKEND);
 
     return admission();
+  }
+
+  /** Whether a call that needs the sandbox waits until our own server has room for it. */
+  waitsForRoom(workspaceId: string): boolean {
+    return this.room.waits(workspaceId);
   }
 
   /** The state clients see. `fresh` skips the short-lived cache. */
   async state(sessionId: string, workspaceId: string, fresh = false): Promise<State> {
     const { entry } = this.owned(sessionId, workspaceId);
 
+    if (this.room.waits(workspaceId)) return 'waiting';
     if (this.provisioner.isMaking(workspaceId)) return 'starting';
+    if (entry) return this.stateOf(entry, fresh);
 
-    // Without a row its first sandbox could not be made. The next message, tool call or read tries again.
-    return entry ? this.stateOf(entry, fresh) : 'unreachable';
+    // Its first sandbox could not be made, and the next message, tool call or read tries again. At our own server that
+    // is what waking a sleeping one is like, since a lack of room is what stops one there.
+    return this.env.WORKSPACE_BACKEND === 'vm' && !heldProvisioning(this.db, workspaceId) ? 'stopped' : 'unreachable';
   }
 
   /**
    * The sandbox a tool works in, waited for while it is being made, until `signal` aborts. The provider may pause one
-   * mid-run between keep-alive ticks, so a stopped one is resumed, within the cap. Refuses one that can't run, so a tool
-   * says why instead of failing opaquely.
+   * mid-run between keep-alive ticks, so a stopped one is resumed, within the cap. When our own server has no room, a
+   * call with a `signal` waits in line for it; one that nobody could stop asks once. Refuses one that can't run, so a
+   * tool says why instead of failing opaquely.
    */
   async binding(sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<Sandbox> {
-    const made = await this.made(sessionId, workspaceId, signal);
+    const inLine = <T>(attempt: () => Promise<T>, turnedAway: (answer: T) => TurnedAway | undefined) =>
+      signal ? this.room.ask({ sessionId, workspaceId }, attempt, turnedAway, signal) : attempt();
+
+    const made = await inLine(() => this.made(sessionId, workspaceId, signal), notMade);
 
     if (!made.ok) throw new Error(`The sandbox could not be started. ${renderMessage(made.code, made.params)}`);
     const entry = made.value;
 
-    if (entry.state === 'deleted') throw new Error(RESUME_REFUSED.expired);
+    if (isGone(entry)) throw new Error(RESUME_REFUSED.expired);
 
-    // One another call is waking already reads `running`, and isn't usable yet.
-    if (entry.state === 'stopped' || this.waking.has(entry.id)) {
-      const refused = await untilAborted(this.resumeEntry(entry), signal);
+    if (await this.needsWaking(entry)) {
+      const refused = await inLine(() => untilAborted(this.resumeEntry(entry), signal), notWoken);
 
       if (refused) throw new Error(RESUME_REFUSED[refused]);
     }
 
     return openSandbox(this.env, entry);
+  }
+
+  /** Whether a call to the sandbox must wake it first, or wait until another call has. */
+  private async needsWaking(entry: WorkspaceEntry): Promise<boolean> {
+    // One that is being woken already reads `running`, and isn't usable yet.
+    if (entry.state === 'stopped' || this.waking.has(entry.id)) return true;
+
+    // E2B wakes one by itself on any call. Our own server refuses the call, and it may have put the sandbox to sleep
+    // since anybody here looked: a command sent to it then would end as lost.
+    if (entry.provider !== 'vm') return false;
+    const live = await this.inspect(entry);
+
+    return live !== 'running' && live !== 'unreachable';
   }
 
   /** The sandbox only when the provider says it runs right now, for work that must never wake it. */
@@ -300,8 +359,8 @@ export class Workspaces {
   /**
    * Client activity, the one path for anything the app opens that needs the sandbox: waits for one still being made,
    * wakes a stopped one under the cap, runs `work` on it, then sets its deadline to the idle TTL from now. That comes
-   * after the work because the work's own E2B connect leaves a longer default deadline. Never starts a run or replaces a
-   * deleted sandbox.
+   * after the work because the work's own E2B connect leaves a longer default deadline. Never starts a run, waits for
+   * room or replaces a deleted sandbox.
    */
   async whileActive<T>(
     sessionId: string,
@@ -310,7 +369,7 @@ export class Workspaces {
   ): Promise<{ ok: true; value: T } | { ok: false; refused: Refusal }> {
     const made = await this.made(sessionId, workspaceId);
 
-    if (!made.ok) return { ok: false, refused: made.code === 'sandbox_limit_reached' ? 'limit' : 'unavailable' };
+    if (!made.ok) return { ok: false, refused: refusalOf(made.code) };
     const entry = made.value;
     const refused = await this.resumeEntry(entry);
 
@@ -321,7 +380,7 @@ export class Workspaces {
     } finally {
       // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it. The idle TTL is
       // never shorter than a run's own deadline in practice: both are three keep-alive intervals up to ten minutes.
-      await renewWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).idle);
+      await renewWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider).idle);
     }
   }
 
@@ -335,11 +394,13 @@ export class Workspaces {
 
     if (!entry || this.provisioner.isMaking(workspaceId)) return (await this.start(creation)) ? undefined : 'limit';
 
-    if (entry.state !== 'deleted') await this.inspect(entry);
+    if (!isGone(entry)) await this.inspect(entry);
     changeWorkspace(this.db, entry.id, (now) => ({ ...now, lastActiveAt: new Date().toISOString() }));
 
     // Read again: the sweep may have claimed it meanwhile, and then its sandbox is being deleted.
-    return readWorkspace(this.db, entry.id)?.state === 'deleted' ? 'expired' : undefined;
+    const now = readWorkspace(this.db, entry.id);
+
+    return !now || isGone(now) ? 'expired' : undefined;
   }
 
   private resumeEntry(entry: WorkspaceEntry): Promise<Refusal | undefined> {
@@ -347,7 +408,7 @@ export class Workspaces {
   }
 
   private async startResume(entry: WorkspaceEntry): Promise<Refusal | undefined> {
-    if (entry.state === 'deleted') return 'expired';
+    if (isGone(entry)) return 'expired';
     const live = await this.inspect(entry);
 
     if (live === 'deleted') return 'expired';
@@ -356,14 +417,22 @@ export class Workspaces {
     if (live === 'running') return this.claim(entry);
 
     this.waking.add(entry.id);
+    const since = Date.now();
 
     try {
-      return await tracedWake(
+      const refused = await tracedWake(
         entry.sessionId,
         'resume',
         () => this.wake(entry, live),
-        (refused) => refused,
+        (reason) => reason,
       );
+
+      const about = { chat: entry.sessionId, sandbox: entry.id, provider: entry.provider, ms: Date.now() - since };
+      if (!refused) logEvent('Sandbox awake', about);
+      // The line for room logs its own waits.
+      else if (refused !== 'no_room') logEvent('Sandbox not woken', { ...about, reason: refused }, 'warn');
+
+      return refused;
     } finally {
       this.waking.delete(entry.id);
     }
@@ -371,6 +440,8 @@ export class Workspaces {
 
   private async wake(entry: WorkspaceEntry, live: State): Promise<Refusal | undefined> {
     if (live === 'stopped') {
+      if (entry.provider === 'vm' && !this.room.mayAsk(entry.id)) return 'no_room';
+
       // Counted toward the cap while starting, so a second resume cannot overshoot it. Refused when the cap is full,
       // or when the sweep claimed the sandbox while this resume was inspecting it.
       const refused = await this.claim(entry);
@@ -379,9 +450,15 @@ export class Workspaces {
       const failed = await this.resumeAtProvider(entry);
 
       if (failed?.reason === 'expired') {
-        this.setState(entry.id, 'deleted');
+        this.found(entry, 'deleted');
 
         return 'expired';
+      }
+
+      if (failed?.reason === 'no_room') {
+        this.setState(entry.id, 'stopped');
+
+        return 'no_room';
       }
 
       if (failed) {
@@ -394,12 +471,12 @@ export class Workspaces {
       return 'unavailable';
     }
 
-    const after = stateOr(await waitForWorkspace(this.env, entry.sandboxId));
+    const after = stateOr(await waitForWorkspace(this.env, entry));
 
     this.checked.set(entry.id, { state: after, at: Date.now() });
 
     if (after === 'deleted') {
-      this.setState(entry.id, 'deleted');
+      this.found(entry, 'deleted');
 
       return 'expired';
     }
@@ -409,7 +486,9 @@ export class Workspaces {
 
   /** A new, empty sandbox for a session whose sandbox was deleted. Retried messages share one replacement. */
   async replace(sessionId: string, oldWorkspaceId: string): Promise<WorkspaceEntry | Refusal> {
-    if (this.owned(sessionId, oldWorkspaceId).entry?.state !== 'deleted') throw new Error('Workspace is not deleted');
+    const { entry } = this.owned(sessionId, oldWorkspaceId);
+
+    if (!entry || !isGone(entry)) throw new Error('Workspace is not deleted');
 
     return this.replacing.run(oldWorkspaceId, async () => {
       const creation = await this.admit(() => admitReplacement(this.db, this.env, sessionId, oldWorkspaceId));
@@ -417,7 +496,11 @@ export class Workspaces {
       if (typeof creation === 'string') return creation;
       const made = await this.provisioner.ensure(creation);
 
-      return made.ok ? made.value : 'unavailable';
+      // It was deleted as well, before the chat got it.
+      if (made.ok && isGone(made.value)) return this.replace(sessionId, made.value.id);
+      if (made.ok) logEvent('Sandbox replaced', { chat: sessionId, sandbox: made.value.id, replaced: oldWorkspaceId });
+
+      return made.ok ? made.value : refusalOf(made.code);
     });
   }
 
@@ -427,34 +510,49 @@ export class Workspaces {
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * E2B pauses a sandbox at its plan's limit even mid-run, keeping its processes, so an active run resumes it instead
    * of renewing it. One seen stopped gave its slot up, so it comes back as any resume does, within the cap; a full cap
-   * is a failure, and the next tick tries again. A first sandbox without a row reads `starting`: it has its own deadline
-   * once it is made, and a tick never tries again to make one.
+   * is a failure, and the next tick tries again. When our own server has no room, this waits in line for it like a tool
+   * call, while `isNeeded`; one that waited for too long gets a new place with the next tick. A first sandbox without a
+   * row reads `starting`: it has its own deadline once it is made, and a tick never tries again to make one.
    */
-  async keepAlive(sessionId: string, workspaceId: string, mode: 'active' | 'finished'): Promise<State> {
+  async keepAlive(
+    sessionId: string,
+    workspaceId: string,
+    mode: 'active' | 'finished',
+    isNeeded: () => boolean,
+    signal: AbortSignal,
+  ): Promise<State> {
     const { entry } = this.owned(sessionId, workspaceId);
 
     if (!entry || this.provisioner.isMaking(workspaceId)) return 'starting';
 
-    if (entry.state === 'deleted') return 'deleted';
+    if (isGone(entry)) return 'deleted';
     const active = mode === 'active';
 
-    if (active && entry.state === 'stopped') {
-      const refused = await this.resumeEntry(entry);
+    const wakeInLine = async (): Promise<State> => {
+      const refused = await this.room.ask(
+        { sessionId, workspaceId },
+        async () => (isNeeded() ? untilAborted(this.resumeEntry(entry), signal) : 'unneeded'),
+        notWoken,
+        signal,
+      );
 
       if (!refused) return 'running';
-
+      if (refused === 'unneeded') return 'stopped';
       if (refused === 'expired') return 'deleted';
       throw new Error('Keep-alive failed');
-    }
+    };
+
+    if (active && entry.state === 'stopped') return wakeInLine();
 
     const failed = active
       ? await this.resumeAtProvider(entry)
-      : await renewWorkspace(this.env, entry.sandboxId, sandboxTtls(this.env).idle);
+      : await renewWorkspace(this.env, entry, sandboxTtls(this.env, entry.provider).idle);
 
     if (failed) {
       const live = await this.inspect(entry);
 
       if (live === 'deleted' || (live === 'stopped' && !active)) return live;
+      if (failed.reason === 'no_room') return wakeInLine();
       throw new Error('Keep-alive failed');
     }
 

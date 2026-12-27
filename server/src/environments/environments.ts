@@ -87,6 +87,8 @@ function write(db: StateDb, stored: z.input<typeof StoredEnvironment>): Environm
     .query('INSERT OR REPLACE INTO environments (name, sealed) VALUES (?, ?)')
     .run(stored.name, db.vault.seal(sealName(stored.name), record));
 
+  db.environmentChanged();
+
   return view(decode(StoredEnvironment, record));
 }
 
@@ -111,10 +113,14 @@ export function putEnvironment(db: StateDb, name: string): Result<EnvironmentVie
   return success(write(db, { name, variables: {}, networkSecrets: {}, receipts: {}, createdAt: now, updatedAt: now }));
 }
 
-export const deleteEnvironment = (db: StateDb, name: string): Result<null> =>
-  db.sql.query('DELETE FROM environments WHERE name = ?').run(name).changes > 0
-    ? success(null)
-    : failure('environment_not_found');
+export function deleteEnvironment(db: StateDb, name: string): Result<null> {
+  if (db.sql.query('DELETE FROM environments WHERE name = ?').run(name).changes === 0)
+    return failure('environment_not_found');
+
+  db.environmentChanged();
+
+  return success(null);
+}
 
 function withReceipt(stored: StoredEnvironment, receiptId: string | undefined, name: string, at: string) {
   if (!receiptId) return stored.receipts;
