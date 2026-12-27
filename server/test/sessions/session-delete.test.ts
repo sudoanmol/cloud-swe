@@ -11,9 +11,21 @@ import { png, upload } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { headers, refusal, waitFor } from '../support/rig.ts';
 
-/** The names in one of the server's folders, `sessions` or `attachments`, that belong to the session. */
-const files = async (rig: Rig, folder: string, id: string) =>
-  (await readdir(join(rig.dataDir, folder))).filter((name) => name.startsWith(id));
+/** The session's folder of images, if it has one. */
+const images = async (rig: Rig, id: string) =>
+  (await readdir(join(rig.dataDir, 'attachments'))).filter((name) => name === id);
+
+/** The tables with a row of the session's. */
+function tables(rig: Rig, id: string): string[] {
+  const { sql } = rig.services().db;
+
+  return sql
+    .query<{ name: string }, []>(
+      `SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'session_id'`,
+    )
+    .all()
+    .flatMap(({ name }) => (sql.query(`SELECT 1 FROM "${name}" WHERE session_id = ?`).get(id) ? [name] : []));
+}
 
 /** Representative routes across a session's read, write, stream and attachment surfaces. */
 function sessionRoutes(id: string): Array<[method: string, path: string, body?: object]> {
@@ -29,13 +41,14 @@ function sessionRoutes(id: string): Array<[method: string, path: string, body?: 
   ];
 }
 
-test('past its retention an archived session is gone: every route 404s, and its files and sandbox are deleted', async () => {
+test('past its retention an archived session is gone: every route 404s, and its rows, images and sandbox are deleted', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '10' });
 
   const operationId = crypto.randomUUID();
   const created = await rig.createResponse(operationId);
   assert.equal(created.status, 201);
   const { session: running } = CreateSessionResponse.parse(await created.json());
+  await rig.services().workspaces.idle();
   const paused = await rig.create();
   const vanished = await rig.create();
   const recent = await rig.create();
@@ -53,8 +66,8 @@ test('past its retention an archived session is gone: every route 404s, and its 
 
   // Each is there while the session exists, so finding nothing after the deletion means something.
   assert.deepEqual(await found(), [running.id]);
-  assert.equal((await files(rig, 'attachments', running.id)).length, 1);
-  assert.ok((await files(rig, 'sessions', running.id)).length > 0);
+  assert.equal((await images(rig, running.id)).length, 1);
+  assert.ok(tables(rig, running.id).includes('conversations'));
 
   // One sandbox runs, one is paused, and one is already gone at the provider.
   assert.equal((await rig.sandbox(paused.workspace.id, '/stop', '{}')).status, 200);
@@ -79,8 +92,8 @@ test('past its retention an archived session is gone: every route 404s, and its 
     }
 
     assert.equal((await upload(rig.base(), session.id, crypto.randomUUID(), png(10, 10))).status, 404);
-    assert.deepEqual(await files(rig, 'attachments', session.id), []);
-    assert.deepEqual(await files(rig, 'sessions', session.id), []);
+    assert.deepEqual(await images(rig, session.id), []);
+    assert.deepEqual(tables(rig, session.id), ['creations'], 'only what answers a repeated create');
     assert.equal(await rig.boxState(session.workspace.id), 'deleted');
   }
 
@@ -114,10 +127,10 @@ test('deleting a session mid-run stops the run: the model is asked nothing more,
   // A quiet period: an aborted run must not ask the model again, as a run whose command was lost would.
   await setTimeout(1200);
   assert.equal(rig.bodies.length, asked);
-  assert.deepEqual(await files(rig, 'sessions', session.id), []);
+  assert.deepEqual(tables(rig, session.id), ['creations'], 'only what answers a repeated create');
 });
 
-test('a failed sandbox delete is tried again by the next sweep, and files no session owns go at the next start', async () => {
+test('a failed sandbox delete is tried again by the next sweep, and images no session owns go at the next start', async () => {
   await using rig = await lifecycleRig();
 
   const session = await rig.create();
@@ -134,14 +147,11 @@ test('a failed sandbox delete is tried again by the next sweep, and files no ses
   const orphan = crypto.randomUUID();
 
   await rig.restart(async () => {
-    await writeFile(join(rig.dataDir, 'sessions', `${orphan}.db-wal`), 'left over');
     await mkdir(join(rig.dataDir, 'attachments', orphan));
     await writeFile(join(rig.dataDir, 'attachments', orphan, 'image.model'), 'left over');
   });
 
-  assert.deepEqual(await files(rig, 'sessions', orphan), []);
-  assert.deepEqual(await files(rig, 'attachments', orphan), []);
-  assert.ok((await files(rig, 'sessions', kept.id)).length > 0);
+  assert.deepEqual(await images(rig, orphan), []);
 
   rig.setIntercept(() => undefined);
   await rig.services().sweep();

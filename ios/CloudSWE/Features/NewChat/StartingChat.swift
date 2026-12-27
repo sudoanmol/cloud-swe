@@ -20,12 +20,12 @@ struct StartingChat {
     /// True once the first message is accepted: the chat can take over.
     var isAccepted = false
 
-    /// The person's message as the transcript draws it, then the line saying the sandbox is starting.
+    /// The person's message as the transcript draws it, then the line the chat itself opens with.
     var rows: [TranscriptRow] {
         let refs = images.map { ImageRef(attachmentId: $0.id, mediaType: Open($0.model.mediaType)) }
         return [
             TranscriptRow(id: "starting-message", content: .user(text: text, images: refs), entry: nil),
-            TranscriptRow(id: "starting-status", content: .status(.starting), entry: nil),
+            TranscriptRow(id: "starting-status", content: .status(.thinking), entry: nil),
         ]
     }
 

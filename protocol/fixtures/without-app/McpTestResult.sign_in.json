@@ -1,0 +1,4 @@
+{
+  "status": "sign_in",
+  "url": "https://mcp.linear.app/authorize?response_type=code"
+}

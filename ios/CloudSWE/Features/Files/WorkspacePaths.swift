@@ -31,7 +31,7 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
     /// nothing (the root itself).
     func resolve(_ raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Pi's tools accept a leading `@` (a file picker's mention) and ignore it.
+        // The file tools accept a leading `@` (a file picker's mention) and ignore it.
         if text.hasPrefix("@") { text.removeFirst() }
         if text == "~" || text.hasPrefix("~/") { return segments(String(text.dropFirst(2))).flatMap(join) }
         if text.hasPrefix("/") { return absolute(text) }

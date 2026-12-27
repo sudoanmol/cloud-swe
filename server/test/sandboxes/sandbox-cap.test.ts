@@ -14,6 +14,7 @@ test('MAX_SANDBOXES counts running sandboxes only; creation fails fast and a res
 
   const firstOperation = crypto.randomUUID();
   const first = CreateSessionResponse.parse(await (await rig.createResponse(firstOperation)).json()).session;
+  await rig.services().workspaces.idle();
   const second = await rig.create();
 
   const before = rig.log.length;
@@ -61,31 +62,24 @@ test('MAX_SANDBOXES counts running sandboxes only; creation fails fast and a res
 test('creations that arrive together never go over MAX_SANDBOXES', async () => {
   await using rig = await lifecycleRig({ MAX_SANDBOXES: '2' });
 
-  let anyRefused = false;
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
 
-  // Every provider create is held until a creation is refused, so the cap check that refuses it runs while the
-  // others are in flight. Were all three admitted, none is refused and the holds end after 20 s.
+  // No sandbox is made until every creation has its answer, so the refusal counts the ones still in flight.
   rig.setIntercept(async ({ method, path }, forward) => {
     if (method !== 'PUT' || !/^\/workspaces\/[^/]+$/.test(path)) return undefined;
-    await waitFor(async () => anyRefused, Boolean, 20_000).catch(() => undefined);
+    await gate;
 
     return forward();
   });
 
-  const create = async () => {
-    const response = await rig.createResponse();
-
-    if (response.status === 409) anyRefused = true;
-
-    return response;
-  };
-
-  const responses = await Promise.all([create(), create(), create()]);
+  const responses = await Promise.all([rig.createResponse(), rig.createResponse(), rig.createResponse()]);
+  release();
 
   assert.deepEqual(responses.map(({ status }) => status).toSorted(), [201, 201, 409]);
   const refused = responses.find(({ status }) => status === 409);
   assert.ok(refused);
   assert.deepEqual(await refusal(refused), LIMIT_REACHED);
+  await rig.services().workspaces.idle();
   assert.equal(rig.creates().length, 2, 'the refused creation made no sandbox');
 });
 
@@ -132,13 +126,12 @@ test('a refused create frees its slot at once, while one that may have made a sa
   );
 
   // A server error may follow a create that went through, so the slot stays reserved.
-  const unclear = await rig.createResponse();
-  assert.equal((await refusal(unclear)).code, 'sandbox_unreachable');
+  assert.equal((await rig.create()).workspace.state, 'unreachable');
 
   // A 4xx proves nothing was created, so the slot is released.
   answer = 400;
-  const refused = await rig.createResponse();
-  assert.deepEqual(await refusal(refused), { status: 503, code: 'sandbox_refused' });
+  const refused = await rig.create();
+  assert.equal(refused.workspace.state, 'unreachable');
 
   rig.setIntercept(() => undefined);
   await rig.create();
@@ -148,6 +141,9 @@ test('a refused create frees its slot at once, while one that may have made a sa
     LIMIT_REACHED,
     'the unclear attempt still holds one slot, the new session the other',
   );
+
+  // The chat whose sandbox was refused has to win a slot again, like a new one.
+  assert.deepEqual(await refusal(await rig.send(refused.id, 'try again')), LIMIT_REACHED);
 });
 
 test('a resume whose answer is lost keeps counting its sandbox toward the cap', async () => {
@@ -267,6 +263,8 @@ test('a keep-alive tick resumes a sandbox that lost its slot only once the cap h
 
     return response.ok ? CreateSessionResponse.parse(await response.json()).session : undefined;
   });
+
+  await rig.services().workspaces.idle();
 
   const before = resumes();
 

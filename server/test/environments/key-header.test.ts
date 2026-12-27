@@ -17,6 +17,7 @@ test('header names are RFC 7230 tokens, and an agent may only name one made for 
     'User-Agent',
     'Idempotency-Key',
     'Sec-WebSocket-Key',
+    'Proxy-Authorization',
     'x-amz-meta-key',
     'X-Goog-Meta-Auth',
     'X-Bz-Info-key',

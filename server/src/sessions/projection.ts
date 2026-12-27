@@ -1,101 +1,68 @@
 import { Session, SESSION_PREVIEW_LIMIT } from '@cloud-swe/protocol';
-import { Repo } from '@cloud-swe/protocol/git';
-import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type { z } from 'zod';
 
 import { backgroundProjection } from '../commands/background.ts';
-import { commandRunState } from '../commands/interrupt.ts';
-import { openCommands } from '../commands/records.ts';
-import type { SessionStore, StoredRepo } from '../core/session-store.ts';
-import type { ToolHost } from '../core/tool-host.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
+import type { StoredActivity } from '../harness/session-store.ts';
 import { cutText } from '../lib/text.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
 import { readTodos } from '../tools/todo.ts';
-import { compactionState } from './compaction.ts';
-import { messageState } from './messages.ts';
-import { newestMessageTimes } from './notice.ts';
-import { effortOf, sessionUsage } from './pi-models.ts';
-import { copyMessages, newestMessage } from './search.ts';
-
-const repoView = ({ url, path, base }: StoredRepo): Repo => Repo.parse({ url, path, base });
+import { compactionState, pendingMessages, type RunHost, runState } from './run-state.ts';
 
 /**
  * What the full view and the list row both show, read in one place so the two cannot disagree: the run, the requests
  * waiting on the user and the time of the last activity.
  */
-async function sessionCore(host: ToolHost) {
-  const { store, harness } = host;
-  const saved = store.requireSession();
-  const active = saved.runtime.conversationId;
-  const conversation = await harness.requireConversation(active);
-
-  // The transcript already stamps every message, so activity needs no write of its own.
-  const stamps = await newestMessageTimes(conversation);
-
-  // Going back counts as activity too, though it leaves an older message as the newest.
-  const rewoundAt = Date.parse(saved.runtime.rewoundAt ?? saved.createdAt);
-  const updatedAt = new Date(Math.max(Date.parse(saved.createdAt), rewoundAt, ...stamps)).toISOString();
-
-  const native = await messageState(host, active);
-  // A command the sandbox can't account for blocks every conversation, since they share the sandbox.
-  const remote = await commandRunState(host);
+function sessionCore(host: RunHost) {
+  const { store, transcript } = host;
+  const { createdAt, rewoundAt = createdAt, conversationId } = store.requireSession();
+  // What only the model reads is no activity. Going back is, though it leaves an older message as the newest.
+  const newest = transcript.newest(conversationId, 'user', 'assistant', 'tool_result')?.createdAt ?? createdAt;
+  const times = [createdAt, rewoundAt, newest].map((time) => Date.parse(time));
 
   return {
-    saved,
-    conversation,
-    pending: native.pending,
-    shown: {
-      questions: questionProjection(store),
-      secretRequests: secretRequests.visible(store),
-      updatedAt,
-      run: remote ?? native.run,
-    },
+    questions: questionProjection(store),
+    secretRequests: secretRequests.visible(store),
+    updatedAt: new Date(Math.max(...times)).toISOString(),
+    run: runState(host, conversationId),
   };
 }
 
-/** Reads the database and Pi only, so it is safe under the admission lock: `workspace` is looked up before. */
-export async function sessionProjection(host: ToolHost, workspace: WorkspaceState): Promise<Session> {
-  const { saved, conversation, pending, shown } = await sessionCore(host);
-  const agent = await conversation.agent(BG);
-
-  if (!agent.model) throw new Error('Missing Pi binding');
+/** The session as clients see it. `workspace` is looked up before, since that may ask the sandbox's provider. */
+export function sessionProjection(host: RunHost, workspace: WorkspaceState): Session {
+  const { store, transcript } = host;
+  const saved = store.requireSession();
+  const { conversationId } = saved;
+  const { baseUrl, repos } = store.repos();
 
   return Session.parse({
     id: saved.id,
     title: saved.title,
-    activeConversationId: saved.runtime.conversationId,
+    activeConversationId: String(conversationId),
     workspace: { id: saved.workspace.id, state: workspace },
     environment: saved.environment,
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,
-    ...shown,
-    ...(await compactionState(conversation)),
-    repos: host.store.repos().map(repoView),
-    todos: await readTodos(await host.harness.pi(), conversation.id),
-    backgroundCommands: backgroundProjection(host.store),
-    usage: await sessionUsage(host.harness),
-    model: { provider: agent.model.provider, id: agent.model.modelId, effort: effortOf(agent.thinkingLevel) },
-    pending,
+    ...sessionCore(host),
+    ...compactionState(host, conversationId),
+    repos: repos.map(({ url, path }) => ({ url, path, base: url === baseUrl })),
+    todos: readTodos(transcript, conversationId),
+    backgroundCommands: backgroundProjection(store),
+    usage: transcript.usage(),
+    model: transcript.requireConversation(conversationId).model,
+    pending: pendingMessages(host, conversationId),
   } satisfies z.input<typeof Session>);
 }
 
-/** Brings the session's list row and its searchable messages up to date. Repeating it changes nothing. */
-export async function saveActivity(host: ToolHost): Promise<void> {
-  const { store, harness } = host;
-  await copyMessages(store, harness);
-  const { questions, secretRequests, run, updatedAt } = (await sessionCore(host)).shown;
+/** Brings the session's list row up to date, if it isn't. */
+export function saveActivity(host: RunHost) {
+  const { store, transcript } = host;
+  const { questions, secretRequests, run, updatedAt } = sessionCore(host);
   const openRequests = [...questions, ...secretRequests].filter(({ state }) => state === 'pending').length;
+  const spoken = transcript.newestSpoken();
+  const preview = spoken === undefined ? null : cutText(spoken, SESSION_PREVIEW_LIMIT);
+  const activity: StoredActivity = { preview, run, openRequests, updatedAt };
 
-  const newest = newestMessage(store);
-  const preview = newest === undefined ? null : cutText(newest, SESSION_PREVIEW_LIMIT);
-
-  store.saveActivity({ preview, run, openRequests, updatedAt });
+  if (!Bun.deepEquals(activity, store.activity())) store.saveActivity(activity);
 }
-
-/** The open remote commands that runs of this conversation started. */
-export const conversationCommands = (store: SessionStore, conversationId: string) =>
-  openCommands(store).filter(
-    ({ messageOperationId }) => store.message(messageOperationId)?.receipt.conversationId === conversationId,
-  );

@@ -95,7 +95,7 @@ struct TranscriptSteerTests {
     }
 
     @Test func aSteerTheRunEndedBeforeReadingStartsANewTurn() {
-        // Pi placed it after the final answer: the server marks it not steered, and its bubble gives way to a turn.
+        // It landed after the final answer: the server marks it not steered, and its bubble gives way to a turn.
         let late = Sample.user(
             S.steer.text, id: "10", at: Sample.now, sent: .init(operationId: operation, steered: false))
         let rows = rows(entries: S.retryEntries(last: .succeeded(output: "")) + [late], steers: [steer(.unlisted)])

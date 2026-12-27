@@ -3,11 +3,7 @@
     {
       "id": "3",
       "createdAt": "2026-11-16T09:30:00.000Z",
-      "kind": "native",
-      "nativeKind": "pi.compaction",
-      "payload": {
-        "summary": "Earlier work"
-      }
+      "kind": "compaction"
     },
     {
       "id": "4",
@@ -37,7 +33,6 @@
       "kind": "tool",
       "toolCallId": "toolu_01",
       "parentToolCallId": null,
-      "taskId": "7",
       "name": "bash",
       "arguments": {
         "command": "pnpm test"

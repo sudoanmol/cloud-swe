@@ -210,7 +210,7 @@ test('cancelling a run leaves its commands running; a stop by the route or bash_
   assert.equal(missing.status, 404);
 });
 
-test('nine parallel starts leave eight running and one refusal; code mode starts one; bash_output lists and reads from an offset; a timeout ends one; the 20 newest ended are kept', async () => {
+test('nine parallel starts leave eight running and one refusal; bash_output lists and reads from an offset; a timeout ends one; the 20 newest ended are kept', async () => {
   await using rig = await lifecycleRig();
 
   const session = await rig.create();
@@ -228,8 +228,7 @@ test('nine parallel starts leave eight running and one refusal; code mode starts
   assert.ok(listed.every(({ state }) => state === 'running' || state === 'starting'));
 
   const other = await rig.create();
-  const code = `return await tools.bash_background({command: 'sleep 600'});`;
-  await run(rig, other, [call('codemode', { code })]);
+  await run(rig, other, [background('sleep 600')]);
   assert.match(rig.lastOutput(), /Background command/);
   const [started] = await commands(rig, other.id);
   assert.ok(started);
@@ -250,7 +249,7 @@ test('nine parallel starts leave eight running and one refusal; code mode starts
   await run(rig, other, [call('bash_output', { id: printer.id, offset: 2 })]);
   assert.match(rig.lastOutput(), /Output bytes 2–6 of 6\.\ncdef\nNext offset: 6$/);
 
-  // A read is cut to what Pi keeps of a tool's answer, so the text arrives whole with the offset that follows it:
+  // A read is cut to what is kept of a tool's answer, so the text arrives whole with the offset that follows it:
   // one line longer than a read, then more lines than a read holds.
   await run(rig, other, [background(`head -c 60000 /dev/zero | tr '\\0' x; exec sleep 600`)]);
   const [wide] = await commands(rig, other.id);

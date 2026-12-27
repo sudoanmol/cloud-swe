@@ -7,9 +7,8 @@
   delivers as a message of its own; and one cancel, of the run or of one waiting input.
 
   Promises:
-    SubmitOnce        an operation is handed to Pi at most once, whatever is retried
-    ReceiptIsTrue     a message's receipt says accepted only when Pi holds the message
-    TruthfulRunState  the session reads running only while Pi has a run that will take its waiting
+    AdmitOnce         an operation is taken in at most once, whatever is retried
+    TruthfulRunState  the session reads running only while there is a run that will take its waiting
                       inputs; never while they wait behind a run that failed
     AnswerReaches     an answer the user gave ends up in front of the agent, as a message or as
                       the notice a cancel leaves behind, whether or not anyone cancels again, or
@@ -17,420 +16,338 @@
     TextKept          text the user queued is either seen by the agent or handed back to the editor,
                       unless the user was told the cancel is unconfirmed and left it there, or it
                       waits in plain view behind a run that failed
+    RestoredUnseen    text handed back to the editor never reached the agent
     Unstuck           the session does not stay unable to take messages
 
   Code it stands for:
-    server/src/sessions/messages.ts      submitMessage, messageState, admissionRefusal
+    server/src/sessions/messages.ts      admitMessage, refusal
     server/src/sessions/cancellation.ts  admitCancellation, executeCancellation
-    server/src/core/follow-ups.ts        deliver, deliverAll (the delivery job)
-    server/src/sessions/controller.ts    admit, cancelRun, deliverFollowUp and the admission lock
-    server/src/core/session-store.ts     the stored intents
+    server/src/sessions/run-state.ts     runState
+    server/src/harness/inputs.ts         place, placeSteers, placeNext, settle
+    server/src/harness/runner.ts         the end of an answer, a failure and a cancelled run
+    server/src/harness/follow-ups.ts     deliver, deliverAll (the delivery job)
 
-  What one step is. Admission runs under the session's lock (the gate here), so nothing else is
-  admitted until it ends, but the server can still restart in the middle. What was saved survives
-  that, a power cut included: see CommitLost in Commands.tla. Pi is modelled only by what this code
-  relies on: an input is queued, then placed in front of the agent, then done, and it can be
-  aborted until it is done. A run that fails with a model error settles the inputs it placed and
-  leaves the ones queued behind it waiting (Pi's default `afterFailedRun: 'keep'`): nothing places
-  them until the next input is admitted, which places them with it. Only the earlier run fails here.
+  What one step is. The server is one process and SQLite answers it synchronously, so each write
+  transaction is one step, and nothing else happens inside it. The server can stop between any two.
+  What was saved survives that, a power cut included: see CommitLost in Commands.tla. An answer to
+  a request can be lost with it, and then the client has not heard.
 
-  The last four promises need a client to retry, with the same operation ID, a request it got
-  no answer to (protocol/README.md, "Admission and recovery rules"). ClientForgetsMessage and
-  ClientForgetsCancel each let one client break that, and each has a .cfg that must fail: they
-  are what the app must never do. A cancel that was answered "unconfirmed" is different: trying
+  TextKept needs a client to retry, with the same operation ID, a cancel it got no answer to
+  (protocol/README.md, "Admission and recovery rules"). ClientForgetsCancel lets a client break
+  that, which the app must never do. A cancel that was answered "unconfirmed" is different: trying
   again is the user's choice, so no promise but TextKept may lean on it.
 
-  NoticeAfterStop writes a withdrawn answer only after the commands are confirmed stopped, so a
-  cancel that cannot confirm it loses the answer. QueuedReadsRunning reports the oldest waiting input
-  as the running one when nothing is placed, so an input behind a failed run reads running for good
-  and the failure never shows. RestoredUnseen is a wish the code does not grant. Each is a .cfg file
-  that must fail.
+  Each switch has a .cfg that sets it alone and must fail. NoticeAfterStop keeps a withdrawn answer
+  only once the commands are confirmed stopped, so a cancel that cannot confirm it loses the
+  answer. QueuedReadsRunning reports the oldest waiting input as the running one, so an input behind
+  a failed run reads running for good and the failure never shows. PlacedApart ends a run and
+  starts the next in two writes, so a server that stops in between leaves the inputs waiting for
+  nothing.
 
-  Left out: rewind, compaction, attachments, the queue limit, more than one of each input, and a
-  model change (messages.test.ts replays one between a message and its retry). A cancel of a waiting
-  input that Pi places before the cancel reaches it aborts that input's whole run in the code; here
-  it aborts the input alone. Modes are left out too: U and A are never refused as busy (A is a steer).
-  So is the way out of a message refused on a retry: a stored intent that Pi refuses as busy (a
-  `reject` message), whose upload is gone, or whose conversation has no usable model is withdrawn or
-  refused, and the client sends it again as a new message. So is a restored backup, whose accepted
-  intent Pi may not hold: its retry hands the message over again, and Pi takes each operation once.
-  A notice write admitted behind a failed run would also place the waiting inputs, as an input does.
+  Left out: rewind, compaction, attachments, the queue limit and more than one of each input. Modes
+  are left out too: A joins a run at its next step and U at its final answer, and here either may
+  join at any time.
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-23. The gate is `admission` in controller.ts, one lock per
-  session; a cancel executes outside it, and stops the open commands of the messages it froze.
+  Last confirmed against the code on 2026-12-25. The runner reads what to do from the database before
+  each step, and ends a run whose cancellation is saved before anything else, also after a restart. A
+  run that fails with its summary ends in the same write as the summary.
 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-  MaxCrashes,           \* server restarts allowed in one behaviour
-  MaxFails,             \* times the cancel's command interruption may fail to confirm
-  ClientForgetsMessage, \* the client stops retrying a message it never got a receipt for
-  ClientForgetsCancel,  \* the client stops retrying a cancel it never got an answer to
-  NoticeAfterStop,      \* the cancel writes a withdrawn answer only once the commands stopped
-  QueuedReadsRunning    \* with nothing placed, a waiting input reads running whether or not a run exists
+  MaxCrashes,          \* server restarts allowed in one behaviour
+  MaxFails,            \* times the cancel's command interruption may fail to confirm
+  ClientForgetsCancel, \* the client stops retrying a cancel it never got an answer to
+  NoticeAfterStop,     \* the cancel keeps a withdrawn answer only once the commands stopped
+  QueuedReadsRunning,  \* with no run, a waiting input reads running
+  PlacedApart          \* a run's end and the start of the next are two writes
 
 Msgs == {"U", "A"}
 
 VARIABLES
-  intent,     \* the session's stored intent per message: none, prepared, accepted
-  pi,         \* Pi's own record of the input: none, queued, placed, done, aborted
-  seen,       \* the agent has had the input in front of it
-  submits,    \* how many times the input was handed to Pi
-  gate,       \* whose admission holds the gate: free, U, A
-  phase,      \* how far that admission got: none, prepared, submitted
-  sender,     \* the client that sends U: start, sent, done, gaveUp
-  busy,       \* the earlier run is still working
+  status,     \* the input's row: none, queued, running, done, cancelled
+  seen,       \* the input was placed in the transcript, in front of the agent
+  admits,     \* how many times it was taken in
+  sender,     \* the client that sends U: start, sent, done
+  busy,       \* the earlier run's own input is still running
+  placing,    \* PlacedApart: a run has ended, and the next has yet to be started
   answered,   \* the user answered the question
   delivered,  \* the answer's record is marked delivered
-  admitted,   \* the delivery got its admission back and has yet to mark the record
   cancel,     \* the stored cancellation: none, prepared, accepted
-  scope,      \* what it froze at admission: inputs, and "R" when it stops the run
+  scope,      \* what it covers: inputs, and "R" for the earlier run
   restored,   \* the inputs among them still queued then: the ones it withdraws
-  step,       \* where its execution is: idle, abort, note, interrupt, accept
+  step,       \* where its execution is: idle, stop, interrupt, accept
   canceller,  \* the client that cancels: start, sent, told (unconfirmed), done, gaveUp
+  command,    \* a command of the cancelled run may still be going on
   notice,     \* the withdrawn answer was written into the conversation as a notice
   editor,     \* U's text was handed back to the client's editor
-  failedRun,  \* Pi's last run failed, and no input was admitted since
+  failedRun,  \* the last run failed, and none started since
   crashes, fails
 
-vars == <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-          cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+vars == <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored, step,
+          canceller, command, notice, editor, failedRun, crashes, fails>>
 
-Pending(m) == pi[m] \in {"queued", "placed"}
-Active == busy \/ \E m \in Msgs : Pending(m)
+Running == {m \in Msgs : status[m] = "running"}
+Queued == {m \in Msgs : status[m] = "queued"}
+Run == busy \/ Running # {}
 
-\* A run a cancel can stop: the earlier one, or one that placed an input.
-Stoppable == busy \/ \E m \in Msgs : pi[m] = "placed"
+\* A saved cancellation covers the run, which the runner has yet to end.
+Cancelling == cancel = "prepared" /\ ((busy /\ "R" \in scope) \/ Running \cap scope # {})
 
-\* messageState(): a stored intent Pi does not hold, with nobody admitting it right now.
-Uncertain == \E m \in Msgs : intent[m] = "prepared" /\ pi[m] = "none" /\ gate # m
+\* refusal(): session_settling. A repeated operation ID is answered before it.
+Refused == Cancelling \/ command
 
-\* messageState(): a cancellation that has not finished with the run it froze.
-Cancelling == cancel = "prepared" /\ (("R" \in scope /\ busy) \/ \E m \in scope \cap Msgs : pi[m] = "placed")
-
-\* admissionRefusal(): session_settling. It runs only for a new message, so it never refuses a retry
-\* of a stored intent (the refusals a retry can still meet are under Left out).
-Refused(m) == intent[m] = "none" /\ (Uncertain \/ Cancelling)
-
-\* Pi's LiveDoc.run: the earlier run, a run with a placed input, or one Pi starts for a queued
-\* input in the commit that admits it or that ends the run before it. None after a failed run.
-LiveRun == busy \/ (\E m \in Msgs : pi[m] = "placed") \/ (~failedRun /\ \E m \in Msgs : pi[m] = "queued")
-
-\* Inputs wait behind a run that failed, and nothing will place them until the next input.
-Stalled == failedRun /\ \E m \in Msgs : pi[m] = "queued"
-
-\* messageState(): running (or retrying, or cancelling) rather than the run that ended.
-ReadsRunning == LiveRun \/ (QueuedReadsRunning /\ \E m \in Msgs : pi[m] = "queued")
+Stalled == ~Run /\ ~placing /\ Queued # {}
+ReadsRunning == Run \/ (QueuedReadsRunning /\ Queued # {})
 
 \* The session shows m waiting behind the failed run: the person decides what comes next.
-WaitsVisibly(m) == Stalled /\ ~ReadsRunning /\ pi[m] = "queued"
+WaitsVisibly(m) == failedRun /\ ~Run /\ ~ReadsRunning /\ status[m] = "queued"
+
+\* placeNext(): a new run takes what waits.
+Placed(rows) == [m \in Msgs |-> IF rows[m] = "queued" THEN "running" ELSE rows[m]]
+SeenIn(rows) == [m \in Msgs |-> seen[m] \/ rows[m] = "running"]
 
 Init ==
-  /\ intent = [m \in Msgs |-> "none"] /\ pi = [m \in Msgs |-> "none"]
-  /\ seen = [m \in Msgs |-> FALSE] /\ submits = [m \in Msgs |-> 0]
-  /\ gate = "free" /\ phase = "none" /\ sender = "start" /\ busy = TRUE
-  /\ answered = FALSE /\ delivered = FALSE /\ admitted = FALSE
+  /\ status = [m \in Msgs |-> "none"] /\ seen = [m \in Msgs |-> FALSE] /\ admits = [m \in Msgs |-> 0]
+  /\ sender = "start" /\ busy = TRUE /\ placing = FALSE /\ answered = FALSE /\ delivered = FALSE
   /\ cancel = "none" /\ scope = {} /\ restored = {} /\ step = "idle" /\ canceller = "start"
-  /\ notice = FALSE /\ editor = FALSE /\ crashes = 0 /\ fails = 0 /\ failedRun = FALSE
+  /\ command = FALSE /\ notice = FALSE /\ editor = FALSE /\ failedRun = FALSE /\ crashes = 0 /\ fails = 0
 
 ---- \* The people
 
 Send ==
   /\ sender = "start"
   /\ sender' = "sent"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, busy, placing, answered, delivered, cancel, scope, restored, step,
+                 canceller, command, notice, editor, failedRun, crashes, fails>>
 
-SenderGivesUp ==
-  /\ ClientForgetsMessage
-  /\ sender = "sent"
-  /\ sender' = "gaveUp"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
-
-\* answerQuestion(): the decision is saved, and the delivery job is armed before it.
+\* decide(): the decision is saved, and the delivery job is armed.
 Answer ==
   /\ ~answered
   /\ answered' = TRUE
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, delivered, cancel, scope, restored, step,
+                 canceller, command, notice, editor, failedRun, crashes, fails>>
 
+\* The first cancel, or another try after one that was answered "unconfirmed". Nothing makes them.
 PressCancel ==
-  /\ canceller = "start"
-  /\ Active
+  /\ (canceller = "start" /\ (Run \/ Queued # {})) \/ canceller = "told"
   /\ canceller' = "sent"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, notice, editor, crashes, fails, failedRun>>
-
-\* The user was told the cancel is unconfirmed and presses it again. Nothing makes them.
-PressAgain ==
-  /\ canceller = "told"
-  /\ canceller' = "sent"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 step, command, notice, editor, failedRun, crashes, fails>>
 
 CancellerGivesUp ==
   /\ ClientForgetsCancel
   /\ canceller = "sent"
   /\ canceller' = "gaveUp"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 step, command, notice, editor, failedRun, crashes, fails>>
 
----- \* submitMessage(), under the gate
+---- \* admitMessage()
 
-Wanted(m) == IF m = "U" THEN sender = "sent" ELSE answered /\ ~delivered /\ ~admitted
+Wanted(m) == IF m = "U" THEN sender = "sent" ELSE answered /\ ~delivered
 
-\* The request is told it was admitted. If the client gave up and another request recovered it,
-\* the client stays gaveUp.
+\* Whoever sent m hears that it was taken in, or the server stops first and they ask again.
 Told(m) ==
-  /\ sender' = IF m = "U" /\ sender = "sent" THEN "done" ELSE sender
-  /\ admitted' = IF m = "A" /\ answered /\ ~delivered THEN TRUE ELSE admitted
+  \E heard \in BOOLEAN :
+    /\ sender' = IF m = "U" /\ heard THEN "done" ELSE sender
+    /\ delivered' = (delivered \/ (m = "A" /\ heard))
 
-\* resolveUnresolvedMessage(): when another request arrives while an earlier intent is still
-\* prepared and Pi never got it, the server finishes handing the earlier intent to Pi first. The code
-\* runs it on every admission, retries and the server's deliveries included; here only a new
-\* message triggers it, and the retry of the intent itself finishes it through AdmitSubmit.
-AdmitRecover(other, m) ==
-  /\ gate = "free" /\ Wanted(other) /\ intent[other] = "none"
-  /\ m # other /\ intent[m] = "prepared" /\ pi[m] = "none"
-  /\ gate' = m
-  /\ phase' = "prepared"
-  /\ UNCHANGED <<intent, pi, seen, submits, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
-
-\* A retry of an input Pi already holds gets its receipt and nothing else.
-AdmitRetry(m) ==
-  /\ gate = "free" /\ Wanted(m)
-  /\ intent[m] = "accepted" \/ pi[m] # "none"
-  /\ intent' = [intent EXCEPT ![m] = "accepted"]
+Admit(m) ==
+  /\ Wanted(m) /\ status[m] = "none" /\ ~Refused
+  /\ LET added == [status EXCEPT ![m] = "queued"]
+         rows == IF Run THEN added ELSE Placed(added)
+     IN status' = rows /\ seen' = SeenIn(rows) /\ failedRun' = (failedRun /\ Run)
+  /\ admits' = [admits EXCEPT ![m] = @ + 1]
   /\ Told(m)
-  /\ UNCHANGED <<pi, seen, submits, gate, phase, busy, answered, delivered,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<busy, placing, answered, cancel, scope, restored, step, canceller, command, notice, editor,
+                 crashes, fails>>
 
-\* admitMessage(): the intent is stored first.
-AdmitPrepare(m) ==
-  /\ gate = "free" /\ Wanted(m)
-  /\ intent[m] # "accepted" /\ pi[m] = "none"
-  /\ ~Refused(m)
-  /\ intent' = [intent EXCEPT ![m] = "prepared"]
-  /\ gate' = m
-  /\ phase' = "prepared"
-  /\ UNCHANGED <<pi, seen, submits, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
-
-\* harness.submit(). An input admitted while no run exists runs a boundary that places the inputs
-\* waiting behind a failed run along with it.
-AdmitSubmit(m) ==
-  /\ gate = m /\ phase = "prepared"
-  /\ pi' = [pi EXCEPT ![m] = "queued"]
-  /\ submits' = [submits EXCEPT ![m] = @ + 1]
-  /\ phase' = "submitted"
-  /\ failedRun' = FALSE
-  /\ UNCHANGED <<intent, seen, gate, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails>>
-
-\* acceptMessage()
-AdmitAccept(m) ==
-  /\ gate = m /\ phase = "submitted"
-  /\ intent' = [intent EXCEPT ![m] = "accepted"]
-  /\ gate' = "free"
-  /\ phase' = "none"
+\* repeatedMessage(): the receipt again, and nothing else.
+AdmitRepeat(m) ==
+  /\ Wanted(m) /\ status[m] # "none"
   /\ Told(m)
-  /\ UNCHANGED <<pi, seen, submits, busy, answered, delivered,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, busy, placing, answered, cancel, scope, restored, step, canceller,
+                 command, notice, editor, failedRun, crashes, fails>>
 
-\* follow-ups.ts deliver(): the record is marked once the message was admitted.
-MarkDelivered ==
-  /\ admitted
-  /\ delivered' = TRUE
-  /\ admitted' = FALSE
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+---- \* The runner
 
----- \* Pi
-
-\* A run places a queued input at a boundary; none does while they wait behind a failed run.
-Place(m) ==
-  /\ pi[m] = "queued"
-  /\ ~failedRun
-  /\ pi' = [pi EXCEPT ![m] = "placed"]
+\* The run takes a waiting input: a steer at its next step.
+Join(m) ==
+  /\ Run /\ ~Cancelling /\ status[m] = "queued"
+  /\ status' = [status EXCEPT ![m] = "running"]
   /\ seen' = [seen EXCEPT ![m] = TRUE]
-  /\ UNCHANGED <<intent, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ UNCHANGED <<admits, sender, busy, placing, answered, delivered, cancel, scope, restored, step, canceller,
+                 command, notice, editor, failedRun, crashes, fails>>
 
-Finish(m) ==
-  /\ pi[m] = "placed"
-  /\ pi' = [pi EXCEPT ![m] = "done"]
-  /\ UNCHANGED <<intent, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+Settled(end) == [m \in Msgs |-> IF status[m] = "running" THEN end ELSE status[m]]
 
-RunEnds ==
-  /\ busy
+\* A final answer ends the run and starts the next with what waits, as one write.
+RunAnswers ==
+  /\ Run /\ ~Cancelling
+  /\ LET rows == IF PlacedApart THEN Settled("done") ELSE Placed(Settled("done"))
+     IN status' = rows /\ seen' = SeenIn(rows)
   /\ busy' = FALSE
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ placing' = PlacedApart
+  /\ failedRun' = FALSE
+  /\ UNCHANGED <<admits, sender, answered, delivered, cancel, scope, restored, step, canceller, command, notice,
+                 editor, crashes, fails>>
 
-\* A model error ends the run: the inputs it placed are settled (unanswered, shown here as done),
-\* and the ones queued behind it stay queued. A failure, so it has no fairness.
+PlaceLater ==
+  /\ placing
+  /\ placing' = FALSE
+  /\ status' = Placed(status) /\ seen' = SeenIn(Placed(status))
+  /\ UNCHANGED <<admits, sender, busy, answered, delivered, cancel, scope, restored, step, canceller, command,
+                 notice, editor, failedRun, crashes, fails>>
+
+\* A model error ends the run, and what waits behind it stays. A failure, so it has no fairness. Only
+\* the earlier run fails here.
 RunFails ==
-  /\ busy
+  /\ busy /\ ~Cancelling
+  /\ status' = Settled("done")
   /\ busy' = FALSE
   /\ failedRun' = TRUE
-  /\ pi' = [m \in Msgs |-> IF pi[m] = "placed" THEN "done" ELSE pi[m]]
-  /\ UNCHANGED <<intent, seen, submits, gate, phase, sender, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails>>
+  /\ UNCHANGED <<seen, admits, sender, placing, answered, delivered, cancel, scope, restored, step, canceller,
+                 command, notice, editor, crashes, fails>>
 
----- \* admitCancellation() under the gate, then executeCancellation() outside it
+\* The runner, stopped by the cancel or started again after a restart, ends the run a saved cancellation covers.
+\* A command the run started may still be going on.
+EndCancelled ==
+  /\ Cancelling /\ step \in {"idle", "stop"}
+  /\ status' = Settled("cancelled")
+  /\ busy' = FALSE
+  /\ command' = TRUE
+  /\ step' = IF step = "stop" THEN "interrupt" ELSE step
+  /\ UNCHANGED <<seen, admits, sender, placing, answered, delivered, cancel, scope, restored, canceller, notice,
+                 editor, failedRun, crashes, fails>>
 
-\* A cancel that names the run. With a run to stop, the scope is frozen: the run and every pending
-\* input. With none, the client is answered run_not_active: a run that failed is over, and the
-\* inputs waiting behind it stay where they are.
-CancelAdmit ==
-  /\ gate = "free" /\ canceller = "sent" /\ cancel = "none"
-  /\ IF Stoppable
-       THEN /\ cancel' = "prepared"
-            /\ scope' = {"R"} \cup {m \in Msgs : Pending(m)}
-            /\ restored' = {m \in Msgs : pi[m] = "queued"}
-            /\ step' = "abort"
-            /\ UNCHANGED canceller
-       ELSE /\ canceller' = "done"
-            /\ UNCHANGED <<cancel, scope, restored, step>>
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 notice, editor, crashes, fails, failedRun>>
+---- \* admitCancellation(), one write, and then executeCancellation()
 
-\* A cancel that names a waiting input instead (cancellationScope): it is withdrawn alone, and the
-\* run, if there is one, goes on. This is also what a cancel does in the moment before Pi places the
-\* first input of a new run, when the session shows that input's run. Which one the person names is
+Withdraw(covered) ==
+  /\ cancel' = "prepared"
+  /\ scope' = covered
+  /\ restored' = covered \cap Queued
+  /\ status' = [m \in Msgs |-> IF m \in covered \cap Queued THEN "cancelled" ELSE status[m]]
+  /\ notice' = (notice \/ (~NoticeAfterStop /\ "A" \in covered \cap Queued))
+  /\ step' = "stop"
+
+\* A cancel that names the run covers it and everything behind it. With no run to stop, the client is answered
+\* run_not_active: a run that failed is over, and the inputs waiting behind it stay where they are.
+CancelRun ==
+  /\ canceller = "sent" /\ cancel = "none"
+  /\ IF Run
+       THEN Withdraw((IF busy THEN {"R"} ELSE {}) \cup Running \cup Queued) /\ UNCHANGED canceller
+       ELSE canceller' = "done" /\ UNCHANGED <<status, cancel, scope, restored, notice, step>>
+  /\ UNCHANGED <<seen, admits, sender, busy, placing, answered, delivered, command, editor, failedRun, crashes,
+                 fails>>
+
+\* A cancel that names a waiting input withdraws it alone, and the run goes on. Which one the person names is
 \* their choice, so it has no fairness.
 CancelQueued(m) ==
-  /\ gate = "free" /\ canceller = "sent" /\ cancel = "none"
-  /\ pi[m] = "queued"
-  /\ cancel' = "prepared"
-  /\ scope' = {m}
-  /\ restored' = {m}
-  /\ step' = "abort"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 canceller, notice, editor, crashes, fails, failedRun>>
+  /\ canceller = "sent" /\ cancel = "none" /\ status[m] = "queued"
+  /\ Withdraw({m})
+  /\ UNCHANGED <<seen, admits, sender, busy, placing, answered, delivered, canceller, command, editor, failedRun,
+                 crashes, fails>>
 
 \* A retry of a cancellation that did not finish executes it again.
 CancelRetry ==
-  /\ gate = "free" /\ canceller = "sent" /\ cancel = "prepared" /\ step = "idle"
-  /\ step' = "abort"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ canceller = "sent" /\ cancel = "prepared" /\ step = "idle"
+  /\ step' = "stop"
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 canceller, command, notice, editor, failedRun, crashes, fails>>
 
-\* abortInput(): a queued input is withdrawn, a placed one is aborted with its task.
-CancelAbort(m) ==
-  /\ step = "abort" /\ m \in scope /\ Pending(m)
-  /\ pi' = [pi EXCEPT ![m] = "aborted"]
-  /\ UNCHANGED <<intent, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, step, canceller, notice, editor, crashes, fails, failedRun>>
+\* There is no run of the cancellation's to stop, or no more.
+CancelStopped ==
+  /\ step = "stop" /\ ~Cancelling
+  /\ step' = "interrupt"
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 canceller, command, notice, editor, failedRun, crashes, fails>>
 
-CancelAborted ==
-  /\ step = "abort" /\ \A m \in scope \cap Msgs : ~Pending(m)
-  /\ busy' = (busy /\ "R" \notin scope)
-  /\ step' = IF NoticeAfterStop THEN "interrupt" ELSE "note"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, answered, delivered, admitted,
-                 cancel, scope, restored, canceller, notice, editor, crashes, fails, failedRun>>
-
-\* The withdrawn answer is kept in the conversation as a notice.
-CancelNoted ==
-  /\ step = "note"
-  /\ notice' = (notice \/ "A" \in restored)
-  /\ step' = IF NoticeAfterStop THEN "accept" ELSE "interrupt"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, canceller, editor, crashes, fails, failedRun>>
-
-\* interruptCommands() confirms the run's remote commands stopped.
+\* interruptCommands() confirms that the run's commands stopped.
 CancelInterrupted ==
   /\ step = "interrupt"
-  /\ step' = IF NoticeAfterStop THEN "note" ELSE "accept"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, canceller, notice, editor, crashes, fails, failedRun>>
+  /\ command' = FALSE
+  /\ notice' = (notice \/ "A" \in restored)
+  /\ step' = "accept"
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 canceller, editor, failedRun, crashes, fails>>
 
 \* ... or cannot: the client is told cancel_unconfirmed, and the cancellation stays prepared.
 CancelUnconfirmed ==
-  /\ step = "interrupt" /\ fails < MaxFails
+  /\ step = "interrupt" /\ command /\ fails < MaxFails
   /\ step' = "idle"
-  /\ canceller' = "told"
+  /\ canceller' = IF canceller = "sent" THEN "told" ELSE canceller
   /\ fails' = fails + 1
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 cancel, scope, restored, notice, editor, crashes, failedRun>>
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored,
+                 command, notice, editor, failedRun, crashes>>
 
-\* The cancellation is accepted, and its receipt hands the queued text back.
+\* The cancellation is accepted, and its receipt hands the withdrawn text back, if the client still listens.
 CancelAccept ==
-  /\ step = "accept"
-  /\ editor' = (editor \/ "U" \in restored)
+  /\ step = "accept" \/ (step = "idle" /\ canceller = "sent" /\ cancel = "accepted")
   /\ cancel' = "accepted"
   /\ step' = "idle"
-  /\ canceller' = "done"
-  /\ UNCHANGED <<intent, pi, seen, submits, gate, phase, sender, busy, answered, delivered, admitted,
-                 scope, restored, notice, crashes, fails, failedRun>>
+  /\ \E heard \in BOOLEAN :
+       /\ canceller' = IF canceller = "sent" /\ heard THEN "done" ELSE canceller
+       /\ editor' = (editor \/ (canceller = "sent" /\ heard /\ "U" \in restored))
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, scope, restored, command,
+                 notice, failedRun, crashes, fails>>
+
+\* The reconciler stops the commands nobody waits for, also after a restart.
+Reconcile ==
+  /\ command /\ step = "idle"
+  /\ command' = FALSE
+  /\ UNCHANGED <<status, seen, admits, sender, busy, placing, answered, delivered, cancel, scope, restored, step,
+                 canceller, notice, editor, failedRun, crashes, fails>>
 
 ---- \* The server restarts: what was in memory is gone. At its start it goes on with every session that
----- \* has a run, an open command or an outcome to deliver, which is why MarkDelivered stays fair.
+---- \* has a run, an open command or an outcome to deliver.
 
 Crash ==
   /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
-  /\ gate' = "free" /\ phase' = "none" /\ step' = "idle" /\ admitted' = FALSE
-  /\ UNCHANGED <<intent, pi, seen, submits, sender, busy, answered, delivered,
-                 cancel, scope, restored, canceller, notice, editor, fails, failedRun>>
+  /\ step' = "idle" /\ placing' = FALSE
+  /\ UNCHANGED <<status, seen, admits, sender, busy, answered, delivered, cancel, scope, restored, canceller,
+                 command, notice, editor, failedRun, fails>>
 
 ----
 
 Next ==
-  \/ Send \/ SenderGivesUp \/ Answer \/ PressCancel \/ PressAgain \/ CancellerGivesUp
-  \/ \E m \in Msgs : AdmitRetry(m) \/ AdmitPrepare(m) \/ AdmitSubmit(m) \/ AdmitAccept(m)
-  \/ \E other \in Msgs : \E m \in Msgs : AdmitRecover(other, m)
-  \/ MarkDelivered
-  \/ \E m \in Msgs : Place(m) \/ Finish(m)
-  \/ RunEnds \/ RunFails
-  \/ CancelAdmit \/ CancelRetry \/ (\E m \in Msgs : CancelQueued(m) \/ CancelAbort(m)) \/ CancelAborted
-  \/ CancelNoted \/ CancelInterrupted \/ CancelUnconfirmed \/ CancelAccept
-  \/ Crash
+  \/ Send \/ Answer \/ PressCancel \/ CancellerGivesUp
+  \/ \E m \in Msgs : Admit(m) \/ AdmitRepeat(m) \/ Join(m) \/ CancelQueued(m)
+  \/ RunAnswers \/ PlaceLater \/ RunFails \/ EndCancelled
+  \/ CancelRun \/ CancelRetry \/ CancelStopped \/ CancelInterrupted \/ CancelUnconfirmed \/ CancelAccept
+  \/ Reconcile \/ Crash
 
-\* Everything that is not a failure or a person changing their mind keeps happening.
+\* Everything that is not a failure or a person changing their mind keeps happening, and an answer that is asked for
+\* again and again is heard at last.
 Fairness ==
-  /\ \A m \in Msgs :
-       /\ SF_vars(AdmitRetry(m)) /\ SF_vars(AdmitPrepare(m))
-       /\ WF_vars(AdmitSubmit(m)) /\ WF_vars(AdmitAccept(m))
-       /\ WF_vars(Place(m)) /\ WF_vars(Finish(m)) /\ WF_vars(CancelAbort(m))
-  /\ \A other \in Msgs : \A m \in Msgs : WF_vars(AdmitRecover(other, m))
-  /\ WF_vars(Send) /\ WF_vars(MarkDelivered) /\ WF_vars(RunEnds)
-  /\ SF_vars(CancelAdmit) /\ SF_vars(CancelRetry)
-  /\ WF_vars(CancelAborted) /\ WF_vars(CancelNoted) /\ WF_vars(CancelInterrupted) /\ WF_vars(CancelAccept)
+  /\ \A m \in Msgs : SF_vars(Admit(m)) /\ SF_vars(AdmitRepeat(m) /\ (sender' # sender \/ delivered' # delivered))
+  /\ WF_vars(Send) /\ WF_vars(RunAnswers) /\ WF_vars(PlaceLater) /\ WF_vars(EndCancelled) /\ WF_vars(Reconcile)
+  /\ SF_vars(CancelRun) /\ SF_vars(CancelRetry) /\ WF_vars(CancelStopped) /\ WF_vars(CancelInterrupted)
+  /\ WF_vars(CancelAccept) /\ SF_vars(CancelAccept /\ canceller' # canceller)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 TypeOK ==
-  /\ intent \in [Msgs -> {"none", "prepared", "accepted"}]
-  /\ pi \in [Msgs -> {"none", "queued", "placed", "done", "aborted"}]
-  /\ seen \in [Msgs -> BOOLEAN] /\ submits \in [Msgs -> 0..2]
-  /\ gate \in {"free"} \cup Msgs /\ phase \in {"none", "prepared", "submitted"}
-  /\ sender \in {"start", "sent", "done", "gaveUp"}
-  /\ canceller \in {"start", "sent", "told", "done", "gaveUp"}
-  /\ busy \in BOOLEAN /\ answered \in BOOLEAN /\ delivered \in BOOLEAN /\ admitted \in BOOLEAN
-  /\ cancel \in {"none", "prepared", "accepted"}
+  /\ status \in [Msgs -> {"none", "queued", "running", "done", "cancelled"}]
+  /\ seen \in [Msgs -> BOOLEAN] /\ admits \in [Msgs -> 0..2]
+  /\ sender \in {"start", "sent", "done"} /\ canceller \in {"start", "sent", "told", "done", "gaveUp"}
+  /\ busy \in BOOLEAN /\ placing \in BOOLEAN /\ answered \in BOOLEAN /\ delivered \in BOOLEAN
+  /\ cancel \in {"none", "prepared", "accepted"} /\ step \in {"idle", "stop", "interrupt", "accept"}
   /\ scope \subseteq Msgs \cup {"R"} /\ restored \subseteq scope \cap Msgs
-  /\ step \in {"idle", "abort", "note", "interrupt", "accept"}
-  /\ notice \in BOOLEAN /\ editor \in BOOLEAN
-  /\ crashes \in 0..MaxCrashes /\ fails \in 0..MaxFails /\ failedRun \in BOOLEAN
+  /\ command \in BOOLEAN /\ notice \in BOOLEAN /\ editor \in BOOLEAN /\ failedRun \in BOOLEAN
+  /\ crashes \in 0..MaxCrashes /\ fails \in 0..MaxFails
 
-SubmitOnce == \A m \in Msgs : submits[m] <= 1
-
-ReceiptIsTrue == \A m \in Msgs : intent[m] = "accepted" => pi[m] # "none"
+AdmitOnce == \A m \in Msgs : admits[m] <= 1
 
 TruthfulRunState == ReadsRunning => ~Stalled
 
+RestoredUnseen == editor => ~seen["U"]
+
 AnswerReaches == answered ~> (seen["A"] \/ notice \/ WaitsVisibly("A"))
 
-TextKept == (intent["U"] # "none") ~> (seen["U"] \/ editor \/ canceller = "told" \/ WaitsVisibly("U"))
+TextKept == (status["U"] # "none") ~> (seen["U"] \/ editor \/ canceller = "told" \/ WaitsVisibly("U"))
 
-Unstuck == <>[](~Uncertain)
-
-\* Not granted: text handed back to the editor may already have reached the agent.
-RestoredUnseen == editor => ~seen["U"]
+Unstuck == []<>(~Refused)
 ====

@@ -2,7 +2,7 @@
 
 For `ios/`. The root [`AGENTS.md`](../AGENTS.md) applies too. Paths are from the repository root.
 
-`ios/` is the native SwiftUI iPhone app (`ios/CloudSWE.xcodeproj`). It reaches the server only through `protocol/`, and its tests decode every sample in `protocol/fixtures/`.
+`ios/` is the native SwiftUI iPhone app (`ios/CloudSWE.xcodeproj`). It reaches the server only through `protocol/`, and its tests decode every sample in `protocol/fixtures/`, but not those in `without-app/`.
 
 **Where things are:** `Features/<screen>/` holds a screen with its model and gallery entries. `Features/Chat/Transcript/` is the list of messages inside a chat. `App/` is the shell around them (tabs, routes, sheets), `Stores/` what several screens share, `Protocol/` the server's types, `Networking/` the calls, `Preview/` the sample data, and `CloudSWETests/` mirrors them all.
 
@@ -82,6 +82,7 @@ agent-device close                  # when you finish
 - An `.alert` on a `Menu`'s content never shows: attach it to the screen that hosts the menu.
 - A `.transition` inside a container that an `if` inserts never runs: keep the container and put the `if` around the view.
 - A tap on an answer's text never reaches a SwiftUI gesture, because UIKit's text view keeps it: add a recogniser to the scroll view, as `KeyboardDismissOnTap` does.
+- A text field disabled while it has the keyboard takes it back when it is enabled again, even in a sheet that is closing: call `UIApplication.dismissKeyboard()` before disabling it.
 - A large-title toolbar item moves with pull to refresh. One that must stay is `.topBarLeading` on an `.inline` bar.
 - Hiding the navigation bar loses both swipes back; `SwipeBack` brings them back.
 - `Tab(role: .search)` becomes the search field only with `.tabViewSearchActivation(.searchTabSelection)`, and `.searchable` goes inside that tab's stack.

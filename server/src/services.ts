@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
+import { attachmentsRoot } from './images/attachments.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
+import { Mcp } from './mcp/index.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
-import { sessionsRoot } from './sessions/session-host.ts';
 
 const SWEEP_MS = 60 * 60 * 1000;
 
@@ -19,11 +20,11 @@ const SWEEP_MS = 60 * 60 * 1000;
  */
 function openState({ DATA_DIR, MASTER_KEY }: Env): StateDb {
   const path = join(DATA_DIR, 'state.db');
-  const sessions = sessionsRoot(DATA_DIR);
+  const attachments = attachmentsRoot(DATA_DIR);
 
-  if (!existsSync(path) && existsSync(sessions) && readdirSync(sessions).length > 0)
+  if (!existsSync(path) && existsSync(attachments) && readdirSync(attachments).length > 0)
     throw new Error(
-      `${path} is missing, but ${sessions} holds chats. Restore it from the same backup as they are from.`,
+      `${path} is missing, but ${attachments} holds chats' images. Restore it from the same backup as they are from.`,
     );
 
   return new StateDb(path, MASTER_KEY);
@@ -33,6 +34,7 @@ export class Services {
   readonly env: Env;
   readonly db: StateDb;
   readonly credentials: Credentials;
+  readonly mcp: Mcp;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
   private readonly sweeper: Job;
@@ -42,7 +44,14 @@ export class Services {
     this.env = env;
     this.db = openState(env);
     this.credentials = new Credentials(this.db, env);
-    this.workspaces = new Workspaces(this.db, env);
+
+    this.mcp = new Mcp(this.db, env);
+
+    this.workspaces = new Workspaces(this.db, env, {
+      prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
+      settled: (sessionId) => this.sessions.sandboxSettled(sessionId),
+    });
+
     this.sessions = new Sessions(this);
 
     this.sweeper = new Job({
@@ -71,9 +80,11 @@ export class Services {
 
   /** Waits for work in progress, then closes the database. */
   async close(): Promise<void> {
-    // Together, so a sweep waiting on the sandboxes' provider can't use up the time the chats have to close. One cut
-    // short is finished by the next.
-    await Promise.all([this.sessions.close(), waitAtMost(10_000, () => this.sweeper.stop())]);
+    const provider = () => Promise.all([this.sweeper.stop(), this.workspaces.idle()]);
+
+    // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is
+    // finished by the next, and a sandbox still being made by the next start.
+    await Promise.all([this.sessions.close(), this.mcp.close(), waitAtMost(10_000, provider)]);
     this.db.close();
   }
 }

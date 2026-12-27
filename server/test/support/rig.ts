@@ -85,6 +85,9 @@ export function userMessage(entries: readonly Entry[], text: string) {
   return found;
 }
 
+/** Whether a session's sandbox is there, or could not be made. A new chat is created before it is. */
+export const sandboxSettled = ({ workspace }: Session) => workspace.state !== 'starting';
+
 /** Whether a session's run has reached an end state. */
 export const runEnded = (session: Session) => ['completed', 'cancelled', 'failed'].includes(session.run.kind);
 
@@ -113,7 +116,7 @@ export async function waitFor<T>(
 }
 
 /**
- * Everything the databases under `dataDir` hold, as text: each table of the main one and of each session's. A blob is
+ * Everything the databases under `dataDir` hold, as text: each table of each one. A blob is
  * read as Latin-1, which finds any plain text in it.
  */
 export async function storedText(dataDir: string): Promise<string> {

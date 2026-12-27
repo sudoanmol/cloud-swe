@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { Session } from '@cloud-swe/protocol';
 
-import { failureMessage } from '../../src/sessions/failures.ts';
+import { failureMessage } from '../../src/harness/failures.ts';
 import { atRest, lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
 import { model, refusal, storedText, userMessage, waitFor } from '../support/rig.ts';
@@ -12,16 +12,16 @@ const rawDetail = 'raw-provider-detail-never-persist';
 const apiKey = 'compaction-key-never-persist';
 const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
 
-// Enough text that Pi finds an old prefix to summarize (it keeps the newest ~20k estimated tokens).
+// Enough text that there is an old prefix to summarize (it keeps the newest ~20k estimated tokens).
 const bulk = (label: string) => `${label} ` + 'lorem '.repeat(10_000);
 
-// Pi measures the context from the newest answer's usage; this is above our 400k usable window minus the 16k reserve.
+// The context is measured from the newest answer's usage; this is above our 400k usable window minus the 16k reserve.
 const NEAR_FULL = 390_000;
 
 type Kind = 'summary' | 'turn';
 
 test(
-  'Pi compacts at the threshold and on overflow, fails clearly without a cut, and recovers from a restart',
+  'the harness compacts at the threshold and on overflow, fails clearly without a cut, and recovers from a restart',
   { timeout: 240_000 },
   async () => {
     await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: apiKey });
@@ -116,7 +116,7 @@ test(
       const bulkTwo = userMessage((await rig.history(threshold)).entries, 'BULK-TWO');
       const refusedCut = await rig.rewindResponse(threshold, bulkTwo.id);
       assert.deepEqual(await refusal(refusedCut), { status: 409, code: 'session_not_idle' });
-      assert.equal((await rig.session(threshold)).activeConversationId, '1');
+      assert.equal((await rig.session(threshold)).activeConversationId, rig.firstConversation(threshold));
 
       releaseSummary();
       const done = await settled(threshold);
@@ -127,16 +127,13 @@ test(
       assert.equal(turns.length, 1, 'the turn is requested once, after the summary');
       assert.match(turns[0] ?? '', new RegExp(SUMMARY));
 
-      // The summary is Pi's context marker, not a message the person wrote: a native entry, between the message that
+      // The summary is not a message the person wrote: an entry of its own, between the message that
       // set the compaction off and its answer. What it summarizes stays in the transcript above it.
       const compacted = await rig.snapshot(threshold);
 
-      // Pi also writes the run's system prompt after the marker, which no client shows.
-      const shown = compacted.history.entries
-        .map((entry) => (entry.kind === 'native' ? entry.nativeKind : entry.kind))
-        .filter((kind) => kind !== 'pi.system');
+      const shown = compacted.history.entries.map(({ kind }) => kind);
 
-      assert.deepEqual(shown.slice(-3), ['message', 'pi.compaction', 'message']);
+      assert.deepEqual(shown.slice(-3), ['message', 'compaction', 'message']);
       assert.ok(
         compacted.history.entries.some((entry) => entry.id === bulkTwo.id),
         'a summarized message stays in the snapshot',
@@ -273,50 +270,6 @@ test(
   },
 );
 
-for (const ending of ['completed', 'failed'] as const)
-  test(`a summary that arrives while a run goes on leaves the chat usable, and the run ends ${ending}`, async () => {
-    await using rig = await lifecycleRig();
-    const held = Promise.withResolvers<Response>();
-    let summaries = 0;
-
-    try {
-      const { id } = await rig.create();
-      // Not full enough to stop for a summary, so Pi asks for one beside the next run.
-      for (const [words, inputTokens] of [
-        [40_000, 1000],
-        [20_000, 355_000],
-      ] as const) {
-        rig.setAnswer(() => modelAnswer(model.id, [], { text: 'word '.repeat(words), inputTokens }));
-        await rig.run(id, bulk('BULK'));
-      }
-
-      rig.setAnswer((body) => {
-        if (!body.includes('context summarization assistant')) return held.promise;
-        summaries++;
-
-        return modelAnswer(model.id, [], { text: SUMMARY });
-      });
-      await rig.accepted(await rig.send(id, 'Go on'));
-
-      const during = await waitFor(
-        () => rig.session(id),
-        (session) => summaries > 0 && session.compaction === null,
-      );
-      assert.deepEqual([during.run.kind, during.pending.length], ['running', 1], 'the summary is no message');
-
-      held.resolve(
-        ending === 'completed' ? modelAnswer(model.id) : providerError(401, 'authentication_error', rawDetail),
-      );
-      assert.equal((await rig.settled(id)).run.kind, ending);
-      rig.setAnswer(undefined);
-      await rig.restart();
-      await rig.run(id, 'And on');
-      assert.match(rig.bodies.at(-1) ?? '', new RegExp(SUMMARY), 'the next run has the summary');
-    } finally {
-      held.resolve(modelAnswer(model.id));
-    }
-  });
-
 test('one manual summary runs at a time, and one cut off by a restart goes on with no request', async () => {
   await using rig = await lifecycleRig({ KEEPALIVE_INTERVAL_SECONDS: '1' });
   const held = Promise.withResolvers<Response>();
@@ -349,8 +302,7 @@ test('one manual summary runs at a time, and one cut off by a restart goes on wi
     await waitFor(
       () => rig.snapshot(id),
       ({ session, history }) =>
-        session.compaction === null &&
-        history.entries.some((entry) => entry.kind === 'native' && entry.nativeKind === 'pi.compaction'),
+        session.compaction === null && history.entries.some(({ kind }) => kind === 'compaction'),
     );
   } finally {
     held.resolve(new Response('stopped', { status: 503 }));

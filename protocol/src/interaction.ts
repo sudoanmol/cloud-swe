@@ -34,7 +34,7 @@ const QuestionItem = z.strictObject({
   multiSelect: z.boolean().default(false),
 });
 
-/** The Pi package's checks and messages, in its order: a reserved label is reported before a duplicate one. */
+/** What is wrong with a set of questions, in the agent's words: a reserved label is reported before a duplicate one. */
 function questionnaireError(items: readonly z.output<typeof QuestionItem>[]): string | undefined {
   if (new Set(items.map((item) => item.question)).size !== items.length)
     return 'Error: Question text must be unique within an invocation';

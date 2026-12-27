@@ -148,14 +148,14 @@ nonisolated struct TranscriptBuilder {
             return rows
         case .tool(let tool):
             return [Self.row(of: tool, entry: entry.id)].compactMap(\.self)
-        case .native, .unknown:
+        case .compaction, .notice, .unknown:
             return []
         }
     }
 
     /// The streaming message and the calls running now, less the calls whose entries have arrived. A message whose
     /// entry has arrived is drawn from the entry too: the live layer that drops it comes just after.
-    func rows(of live: LiveState, committed: Set<ToolCallID>) -> [TranscriptRow] {
+    func rows(of live: LiveState, committed: Set<ToolCallID>, sandboxIsStarting: Bool) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if let message = live.message, !streamed.values.contains(message.createdAt) {
             let id = Self.streamedID(message.createdAt)
@@ -165,7 +165,9 @@ nonisolated struct TranscriptBuilder {
                 rows.append(TranscriptRow(id: id, content: .thought(.init(text: thought, isLive: true)), entry: nil))
             }
         }
-        return rows + live.tools.filter { !committed.contains($0.id) }.compactMap { Self.row(of: $0, entry: nil) }
+        return rows
+            + live.tools.filter { !committed.contains($0.id) }
+            .compactMap { Self.row(of: $0, entry: nil, sandboxIsStarting: sandboxIsStarting) }
     }
 
     /// The person's message, or the server's on their behalf drawn as question and answer. A steer's entry takes the
@@ -183,8 +185,10 @@ nonisolated struct TranscriptBuilder {
     }
 
     /// A call, under its tool call ID so its row stays the same row when the live layer's call gets its entry.
-    private static func row(of tool: ToolActivity, entry: EntryID?) -> TranscriptRow? {
-        guard let summary = ToolSummary(tool) else { return nil }
+    private static func row(
+        of tool: ToolActivity, entry: EntryID?, sandboxIsStarting: Bool = false
+    ) -> TranscriptRow? {
+        guard let summary = ToolSummary(tool, sandboxIsStarting: sandboxIsStarting) else { return nil }
         let content: TranscriptRow.Content =
             switch tool.outcome {
             case .uncertain:
@@ -214,7 +218,7 @@ nonisolated extension Entry {
     var startsTurn: Bool { sent?.steered == false }
 
     var isSummary: Bool {
-        if case .native(let native) = body { native.nativeKind == "pi.compaction" } else { false }
+        body == .compaction
     }
 
     /// The person's message, or the agent's words: work before it stays as it is, whatever comes after.
@@ -280,13 +284,13 @@ nonisolated enum TranscriptTiming {
         return runs.last?.first?.createdAt.addingTimeInterval(-TimeInterval(earlier))
     }
 
-    /// When some work began and ended. Native records are left out: the server writes some (a notice after an edit)
-    /// with a time older than the turn they sit in, which made a finished turn read "Worked for 0s".
+    /// When some work began and ended. Only messages and calls count: the server writes a notice after an edit
+    /// with a time older than the turn it sits in, which made a finished turn read "Worked for 0s".
     static func span(_ entries: some Collection<Entry>) -> ClosedRange<Date>? {
         let times = entries.compactMap { entry -> Date? in
             switch entry.body {
             case .message, .tool: entry.createdAt
-            case .native, .unknown: nil
+            case .compaction, .notice, .unknown: nil
             }
         }
         guard let start = times.min(), let end = times.max() else { return nil }

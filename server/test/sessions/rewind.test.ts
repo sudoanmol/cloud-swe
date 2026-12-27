@@ -72,7 +72,7 @@ test('a rewind cuts the conversation, and the model continues from just above th
     const request = { operationId: crypto.randomUUID(), before: cutAt };
     const receipt = await rig.rewind(session.id, cutAt, request.operationId);
     const fork = receipt.conversationId;
-    assert.notEqual(fork, '1');
+    assert.notEqual(fork, rig.firstConversation(session.id));
     assert.equal(receipt.sessionId, session.id);
     assert.equal(receipt.action, 'rewind_conversation');
     const forked = (await rig.history(session.id, fork)).entries;
@@ -147,7 +147,7 @@ test('a rewind cuts the conversation, and the model continues from just above th
     assert.deepEqual(await refusal(foreignReplay), { status: 409, code: 'operation_conflict' });
 
     const receiptCheck = await rig.api(`/v1/sessions/${session.id}/operations/${keep.operationId}`);
-    assert.equal(OperationReceipt.parse(await receiptCheck.json()).conversationId, '1');
+    assert.equal(OperationReceipt.parse(await receiptCheck.json()).conversationId, rig.firstConversation(session.id));
 
     // A cursor is scoped to its conversation.
     const activePath = rig.conversation(session.id, fork);
@@ -233,7 +233,7 @@ test('a cut inside a tool round keeps a well-formed request and files-kept note,
   await using rig = await lifecycleRig();
   const ask = (question: string) => askQuestion({ question, header: 'Pick', options: [option('Yes'), option('No')] });
 
-  // Tool round cut: Pi fills in the missing tool result and tells the model once that files were not reverted.
+  // Tool round cut: the missing tool result is filled in, and the model once that files were not reverted.
   const toolSession = await rig.create();
   await rig.run(toolSession.id, 'Run it', rig.bash('printf tool-round'));
 

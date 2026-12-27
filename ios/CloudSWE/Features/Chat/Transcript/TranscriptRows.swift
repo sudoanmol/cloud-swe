@@ -83,7 +83,11 @@ nonisolated final class TranscriptRows {
         var rows = committed.rows
         if isActive {
             var builder = builder(inputs)
-            let work = committed.tail + builder.rows(of: live, committed: committed.calls)
+            let work =
+                committed.tail
+                + builder.rows(
+                    of: live, committed: committed.calls,
+                    sandboxIsStarting: inputs.session?.workspace.state.known == .starting)
             rows += builder.running(work, clock: committed.clock)
         }
         for steer in inputs.steers where !committed.sent.contains(steer.operationId) {
@@ -205,7 +209,6 @@ nonisolated enum TranscriptLayout {
         default: break
         }
         if live.tools.contains(where: { if case .uncertain = $0.outcome { true } else { false } }) { return .checking }
-        if session.workspace.state.known == .starting { return .starting }
         return .thinking
     }
 

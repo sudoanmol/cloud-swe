@@ -1,11 +1,11 @@
 # cloud-swe
 
-A personal coding agent you can run from anywhere. Each chat runs [Pi](https://github.com/earendil-works/pi) on a small server of your own, with an E2B sandbox to itself, and you follow and steer it from a native iPhone app.
+A personal coding agent you can run from anywhere. Each chat is an agent on a small server of your own, with an E2B sandbox to itself, and you follow and steer it from a native iPhone app.
 
 ```mermaid
 flowchart TD
     Client["iPhone app"]
-    Server["Your server, one Bun process<br/>sign-in, API, one Pi loop per chat"]
+    Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
     Disk["SQLite and image files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google or OpenAI"]
     Sandbox["E2B sandbox, one per chat"]

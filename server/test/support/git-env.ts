@@ -3,12 +3,12 @@ import { rm } from 'node:fs/promises';
 
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
-import { SessionStore } from '../../src/core/session-store.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
 import { FakeGitHub } from './github-fake.ts';
 import type { Answer } from './lifecycle-rig.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, type Json, model, runEnded, waitFor } from './rig.ts';
+import { type Call, call, callApi, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
 import { sandboxInternet } from './sandbox-internet.ts';
 import { sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, testServer } from './server.ts';
@@ -97,6 +97,7 @@ export async function gitServer(
 
 type Api = Awaited<ReturnType<typeof gitServer>>['api'];
 
+/** A new session whose sandbox is ready. */
 export async function createSession(api: Api, repo?: string, template = 'base', environment?: string) {
   const request = {
     operationId: crypto.randomUUID(),
@@ -109,7 +110,9 @@ export async function createSession(api: Api, repo?: string, template = 'base', 
 
   if (created.status !== 201) throw new Error('Create failed: ' + (await created.text()));
 
-  return CreateSessionResponse.parse(await created.json()).session;
+  const { id } = CreateSessionResponse.parse(await created.json()).session;
+
+  return waitFor(() => getSession(api, id), sandboxSettled);
 }
 
 export async function getSession(api: Api, id: string) {
@@ -117,7 +120,9 @@ export async function getSession(api: Api, id: string) {
 }
 
 export async function send(api: Api, sessionId: string, text: string) {
-  const sent = await api(`/v1/sessions/${sessionId}/conversations/1/messages`, 'POST', {
+  const { activeConversationId } = await getSession(api, sessionId);
+
+  const sent = await api(`/v1/sessions/${sessionId}/conversations/${activeConversationId}/messages`, 'POST', {
     operationId: crypto.randomUUID(),
     text,
   });

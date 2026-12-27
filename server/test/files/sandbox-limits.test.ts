@@ -5,6 +5,7 @@ import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileSearchResult } from '@cloud-swe/protocol/files';
 
 import { DockerExecResult } from '../../src/sandboxes/docker.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 import { DOCKER, realFetch } from '../support/server.ts';
@@ -69,7 +70,7 @@ test('changes name the old path of a renamed file, and at most 3 MB of them is r
   );
 
   await using _ = rig;
-  rig.store(id).saveRepos([{ url: 'https://github.com/octo/repo', path: 'repo', base: true }]);
+  rig.store(id).saveRepos(baseRepo('https://github.com/octo/repo', 'repo'));
   const changes = async () => Changes.parse(await read('changes?scope=uncommitted'));
 
   assert.deepEqual(
@@ -116,7 +117,7 @@ test(
     );
 
     await using _ = rig;
-    rig.store(id).saveRepos([{ url: 'https://github.com/octo/repo', path: 'repo', base: true }]);
+    rig.store(id).saveRepos(baseRepo('https://github.com/octo/repo', 'repo'));
     const { files, totals, truncated } = Changes.parse(await read('changes?scope=uncommitted'));
     assert.deepEqual([totals.files, files.length, truncated], [23_000, 1000, true]);
     assert.ok(files[0]?.patch?.startsWith('diff --git '));
@@ -131,7 +132,7 @@ test('at most 500 branches, half of them remote, and 50 commits are listed', { t
   );
 
   await using _ = rig;
-  rig.store(id).saveRepos([{ url: 'https://github.com/octo/repo', path: 'repo', base: true }]);
+  rig.store(id).saveRepos(baseRepo('https://github.com/octo/repo', 'repo'));
   const { refs, commits } = GitRefs.parse(await read('changes/refs'));
   assert.equal(refs.length, 500);
   assert.equal(refs.filter(({ remote }) => remote).length, 250);

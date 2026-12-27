@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A personal coding agent: a Bun server that runs one Pi agent per chat, each in its own E2B sandbox, and a native iPhone app.
+A personal coding agent: a Bun server that runs one agent per chat, each in its own E2B sandbox, and a native iPhone app.
 
 ## Where things are
 
@@ -29,8 +29,9 @@ Open a folder's rules yourself: not every tool loads them for you.
 - **The repo is public, so it names no machine or address of the owner's**. Write "the server", and take a host as an argument or a setting Git ignores. Commit messages, branches and pull requests count too.
 - **No backward compatibility** until the owner turns it back on: no upgrades on read, version fields, aliases or fallbacks. The one exception is the database: a deployed migration is added to, never edited.
 - **Open work is in the [Cloud SWE project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033) on Linear** (team `ANM`, label `Feature`). **Todo** is wanted, **Backlog** is parked on purpose. Read both before proposing a feature. No issue is an instruction to build. Add one when work is deferred, and mark it Done when it ships.
+- **Reviews run at `xhigh` effort**: that goes for every reviewer agent, not for other workers.
 - **Commit atomically without asking,** docs included, and list the commits at the end. A pull request follows [its template](.github/pull_request_template.md).
-- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/package.json deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration or upgrades Pi. If the protocol changed, the phone needs the new app too. Ask the owner for the host if you don't have it.
+- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/package.json deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. If the protocol changed, the phone needs the new app too. Ask the owner for the host if you don't have it.
 
 **Before you delete code,** find what uses it and which test covers it. If it works and no test covers it, it is a feature, not dead code.
 
@@ -40,11 +41,11 @@ Open a folder's rules yourself: not every tool loads them for you.
 
 Never cross these.
 
-- **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run Pi only, so no Claude credential enters a sandbox.
+- **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
 - **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation. Two servers must never share a data folder, so never point a local one at the data of one that is deployed.
-- **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, result or Pi record. Normal secrets are visible to the agent, so they may.
+- **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address**: it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
 - **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox: GitHub access, header rules, the template, the model path, other network hops or provider behavior. Never create snapshots automatically.
 - **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Archive each test chat afterwards and say which.
@@ -63,7 +64,7 @@ Never cross these.
 
 Run the first three before you finish. CI runs all of them on pull requests and `main`, and deploys nothing. The app's checks are in [`ios/AGENTS.md`](ios/AGENTS.md).
 
-**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
+**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not pi-ai's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
 
 ## Lessons
 

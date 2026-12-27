@@ -81,7 +81,7 @@ struct ChatScreen: View {
             // Leaving the chat with the keyboard up (to the panel's Changes or Files) left it up over a composer that
             // no longer rode on it when the chat came back. The keyboard goes down when the chat is left instead.
             .onDisappear {
-                Self.dismissKeyboard()
+                UIApplication.shared.dismissKeyboard()
                 followHook.follow = nil
             }
             .onAppear { followHook.follow = followLatest }
@@ -363,10 +363,6 @@ struct ChatScreen: View {
     /// the end of the chat at once, waiting to be read: that one isn't pinned (`TranscriptPin` skips steers).
     private func expectSentMessage() {
         if startsTurn { pin.expect(after: rows, at: clock()) }
-    }
-
-    private static func dismissKeyboard() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// The transcript's rhythm: 4 between steers clubbed together, 8 between rows of work, 12 under a prompt so it

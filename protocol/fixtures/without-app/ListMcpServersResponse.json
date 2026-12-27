@@ -1,0 +1,18 @@
+{
+  "servers": [
+    {
+      "name": "linear",
+      "origin": "https://mcp.linear.app",
+      "auth": "none",
+      "tools": null,
+      "updatedAt": "2026-11-16T09:30:00.000Z"
+    },
+    {
+      "name": "notes",
+      "origin": "http://localhost:3000",
+      "auth": "key",
+      "tools": 4,
+      "updatedAt": "2026-11-16T09:30:00.000Z"
+    }
+  ]
+}

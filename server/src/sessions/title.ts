@@ -1,11 +1,14 @@
 import { type ModelProvider, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
-import type { AssistantMessage, StreamOptions } from '@earendil-works/pi-ai';
+import type { StreamOptions } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
-import type { SessionStore } from '../core/session-store.ts';
 import type { Env } from '../env.ts';
+import { messageText } from '../harness/entries.ts';
+import type { Inputs } from '../harness/inputs.ts';
+import type { SessionStore } from '../harness/session-store.ts';
 import { logEvent } from '../lib/errors.ts';
+import { redactSecrets } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
 import { titlePrompt } from '../prompts/index.ts';
 import type { sessionModels } from './pi-models.ts';
@@ -38,8 +41,8 @@ const SCHEMA = {
 const Part = z.looseObject({}).optional();
 
 /**
- * Pi's request with the answer's format added: Pi has no option of its own for it, and each provider names it
- * differently, beside settings Pi made.
+ * pi-ai's request with the answer's format added: it has no option of its own for it, and each provider names it
+ * differently, beside settings pi-ai made.
  */
 const WITH_FORMAT = {
   anthropic: (payload) => {
@@ -64,7 +67,10 @@ const WITH_FORMAT = {
 export type TitleHost = {
   env: Env;
   store: SessionStore;
+  inputs: Inputs;
   models: ReturnType<typeof sessionModels>;
+  /** Every value the server knows that no title may hold. */
+  secrets: () => string[];
   /** The provider the session's active conversation runs on. */
   provider: ModelProvider;
   /** Tells open streams and the list about the new title. */
@@ -108,27 +114,24 @@ export function cleanTitle(answer: string): string | undefined {
   return (space > SESSION_TITLE_LIMIT / 2 ? cut.slice(0, space) : cut).replace(TRAILING, '') || undefined;
 }
 
-const answerText = (message: AssistantMessage) =>
-  message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
-
 /**
  * Asks the title model about the session's first user message while its title is still provisional, and stores the
  * answer the way a rename does unless a rename landed first. Never throws, never touches the run: any failure keeps
  * the provisional title, so the next user message tries again, and is logged as a fixed reason with no model text.
  */
 export async function writeTitle(host: TitleHost): Promise<void> {
-  const { store, models, provider } = host;
+  const { store, inputs, models, provider } = host;
   const fail = (reason: string) => logEvent('Session title not written', { reason, sessionId: store.id });
 
   try {
     const from = store.session()?.titleFrom;
 
     if (!from) return;
-    const message = store.message(from);
+    const message = inputs.find(from);
     const model = models.getModel(provider, TITLE_MODELS[provider]);
 
     if (!message || !model) return fail(message ? 'no_model' : 'no_message');
-    const base = store.repos().find((repo) => repo.base);
+    const { baseUrl } = store.repos();
 
     const answer = await models.completeSimple(
       model,
@@ -137,7 +140,7 @@ export async function writeTitle(host: TitleHost): Promise<void> {
         messages: [
           {
             role: 'user',
-            content: titleRequest(message.request.text, base && repoName(base.url)),
+            content: titleRequest(message.text, baseUrl === null ? undefined : repoName(baseUrl)),
             timestamp: Date.now(),
           },
         ],
@@ -151,7 +154,8 @@ export async function writeTitle(host: TitleHost): Promise<void> {
     );
 
     if (answer.stopReason !== 'stop') return fail(answer.stopReason);
-    const title = cleanTitle(TitleAnswer.parse(JSON.parse(answerText(answer))).title);
+    const written = TitleAnswer.parse(JSON.parse(messageText(answer.content))).title;
+    const title = cleanTitle(redactSecrets(written, host.secrets()));
 
     if (!title) return fail('unusable_answer');
 

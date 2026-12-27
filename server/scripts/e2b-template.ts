@@ -30,6 +30,11 @@ const template = Template({ fileContextPath: import.meta.dirname })
   .runCmd(
     "echo 'export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright' > /etc/profile.d/playwright.sh && . /etc/profile.d/playwright.sh && npx -y playwright@latest install --with-deps chromium && chown -R user:user /opt/playwright",
   )
+  // For the agent to check a page it changed. It finds Playwright's Chromium by itself. The VM is the boundary, so Chromium
+  // needs no sandbox of its own, which not every kernel lets an ordinary user start.
+  .runCmd(
+    "npm i -g agent-browser@0.45.1 && echo 'export AGENT_BROWSER_ARGS=--no-sandbox' > /etc/profile.d/agent-browser.sh",
+  )
   // E2B's image has no certificate at the path Postgres expects, so it won't start with SSL on (found live).
   .runCmd(
     `sed -i "s/^ssl = on/ssl = off/" /etc/postgresql/*/main/postgresql.conf; systemctl disable postgresql redis-server docker 2>/dev/null; true`,

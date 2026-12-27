@@ -144,8 +144,7 @@ nonisolated enum TranscriptSamples {
     ]
 
     static let compactionMarker = Entry(
-        id: "19", createdAt: darkStart.addingTimeInterval(590),
-        body: .native(.init(nativeKind: "pi.compaction", payload: .object(["summary": .string("Earlier work")]))))
+        id: "19", createdAt: darkStart.addingTimeInterval(590), body: .compaction)
 
     // MARK: Fix the flaky keep-alive test
 

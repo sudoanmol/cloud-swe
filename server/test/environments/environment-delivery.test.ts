@@ -136,3 +136,32 @@ test('environment variables reach agent commands', async (t) => {
     assert.match(result?.output ?? '', /SLOW=slow/);
   });
 });
+
+test('headers that fail while the home folder is still looked up fail that update only, and the next one applies both', async () => {
+  await using rig = await lifecycleRig();
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  await rig.api('/v1/environments/dev/variables/FOO', { value: 'one' }, 'PUT');
+  const { id, workspace } = await rig.create('dev');
+  // As after a restart: an older sync is stored, and nothing has looked up this sandbox's home folder yet.
+  const old = '0'.repeat(64);
+  rig.store(id).saveSandboxSync(JSON.stringify({ workspaceId: workspace.id, envFile: old, secrets: old }));
+
+  rig.setIntercept(async ({ path, search }) => {
+    if (path.endsWith('/headers')) return new Response('down', { status: 503 });
+
+    // Long enough for the headers to have failed, if they were already on their way.
+    if (path.endsWith('/info') && search === '?path=.') await setTimeout(200);
+
+    return undefined;
+  });
+
+  const read = () => rig.api(`/v1/sessions/${id}/files/search?query=note`);
+  const headers = () => rig.requests('POST', /\/headers$/).length;
+  assert.equal((await read()).status, 200, 'a failed update never fails the read');
+  assert.equal(headers(), 1);
+
+  rig.setIntercept(() => undefined);
+  assert.equal((await read()).status, 200);
+  assert.equal(headers(), 2);
+  assert.match(await sandboxFile(workspace.id, '.cloud-swe/env.json').then(String), /"FOO":"one"/);
+});

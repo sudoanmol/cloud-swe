@@ -5,9 +5,10 @@ import type { Session } from '@cloud-swe/protocol';
 
 import { attachmentsRoot } from '../images/attachments.ts';
 import { logFault, type Result } from '../lib/errors.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
 import { SessionController } from './controller.ts';
-import { type SessionDeps, sessionsRoot } from './session-host.ts';
+import type { SessionDeps } from './session-host.ts';
 
 export class Sessions {
   private readonly deps: SessionDeps;
@@ -36,18 +37,31 @@ export class Sessions {
     return this.exists(id) ? this.controller(id) : undefined;
   }
 
-  /** Sets up the session of a creation whose sandbox is ready. Repeating it finds the same session. */
+  /** Sets up the session of an admitted creation. Repeating it finds the same session. */
   initialize(creation: SessionCreation): Promise<Result<Session>> {
     return this.controller(creation.sessionId).initialize(creation);
+  }
+
+  /** Sets up a session's new sandbox, unless the session was deleted while it was being made. */
+  async prepareSandbox(creation: SessionCreation, sandbox: Sandbox): Promise<void> {
+    await this.get(creation.sessionId)?.prepareSandbox(creation, sandbox);
+  }
+
+  /** The session's first sandbox is ready, or could not be made: its clients see which. */
+  sandboxSettled(sessionId: string) {
+    this.controllers.get(sessionId)?.publish();
   }
 
   /** Called once, before the first request: clears what a stop cut short, and goes on with the work it left. */
   start() {
     this.removeLeftovers();
+    // First, so a tool call that goes on finds its sandbox being made.
+    this.deps.workspaces.recover();
 
     const unfinished = this.deps.db.sql
       .query<{ id: string }, []>(
         `SELECT id FROM sessions WHERE awake
+           OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
            OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)`,
       )
@@ -58,17 +72,10 @@ export class Sessions {
 
   /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
   private removeLeftovers() {
-    const { DATA_DIR } = this.deps.env;
+    const root = attachmentsRoot(this.deps.env.DATA_DIR);
+    mkdirSync(root, { recursive: true, mode: 0o700 });
 
-    for (const root of [sessionsRoot(DATA_DIR), attachmentsRoot(DATA_DIR)]) {
-      mkdirSync(root, { recursive: true, mode: 0o700 });
-
-      for (const name of readdirSync(root)) {
-        const [id = ''] = name.split('.');
-
-        if (!this.exists(id)) rmSync(join(root, name), { recursive: true, force: true });
-      }
-    }
+    for (const id of readdirSync(root)) if (!this.exists(id)) rmSync(join(root, id), { recursive: true, force: true });
   }
 
   /** Deletes every session archived longer ago than the retention. One that fails is tried again by the next sweep. */

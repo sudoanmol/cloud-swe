@@ -11,7 +11,7 @@ const TITLE_MODEL_ID = 'claude-haiku-5-5';
 
 const frame = (event: { type: string }) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 
-const messageStart = (model: string, inputTokens: number) => ({
+const messageStart = (model: string, inputTokens: number, cached = {}) => ({
   type: 'message_start',
   message: {
     id: 'msg_test',
@@ -21,7 +21,7 @@ const messageStart = (model: string, inputTokens: number) => ({
     content: [],
     stop_reason: null,
     stop_sequence: null,
-    usage: { input_tokens: inputTokens, output_tokens: 0 },
+    usage: { input_tokens: inputTokens, output_tokens: 0, ...cached },
   },
 });
 
@@ -54,6 +54,16 @@ export function modelAnswer(
       usage: { output_tokens: 5 },
     },
     { type: 'message_stop' },
+  ];
+
+  return new Response(events.map(frame).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+/** An answer that breaks off with an error after its prompt was read, partly from the cache, and is paid for. */
+export function brokenAnswer(model: string, message: string) {
+  const events = [
+    messageStart(model, 1000, { cache_read_input_tokens: 2000, cache_creation_input_tokens: 4000 }),
+    { type: 'error', error: { type: 'invalid_request_error', message } },
   ];
 
   return new Response(events.map(frame).join(''), { headers: { 'Content-Type': 'text/event-stream' } });

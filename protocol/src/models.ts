@@ -13,7 +13,7 @@ export const MODEL_IDS = {
 } as const satisfies Record<ModelProvider, readonly string[]>;
 
 /**
- * How hard the model thinks, in Pi's names (`xhigh` is "Extra high"). A model takes some of these, which GET /v1/models
+ * How hard the model thinks, in pi-ai's names (`xhigh` is "Extra high"). A model takes some of these, which GET /v1/models
  * lists; every model takes `low` to `high`. Several can't turn thinking off, so there is no `off`.
  */
 export const ThinkingEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);

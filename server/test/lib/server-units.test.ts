@@ -4,8 +4,8 @@ import test from 'node:test';
 import type { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { followUps, RECENT, requestsWorking } from '../../src/core/follow-ups.ts';
 import { sameRequest } from '../../src/db/state.ts';
+import { followUps, RECENT, requestsWorking } from '../../src/harness/follow-ups.ts';
 import { singleFlight } from '../../src/lib/concurrency.ts';
 import { failure, success } from '../../src/lib/errors.ts';
 import { deterministicUuid } from '../../src/lib/ids.ts';

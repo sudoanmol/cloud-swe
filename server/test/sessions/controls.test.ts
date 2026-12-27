@@ -6,7 +6,7 @@ import { CancelRunResponse } from '@cloud-swe/protocol';
 import { heldRig } from '../support/held-rig.ts';
 import { refusal } from '../support/rig.ts';
 
-test('native steering, FIFO follow-ups and run-targeted cancellation survive retries and restart', async () => {
+test('steering, FIFO follow-ups and run-targeted cancellation survive retries and restart', async () => {
   await using held = await heldRig();
   const { rig, calls, sessionId, call, getSession, send, cancel } = await held.open();
 
@@ -55,7 +55,7 @@ test('native steering, FIFO follow-ups and run-targeted cancellation survive ret
   assert.ok(secondCall.body.includes('steer at the next boundary'));
   assert.ok(secondCall.body.includes('second steer at the same boundary'), 'all steers enter at one boundary');
   assert.ok(secondCall.body.includes('follow-up one'));
-  assert.equal(secondCall.body.includes('follow-up two'), false, 'one follow-up per native final boundary');
+  assert.equal(secondCall.body.includes('follow-up two'), false, 'one follow-up per final answer');
   assert.equal(secondCall.body.includes('withdraw this queued input'), false);
   secondCall.finish();
   await call(2);
@@ -73,7 +73,7 @@ test('native steering, FIFO follow-ups and run-targeted cancellation survive ret
     },
   ]);
   assert.equal((await getSession()).run.kind, 'cancelled');
-  assert.deepEqual((await getSession()).pending, [], 'native active cancellation withdraws its follow-ups too');
+  assert.deepEqual((await getSession()).pending, [], 'cancelling the active run withdraws its follow-ups too');
   (await call(2)).finish();
 
   const successor = await send('successor input');

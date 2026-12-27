@@ -4,7 +4,6 @@
   "kind": "tool",
   "toolCallId": "toolu_01",
   "parentToolCallId": null,
-  "taskId": "7",
   "name": "bash",
   "arguments": {
     "command": "pnpm test"

@@ -32,7 +32,7 @@ nonisolated struct SessionModel: Hashable, Sendable, Decodable {
     let effort: Open<ThinkingEffort>
 }
 
-/// Pi's compaction running now. The app says only that there is one, so it reads none of its fields.
+/// The compaction running now. The app says only that there is one, so it reads none of its fields.
 nonisolated struct CompactionState: Hashable, Sendable, Decodable {}
 
 /// The newest compaction failure. The app says it in its own words, so it reads none of its fields.
@@ -64,7 +64,7 @@ nonisolated struct Repo: Hashable, Sendable, Decodable, Identifiable {
     var id: String { path }
 }
 
-/// Pi's tokens and cost summed over every conversation. Cost is US dollars at the catalog price: an estimate.
+/// Tokens and cost summed over every conversation. Cost is US dollars at the catalog price: an estimate.
 nonisolated struct SessionUsage: Hashable, Sendable, Decodable {
     struct Cost: Hashable, Sendable, Decodable {
         let input: Double

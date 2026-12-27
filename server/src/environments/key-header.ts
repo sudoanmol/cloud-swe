@@ -9,11 +9,12 @@ export const HeaderName = z
 /**
  * A header an agent may have a key put in: one made for keys, by its name. Others are refused because many servers send
  * them back (`Origin`, `X-Request-Id`, `Idempotency-Key`) or store them with an upload (`x-amz-meta-key`), which would
- * show the key to the agent.
+ * show the key to the agent. One for a proxy is not for the server that the user allowed.
  */
 export const KeyHeaderName = HeaderName.refine(
   (name) =>
-    /auth|key|token|secret|password|credential/i.test(name) && !/idempotency|websocket|-(meta|info)-/i.test(name),
+    /auth|key|token|secret|password|credential/i.test(name) &&
+    !/^proxy-|idempotency|websocket|-(meta|info)-/i.test(name),
   'Use a header made for keys, such as Authorization or X-Api-Key',
 );
 

@@ -9,8 +9,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     /// The SF Symbol.
     let icon: String
     let verb: String
-    /// The verb while the call runs: "Running" for "Ran", "Reading" for "Read".
-    let activeVerb: String
+    /// The verb until the call is done: "Running" for "Ran", or "Waiting to run" while the sandbox is starting.
+    private(set) var activeVerb: String
     /// The path, command, pattern, address or search query the call acted on.
     let target: String?
     /// The target is code (a path, command, pattern or address), drawn in the code font. A web search's query is
@@ -20,7 +20,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     private(set) var removed: Int?
     private(set) var failed = false
 
-    init?(_ tool: ToolActivity) {
+    /// - Parameter sandboxIsStarting: a call that works in the sandbox can't have begun yet, so it says it waits.
+    init?(_ tool: ToolActivity, sandboxIsStarting: Bool = false) {
         let path = tool.argument("path")
         switch tool.name {
         case "todo", "ask_user_question":
@@ -60,6 +61,17 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.webRead, "globe", "Read", "Reading", tool.firstURL)
         case "codemode":
             self.init(.script, "curlybraces", "Ran a script", "Running a script")
+        case "skill":
+            self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
+        case "mcp_search":
+            self.init(
+                .other, "powerplug", "Searched the MCP tools for", "Searching the MCP tools for",
+                tool.argument("query"), isTargetCode: false)
+        case "mcp_call":
+            let called = [tool.argument("server"), tool.argument("tool")].compactMap(\.self).joined(separator: " ")
+            self.init(
+                .other, "powerplug", "Used", "Using", called.isEmpty ? "an MCP tool" : called,
+                isTargetCode: !called.isEmpty)
         case "git":
             self.init(.other, "arrow.triangle.branch", "Used Git", "Using Git")
         case "environment", "set_environment_variable", "request_network_secret":
@@ -68,6 +80,25 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.other, "wrench.and.screwdriver", "Used \(tool.name)", "Using \(tool.name)")
         }
         if case .failed = tool.outcome { failed = true }
+        if sandboxIsStarting, case .running(output: nil) = tool.outcome, let work = Self.sandboxWork(of: tool.name) {
+            activeVerb = "Waiting to \(work)"
+        }
+    }
+
+    /// What a tool does in the sandbox. Nil for one that runs without it, such as a web search.
+    private static func sandboxWork(of tool: String) -> String? {
+        switch tool {
+        case "bash": "run"
+        case "bash_background": "start"
+        case "read": "read"
+        case "edit": "edit"
+        case "write": "write"
+        case "grep": "search for"
+        case "find": "look for"
+        case "ls": "list"
+        case "git_clone": "use git_clone"
+        default: nil
+        }
     }
 
     private init(
@@ -107,7 +138,7 @@ nonisolated fileprivate extension ToolActivity {
         argument("command").map { String($0.prefix { !$0.isNewline }) }
     }
 
-    /// Lines added and removed in an edit, from the unified patch Pi's `edit` tool puts in its details.
+    /// Lines added and removed in an edit, from the unified patch the `edit` tool puts in its details.
     var patchCounts: (added: Int?, removed: Int?) {
         guard case .object(let fields) = details, case .string(let patch) = fields["patch"] else { return (nil, nil) }
         let lines = patch.split(separator: "\n").filter { !$0.hasPrefix("+++") && !$0.hasPrefix("---") }

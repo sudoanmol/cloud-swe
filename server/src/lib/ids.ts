@@ -19,3 +19,10 @@ export function deterministicUuid(name: string): string {
 
   return `${joined.slice(0, 8)}-${joined.slice(8, 12)}-${joined.slice(12, 16)}-${joined.slice(16, 20)}-${joined.slice(20)}`;
 }
+
+/** The database row an ID from a client names, or undefined for one that can't name any. */
+export function rowId(text: string): number | undefined {
+  const id = Number(text);
+
+  return Number.isSafeInteger(id) && id > 0 && String(id) === text ? id : undefined;
+}

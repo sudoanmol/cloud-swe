@@ -41,11 +41,8 @@ const AUTHORIZATION = /\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{12,}/gi;
 const spellings = (value: string) =>
   new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value.toWellFormed())]);
 
-/**
- * `text` with `[redacted]` in place of whatever looks like a secret: the `known` values, keys of well-known formats, and
- * the value after a word such as `password=`. It would rather take out too much than too little.
- */
-export function redactSecrets(text: string, known: Iterable<string> = []): string {
+/** `text` with `[redacted]` in place of the `known` values, however they are written. */
+export function redactKnown(text: string, known: Iterable<string>): string {
   // Longest first, so a value that starts with another leaves no tail behind.
   const values = [...known]
     .map((value) => value.trim())
@@ -55,6 +52,16 @@ export function redactSecrets(text: string, known: Iterable<string> = []): strin
 
   let clean = text;
   for (const value of values) clean = clean.replaceAll(value, REDACTED);
+
+  return clean;
+}
+
+/**
+ * `text` with `[redacted]` in place of whatever looks like a secret: the `known` values, keys of well-known formats, and
+ * the value after a word such as `password=`. It would rather take out too much than too little.
+ */
+export function redactSecrets(text: string, known: Iterable<string> = []): string {
+  let clean = redactKnown(text, known);
   for (const format of FORMATS) clean = clean.replace(format, REDACTED);
 
   return [IN_URL, AUTHORIZATION, LABELLED].reduce((left, pattern) => left.replace(pattern, `$1${REDACTED}`), clean);

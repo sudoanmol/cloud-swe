@@ -1,11 +1,14 @@
+import { setTimeout } from 'node:timers/promises';
+
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { model } from './rig.ts';
+import { type Call, model } from './rig.ts';
 import { answerFetch, DOCKER, realFetch, start } from './server.ts';
 
 const { COMMAND = '', DATA_DIR = '', KILL_AT, MASTER_KEY = '' } = process.env;
 
 const die = () => process.kill(process.pid, 'SIGKILL');
+const answered = Promise.withResolvers<void>();
 
 answerFetch(async (request) => {
   const { hostname, pathname } = new URL(request.url);
@@ -17,9 +20,24 @@ answerFetch(async (request) => {
     const titled = titledMessage(body);
 
     if (titled !== undefined) return titleAnswer(titled);
-    const call = { id: 'only-call', name: 'bash', arguments: { command: COMMAND } };
 
-    return modelAnswer(model.id, toolResults(body).length > 0 ? [] : [call]);
+    // Reading changes nothing, so a read cut short simply runs again.
+    const calls: Call[] = [
+      { id: 'only-command', name: 'bash', arguments: { command: COMMAND } },
+      { id: 'only-read', name: 'read', arguments: { path: '/etc/hostname' } },
+    ];
+
+    answered.resolve();
+
+    return modelAnswer(model.id, toolResults(body).length > 0 ? [] : calls);
+  }
+
+  // The provider makes the sandbox, and the server dies without hearing so, with the command waiting for it.
+  if (KILL_AT === 'making' && request.method === 'PUT' && /^\/workspaces\/[^/]+$/.test(pathname)) {
+    await realFetch(request);
+    await answered.promise;
+    await setTimeout(500);
+    die();
   }
 
   const command = pathname.endsWith('/commands');
@@ -37,6 +55,7 @@ const { server } = start(DATA_DIR, {
   MASTER_KEY,
   ANTHROPIC_API_KEY: 'fake-key',
   COMMAND_SILENCE_MS: '2500',
+  SANDBOX_LANDING_MS: '500',
 });
 
 console.log(server.url.href);

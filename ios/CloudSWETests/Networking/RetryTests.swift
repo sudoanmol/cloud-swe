@@ -7,7 +7,6 @@ import Testing
 struct RetryTests {
     @Test(arguments: [
         ServiceError.noAnswer,
-        .api(code: .known(.messageUnconfirmed), message: "", status: 503),
         .api(code: .known(.cancelUnconfirmed), message: "", status: 503),
         .api(code: .known(.sandboxCreationUnconfirmed), message: "", status: 503),
         .badAnswer(status: 502),

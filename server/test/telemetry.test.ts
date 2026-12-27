@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { readEnv } from '../src/env.ts';
 import { putEnvironment, setNetworkSecret, setVariable } from '../src/environments/environments.ts';
-import { imageRef } from '../src/images/image-refs.ts';
+import { imageRef } from '../src/harness/entries.ts';
 import { redactForTrace, startTelemetry, stopTelemetry } from '../src/telemetry.ts';
 import { realPng, upload } from './support/images.ts';
 import { lifecycleRig } from './support/lifecycle-rig.ts';
-import { modelAnswer, providerError } from './support/model-answer.ts';
+import { brokenAnswer, modelAnswer } from './support/model-answer.ts';
 import { call, model, runEnded, waitFor } from './support/rig.ts';
 import { settings } from './support/server.ts';
 
@@ -39,6 +40,14 @@ const Export = z.object({
       ),
     }),
   ),
+});
+
+const Costs = z.object({
+  input: z.number(),
+  output: z.number(),
+  cache_read_input_tokens: z.number(),
+  cache_creation_input_tokens: z.number(),
+  total: z.number(),
 });
 
 type Attribute = string | number | string[] | undefined;
@@ -104,6 +113,7 @@ const PROVIDER_DETAIL = 'planted-provider-detail';
 test('a run is one trace of its wake, model requests and tools, with no secret or image in it', async () => {
   await using collected = collector();
   const picture = realPng(24, 24);
+  let cost: Session['usage']['cost'] | undefined;
 
   {
     await using _ = tracing(collected.url, { EVAL_TASK_ID: 'task-7', EVAL_VARIANT: 'idea-1' });
@@ -120,15 +130,16 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
     const print = `echo '${JSON.stringify([MODEL_KEY, VARIABLE, NETWORK])}'; printf '${picture.toString('base64')}'`;
 
     const answers = [
-      () => modelAnswer(model.id, [rig.bash(print), call('codemode', { code: `await tools.read({ path: 'none' })` })]),
+      () => modelAnswer(model.id, [rig.bash(print), call('read', { path: 'none' })]),
       () => modelAnswer(model.id, [call('set_environment_variable', { name: 'NEW', value: NEW_VARIABLE })]),
-      () => providerError(400, 'invalid_request_error', PROVIDER_DETAIL),
+      () => brokenAnswer(model.id, PROVIDER_DETAIL),
     ];
 
     rig.setAnswer(() => answers.shift()?.() ?? modelAnswer(model.id));
     await rig.accepted(await rig.submit(id, { text: `Use ${VARIABLE}`, attachments: [image] }));
-    const { run } = await waitFor(() => rig.session(id), runEnded);
-    assert.equal(run.kind, 'failed', 'the provider refused the second request');
+    const { run, usage } = await waitFor(() => rig.session(id), runEnded);
+    assert.equal(run.kind, 'failed', 'the last answer broke off');
+    ({ cost } = usage);
   }
 
   const spans = collected.spans();
@@ -144,17 +155,32 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
   assert.equal(first?.attributes['gen_ai.request.model'], model.id);
   assert.equal(first?.attributes['gen_ai.usage.output_tokens'], 5);
   assert.equal(typeof first?.attributes['cloud_swe.ttft_ms'], 'number');
-  assert.ok(last?.status.message, 'a refused request is marked as failed');
+  assert.ok(last?.status.message, 'an answer that broke off is marked as failed');
+
+  // The chat's own cost, which the app shows, also of the answer that broke off.
+  const costs = chats.map(({ attributes }) =>
+    Costs.parse(JSON.parse(String(attributes['langfuse.observation.cost_details']))),
+  );
+  const traced = (kind: keyof z.infer<typeof Costs>) => costs.reduce((sum, one) => sum + one[kind], 0).toFixed(9);
+  assert.ok(cost && costs.every(({ total }) => total > 0));
+  assert.deepEqual(
+    [
+      traced('input'),
+      traced('output'),
+      traced('cache_read_input_tokens'),
+      traced('cache_creation_input_tokens'),
+      traced('total'),
+    ],
+    [cost.input, cost.output, cost.cacheRead, cost.cacheWrite, cost.total].map((one) => one.toFixed(9)),
+  );
 
   assert.equal(named('tool.bash')[0]?.parentSpanId, run.spanId);
-  const [script] = named('tool.codemode');
-  assert.ok(script);
-  assert.equal(named('tool.read')[0]?.parentSpanId, script.spanId, 'a nested call is under its script');
+  assert.equal(named('tool.read')[0]?.parentSpanId, run.spanId);
   assert.ok(spans.some(({ name, attributes }) => name === 'sandbox.wake' && attributes['cloud_swe.wake'] === 'create'));
 
   assert.equal(run.attributes['cloud_swe.turns'], 2);
   assert.equal(run.attributes['cloud_swe.variant'], 'idea-1');
-  assert.deepEqual(run.attributes['langfuse.trace.tags'], ['pi-durable', 'anthropic', model.id, 'task-7']);
+  assert.deepEqual(run.attributes['langfuse.trace.tags'], ['anthropic', model.id, 'task-7']);
 
   // The planted values were in what the spans show, and only they are gone.
   assert.equal(run.attributes['langfuse.observation.input'], 'Use [redacted]');

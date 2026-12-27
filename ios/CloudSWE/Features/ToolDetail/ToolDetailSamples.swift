@@ -34,7 +34,7 @@ nonisolated struct ToolDetailSample {
     }
 }
 
-/// One step of each kind, shaped like what the server sends: Pi's `read`/`edit`/`write` arguments and details, the web
+/// One step of each kind, shaped like what the server sends: the `read`/`edit`/`write` arguments and details, the web
 /// tools' structured output, code mode's `code` and nested calls, and the Git and environment tools' arguments and
 /// replies.
 nonisolated enum ToolDetailSamples {
@@ -202,7 +202,7 @@ nonisolated enum ToolDetailSamples {
         newlines.
         """
 
-    /// Pi's `edit` patch: `createTwoFilesPatch` with file headers only and four lines of context.
+    /// The `edit` tool's patch: `createTwoFilesPatch` with file headers only and four lines of context.
     static let proxyPatch = [
         "--- server/src/git/proxy.ts",
         "+++ server/src/git/proxy.ts",

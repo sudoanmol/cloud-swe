@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, SessionEvent, Snapshot } from '@cloud-swe/protocol';
-import type { EntryRecord } from '@earendil-works/pi-durable';
 
+import { callKey, type Entry as StoredEntry } from '../../src/harness/entries.ts';
 import { resumed, type Sent, step } from '../../src/sessions/events.ts';
 import type { ConversationState } from '../../src/sessions/transcript.ts';
 
@@ -14,39 +14,40 @@ const session = Session.parse(
 
 const live = LiveState.parse({ message: null, tools: [], toolsTruncated: false });
 
-// SAFETY: Pi's IDs are numbers branded by kind; the stream reads only these fields of a record.
-const record = (id: number, fields: { head?: number; byTaskId?: number } = {}): EntryRecord => ({
-  id: id as EntryRecord['id'],
-  conversationId: 1 as EntryRecord['conversationId'],
-  kind: 'test',
-  head: fields.head as EntryRecord['head'],
-  byTaskId: fields.byTaskId as EntryRecord['byTaskId'],
+const note = (id: number): StoredEntry => ({
+  id,
+  createdAt: session.createdAt,
+  kind: 'notice',
+  notice: { text: 'test', source: 'test' },
 });
 
-/** A frame over these records, whose projection carries each record's outcome version in its payload. */
-function state(records: EntryRecord[], remote: Record<number, string> = {}, current = live): ConversationState {
-  const project = (chosen: readonly EntryRecord[]) =>
-    chosen.map((each) =>
-      Entry.parse({
-        id: String(each.id),
-        createdAt: session.createdAt,
-        kind: 'native',
-        nativeKind: 'test',
-        payload: { remote: remote[Number(each.byTaskId)] ?? null },
-      }),
-    );
+/** The result of the call `callId`, made by entry 1. */
+const result = (id: number, callId: string): StoredEntry => ({
+  id,
+  createdAt: session.createdAt,
+  kind: 'tool_result',
+  call: { entryId: 1, callId },
+  result: { toolName: 'bash', content: [], isError: false, diagnostics: [] },
+});
+
+/** A frame over these entries. `remote` holds the calls whose command can't be accounted for. */
+function state(entries: StoredEntry[], remote: Record<string, string> = {}, current = live): ConversationState {
+  const project = (chosen: readonly StoredEntry[]) =>
+    chosen.map(({ id, createdAt }) => Entry.parse({ id: String(id), createdAt, kind: 'notice' }));
 
   return {
-    records,
+    entries,
     session,
     live: current,
-    remote: new Map(Object.entries(remote).map(([task, outcome]) => [Number(task), outcome])),
+    remote: new Map(
+      Object.entries(remote).map(([callId, outcome]) => [callKey({ entryId: 1, callId }), outcome] as const),
+    ),
     project,
     snapshot: () =>
       Snapshot.parse({
         conversationId: '1',
         session,
-        history: { entries: project(records.slice(-HISTORY_PAGE_LIMIT)), nextCursor: null },
+        history: { entries: project(entries.slice(-HISTORY_PAGE_LIMIT)), nextCursor: null },
         live: current,
       }),
   };
@@ -68,7 +69,7 @@ function events(frame: string) {
     });
 }
 
-const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => record(from + index));
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => note(from + index));
 
 const kinds = (frame: string) => events(frame).map(({ event }) => event.kind);
 
@@ -124,25 +125,25 @@ test('an empty conversation sends an empty id, and entries after it start with n
   assert.equal(entries?.event.kind === 'entries' && entries.event.after, null);
 });
 
-test('a compaction or reset marker is an append like any entry, and more than a page of new entries resets', () => {
+test('IDs may skip, and more than a page of new entries resets', () => {
   const start = step(undefined, state(range(1, 5)), true);
 
-  // Pi writes the marker after the entries it keeps, and the view leaves everything before it in place.
-  const marked = [...range(1, 5), record(9, { head: 4 })];
-  const compacted = step(start.sent, state(marked), false);
-  const [entries] = events(compacted.frame);
+  // Another chat's entries have the IDs between.
+  const skipped = [...range(1, 5), note(9)];
+  const next = step(start.sent, state(skipped), false);
+  const [entries] = events(next.frame);
   assert.deepEqual(entries?.event.kind === 'entries' && entries.event.entries.map((entry) => entry.id), ['9']);
   assert.equal(entries?.id, '9');
-  assert.deepEqual(kinds(step(compacted.sent, state([...marked, record(10)]), false).frame), ['entries']);
+  assert.deepEqual(kinds(step(next.sent, state([...skipped, note(10)]), false).frame), ['entries']);
 
   // More than one entries event can carry.
   assert.deepEqual(kinds(step(start.sent, state(range(1, 6 + HISTORY_PAGE_LIMIT)), false).frame), ['snapshot']);
 });
 
 test('a committed entry whose remote outcome changed is sent again, only if the client holds it', () => {
-  const records = [...range(1, 2), record(3, { byTaskId: 7 }), record(4), record(5, { byTaskId: 8 })];
-  const start = step(undefined, state(records, { 7: 'uncertain' }), true);
-  const resolved = step(start.sent, state(records, {}), false);
+  const held = [...range(1, 2), result(3, 'a'), note(4), result(5, 'b')];
+  const start = step(undefined, state(held, { a: 'uncertain' }), true);
+  const resolved = step(start.sent, state(held, {}), false);
   const [entries] = events(resolved.frame);
   assert.equal(entries?.event.kind, 'entries');
 
@@ -157,14 +158,14 @@ test('a committed entry whose remote outcome changed is sent again, only if the 
   assert.equal(entries?.id, '5');
   // A change to an entry not yet sent goes out with it as new; one older than the client's tail is history's.
   const old: Sent = { ...resolved.sent, floor: 4 };
-  assert.equal(step(old, state(records, { 7: 'uncertain again' }), false).frame, '');
+  assert.equal(step(old, state(held, { a: 'uncertain again' }), false).frame, '');
 });
 
 test('a resumed client gets session, the entries after its cursor, and live, or a snapshot', () => {
-  const records = range(1, 10);
-  assert.deepEqual(kinds(step(resumed(state(records), 7), state(records), true).frame), ['session', 'entries', 'live']);
-  assert.deepEqual(kinds(step(resumed(state(records), 10), state(records), true).frame), ['session', 'live']);
-  assert.deepEqual(kinds(step(resumed(state(records), 11), state(records), true).frame), ['snapshot']);
+  const held = range(1, 10);
+  assert.deepEqual(kinds(step(resumed(state(held), 7), state(held), true).frame), ['session', 'entries', 'live']);
+  assert.deepEqual(kinds(step(resumed(state(held), 10), state(held), true).frame), ['session', 'live']);
+  assert.deepEqual(kinds(step(resumed(state(held), 11), state(held), true).frame), ['snapshot']);
 
   const long = range(1, 1 + HISTORY_PAGE_LIMIT);
   assert.deepEqual(kinds(step(resumed(state(long), 1), state(long), true).frame), ['session', 'entries', 'live']);

@@ -11,7 +11,7 @@ struct FixtureDecodingTests {
     static let unread: Set<String> = [
         "acceptedAt", "action", "activeForm", "blockedBy", "committedAt", "contextWindow", "decidedAt",
         "defaultBranch", "oldPath", "outputBytes", "parentToolCallId", "pushedAt", "sessionId", "skippedBytes",
-        "taskId", "toolsTruncated", "updatedBy",
+        "toolsTruncated", "updatedBy",
     ]
 
     /// File name, without `.json`, to the type it decodes as. A fixture missing from here fails `everyFixtureHasAType`.
@@ -33,8 +33,9 @@ struct FixtureDecodingTests {
         "ContentBlock.tool_call": ContentBlock.self,
         "CreateSessionResponse": CreateSessionResponse.self,
         "DirectoryListing": DirectoryListing.self,
+        "Entry.compaction": Entry.self,
         "Entry.message": Entry.self,
-        "Entry.native": Entry.self,
+        "Entry.notice": Entry.self,
         "Entry.tool": Entry.self,
         "EnvironmentView": EnvironmentView.self,
         "FileContent.binary": FileContent.self,

@@ -251,9 +251,9 @@ struct ComposerSendTests {
         #expect(rig.sent.first?.mode == .steer)
     }
 
-    @Test func aMessageWhoseAdmissionIsSettlingMakesTheNextOneSteer() {
+    @Test func aChatCheckingWhatACommandDidIsBusy() {
         let settling = SampleState.darkModeChat.changing {
-            $0.run = .uncertain(.init(runId: "run-u", operationId: .random(), reason: "unconfirmed"))
+            $0.run = .uncertain(.init(runId: "run-u", operationId: .random(), reason: "The sandbox stopped answering."))
         }
         let context = ComposerContext(session: settling)
         #expect(context.activeRun == nil)

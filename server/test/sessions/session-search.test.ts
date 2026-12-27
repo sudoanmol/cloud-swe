@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { SEARCH_LIMITS, SearchSessionsResponse } from '@cloud-swe/protocol/search';
 
-import type { Position } from '../../src/sessions/list.ts';
+import { allSummaries, type Position } from '../../src/sessions/list.ts';
 import { searchSessions } from '../../src/sessions/search.ts';
 import { memoryDb } from '../support/fakes.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
@@ -11,11 +11,14 @@ import { modelAnswer } from '../support/model-answer.ts';
 import { model, refusal, userMessage, waitFor } from '../support/rig.ts';
 import { writeRow } from '../support/stored-rows.ts';
 
+// Nothing here knows a secret of the account's.
+const credentials = { secrets: () => [] };
+
 /** Where `query` matches the only session of a database, or undefined when it doesn't. */
 function matchOf(row: Parameters<typeof writeRow>[2], query: string) {
   const db = memoryDb();
   writeRow(db, 1, row);
-  const [found] = searchSessions(db, query, undefined, 10).results;
+  const [found] = searchSessions({ db, credentials }, query, undefined, 10).results;
   db.close();
 
   return found?.match;
@@ -84,6 +87,18 @@ test('a snippet starts near the word, with an ellipsis at each cut, never throug
   });
 });
 
+test('a secret the server knows is not shown, even one it learned after the message or the title was saved', () => {
+  const db = memoryDb();
+  writeRow(db, 1, { title: 'Use planted-late-value', messages: ['The key is planted-late-value, keep it'] });
+  const known = { secrets: () => ['planted-late-value'] };
+  assert.ok(allSummaries(db)[0]?.preview?.includes('planted-late-value'), 'the row holds it');
+  const [found] = searchSessions({ db, credentials: known }, 'keep', undefined, 10).results;
+  assert.deepEqual(found?.match, { field: 'preview', snippet: 'The key is [redacted], keep it' });
+  assert.equal(found?.session.title, 'Use [redacted]');
+  assert.equal(found?.session.preview, 'The key is [redacted], keep it');
+  db.close();
+});
+
 test('pages run newest first across both lists, ties by ID, and each row appears once', () => {
   const db = memoryDb();
   writeRow(db, 1, { title: 'deploy one' });
@@ -96,13 +111,13 @@ test('pages run newest first across both lists, ties by ID, and each row appears
   let after: Position | undefined;
 
   do {
-    const page = searchSessions(db, 'deploy', after, 1);
+    const page = searchSessions({ db, credentials }, 'deploy', after, 1);
     seen.push(...page.results.map(({ session }) => session.title ?? ''));
     after = page.next;
   } while (after);
 
   assert.deepEqual(seen, ['deploy three', 'deploy tie', 'deploy two', 'deploy one']);
-  assert.equal(searchSessions(db, 'deploy', undefined, 10).next, undefined);
+  assert.equal(searchSessions({ db, credentials }, 'deploy', undefined, 10).next, undefined);
   db.close();
 });
 

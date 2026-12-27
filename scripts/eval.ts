@@ -5,14 +5,14 @@ import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { loadavg } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { MODEL_IDS, ModelChoice, ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { SETTINGS } from '../server/src/env.ts';
-import { failureMessage } from '../server/src/sessions/failures.ts';
+import { failureMessage } from '../server/src/harness/failures.ts';
 import { type Chat, createChat, freePort, runChat, startServer } from './eval/chat.ts';
 import {
   askDouble,
@@ -35,7 +35,7 @@ const USAGE = `bun scripts/eval.ts <command>
   oracle <task …|chosen>        each task's own solution instead of a model: must score 1
   isolation <host:port …>       proves a task can't reach these, nor this machine (Linux)
   run <task …|chosen>           a model through the server; needs --max-cost-usd and the provider's key
-  report <results.jsonl …>      the table, one column per tag, variant, model and commit
+  report <results.jsonl …>      the table, one column per variant, model and commit
   clean                         removes what runs left, images too, and lists the rest`;
 
 const { values: flags, positionals } = parseArgs({
@@ -44,7 +44,6 @@ const { values: flags, positionals } = parseArgs({
     model: { type: 'string', default: 'claude-sonnet-5-6' },
     effort: { type: 'string' },
     repeat: { type: 'string', default: '1' },
-    'harness-tag': { type: 'string', default: 'pi-durable' },
     variant: { type: 'string', default: 'default' },
     // Seconds; the task's own limit without it.
     timeout: { type: 'string' },
@@ -214,7 +213,7 @@ async function oracle() {
 const message = (box: Box, instruction: string) => `${instruction.trim()}
 
 ---
-About this machine: the task is in ${box.workdir}. ${box.shared} is the same folder, and the only name of it your file tools (read, write, edit) accept, also as \`${basename(box.shared)}/…\`; commands can use either. You are root and can reach the internet. There is no repository to clone or push. Nobody can answer questions, so decide for yourself and finish the task. When you are done it is checked in this machine as you leave it: keep any service it asks for running.`;
+About this machine: the task is in ${box.workdir}. You are root and can reach the internet. There is no repository to clone or push. Nobody can answer questions, so decide for yourself and finish the task. When you are done it is checked in this machine as you leave it: keep any service it asks for running.`;
 
 const NAME_VALUE = /^([A-Z][A-Z0-9_]*)=(.*)$/s;
 
@@ -222,7 +221,6 @@ const RunFlags = z.object({
   repeat: z.coerce.number().int().positive(),
   timeout: z.coerce.number().positive().optional(),
   'max-cost-usd': z.coerce.number({ error: '--max-cost-usd is required' }).positive(),
-  'harness-tag': z.string().min(1),
   variant: z.string().min(1),
 });
 
@@ -259,7 +257,6 @@ function runSettings() {
   const env = {
     ...Object.fromEntries([...tracing, ...experiment]),
     [KEY[provider]]: key,
-    OTEL_HARNESS_TAG: checked.data['harness-tag'],
     EVAL_VARIANT: checked.data.variant,
   };
 
@@ -328,7 +325,6 @@ async function runTask(task: Task, repeat: number, settings: Settings, commit: s
     model: settings.model.id,
     effort: chat?.session.model.effort ?? settings.model.effort ?? 'high',
     commit,
-    tag: settings['harness-tag'],
     variant: settings.variant,
     settings: flags['server-env'],
     reward: tests.reward,

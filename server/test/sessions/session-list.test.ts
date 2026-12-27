@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import test from 'node:test';
 
 import { type Session, type SessionSummary } from '@cloud-swe/protocol';
@@ -122,9 +120,9 @@ test('the list follows each session by its own writes, newest activity first, an
       order,
     );
 
-    // Paging walks every row once, in order, and opens no session: a restarted server with no Pi files lists the same.
+    // Paging walks every row once, in order, and a restarted server lists the same.
     const rows = await list();
-    await rig.restart(() => rm(join(rig.dataDir, 'sessions'), { recursive: true }));
+    await rig.restart();
     assert.deepEqual(await list(), rows);
     const pages: string[] = [];
     let cursor: string | null = null;
@@ -230,5 +228,6 @@ test('session routes need sign-in, keep the body limit, and an unknown session s
     );
   }
 
-  assert.deepEqual(await readdir(join(server.dataDir, 'sessions')), [], 'no Pi file was made for it');
+  for (const table of ['sessions', 'conversations', 'inputs'])
+    assert.equal(server.services().db.sql.query(`SELECT 1 FROM ${table}`).get(), null, `no row in ${table}`);
 });

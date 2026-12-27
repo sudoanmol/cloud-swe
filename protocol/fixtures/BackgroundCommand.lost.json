@@ -6,6 +6,6 @@
   "startedAt": "2026-11-16T09:30:00.000Z",
   "checkedAt": "2026-11-16T09:31:00.000Z",
   "state": "lost",
-  "reason": "The sandbox was deleted, which ended this command; it was not restarted",
+  "reason": "The sandbox was deleted, which ended this command; it may have partially run and was not retried",
   "endedAt": "2026-11-16T09:31:00.000Z"
 }

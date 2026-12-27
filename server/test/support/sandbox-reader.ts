@@ -58,7 +58,7 @@ export async function commandProgress(
   return text === undefined ? undefined : ShellProgress.parse(JSON.parse(text));
 }
 
-/** Runs a script in the session's sandbox (outside any Pi tool) and returns its output and exit code. */
+/** Runs a script in the session's sandbox (outside any tool) and returns its output and exit code. */
 export async function sandboxRun(workspaceId: string, script: string, timeoutMs = 30_000) {
   const name = crypto.randomUUID();
   const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.rc`;

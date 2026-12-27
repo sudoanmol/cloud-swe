@@ -4,43 +4,43 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { HistoryResponse, Snapshot } from '@cloud-swe/protocol';
+import { HistoryResponse } from '@cloud-swe/protocol';
 import type { ImageContent, Message } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { imageRef } from '../../src/harness/entries.ts';
 import { Attachments } from '../../src/images/attachments.ts';
-import { imageStore } from '../../src/images/capture.ts';
-import { imageRef, toolImages, withImages } from '../../src/images/image-refs.ts';
+import { keepImages } from '../../src/images/capture.ts';
+import { toolImages, withImages } from '../../src/images/image-refs.ts';
 import { withheldNote } from '../../src/images/image-size.ts';
-import { memoryDb } from '../support/fakes.ts';
+import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { type Call, printed, storedText, waitFor } from '../support/rig.ts';
+import { type Call, printed, storedText } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 
 const BLACK = [0, 0, 0] as const;
 
-test('a result lists its attachment images in order, once each, and loses image data', () => {
+test('a result lists its attachment images in order, once each', () => {
   const first = '0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c';
   const second = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
-  const shot = (data: string, mimeType = 'image/png') => ({ type: 'image', data, mimeType });
+  const shot = (data: string, mimeType = 'image/png') => ({ type: 'image' as const, data, mimeType });
 
   const shown = toolImages({
-    content: [{ type: 'text', text: 'see' }, shot(imageRef(first)), shot('AAAA')],
-    details: { calls: [{ result: shot(imageRef(second), 'image/gif') }] },
-    structuredOutput: [shot(imageRef(first)), shot(imageRef('not-an-id'))],
+    content: [
+      { type: 'text', text: 'see' },
+      shot(imageRef(first)),
+      shot('AAAA'),
+      shot(imageRef(second), 'image/gif'),
+      shot(imageRef(first)),
+      shot(imageRef('not-an-id')),
+    ],
   });
 
-  assert.deepEqual(shown.images, [
+  assert.deepEqual(shown, [
     { attachmentId: first, mediaType: 'image/png' },
     { attachmentId: second, mediaType: 'image/gif' },
   ]);
-  assert.deepEqual(shown.details, { calls: [{ result: { type: 'image', mimeType: 'image/gif' } }] });
-  assert.deepEqual(shown.structuredOutput, [
-    { type: 'image', mimeType: 'image/png' },
-    { type: 'image', mimeType: 'image/png' },
-  ]);
-  assert.deepEqual(toolImages({}), { details: undefined, structuredOutput: undefined, images: [] });
 });
 
 test('an image the store fails on becomes a note, never its base64', async () => {
@@ -49,16 +49,49 @@ test('an image the store fails on becomes a note, never its base64', async () =>
   try {
     // A file where the attachments folder goes, so writing the image fails.
     await writeFile(join(dataDir, 'attachments'), '');
-    const store = imageStore(new Attachments(memoryDb(), dataDir, crypto.randomUUID()));
+    const keep = keepImages(new Attachments(memoryDb(), dataDir, crypto.randomUUID()));
+    const image = { type: 'image' as const, data: realPng(2, 2).toString('base64'), mimeType: 'image/png' };
 
     const logs = await printed(async () => {
-      assert.deepEqual(await store({ data: realPng(2, 2).toString('base64'), mimeType: 'image/png' }), {
-        type: 'text',
-        text: 'An image could not be stored, so it was dropped.',
-      });
+      const { content } = await keep({ toolName: 'read', content: [image], isError: false, diagnostics: [] });
+      assert.deepEqual(content, [{ type: 'text', text: 'An image could not be stored, so it was dropped.' }]);
     });
 
     assert.match(logs, /Tool image store failed/);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a result brings 20 images at most, of a type the model takes, and a chat holds 500 MB of them', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-images-'));
+
+  try {
+    const { db, id } = storedSession();
+    const store = new Attachments(db, dataDir, id);
+    const image = { type: 'image' as const, data: realPng(2, 2).toString('base64'), mimeType: 'image/png' };
+    const text = { type: 'text' as const, text: 'seen' };
+    const keep = async (images: number) => {
+      const content = [...Array.from({ length: images }, () => ({ ...image })), text];
+
+      return (await keepImages(store)({ toolName: 'read', content, isError: false, diagnostics: [] })).content;
+    };
+
+    const many = await keep(23);
+    assert.equal(many.filter(({ type }) => type === 'image').length, 20);
+    assert.deepEqual(many.slice(20), [text, { type: 'text', text: '3 more images were dropped: a result shows 20.' }]);
+
+    const odd = [{ ...image, mimeType: 'x'.repeat(1_000_000) }];
+    assert.deepEqual(
+      (await keepImages(store)({ toolName: 'mcp_call', content: odd, isError: false, diagnostics: [] })).content,
+      [{ type: 'text', text: 'An image was dropped: the model takes PNG, JPEG, GIF and WebP.' }],
+    );
+
+    db.sql.query("UPDATE attachments SET record = json_set(record, '$.model.bytes', 25000000)").run();
+    assert.deepEqual(await keep(1), [
+      { type: 'text', text: 'An image was dropped: this chat holds as many as it can.' },
+      text,
+    ]);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
@@ -107,7 +140,7 @@ test('a model request gets the newest images that fit, and a note for each one l
   assert.ok(Array.isArray(first));
   assert.deepEqual([first[0], first[2]], [{ type: 'text', text: 'look' }, sent('older')]);
   assert.match(first[1]?.type === 'text' ? first[1].text : '', /left out/);
-  assert.deepEqual(messages[0]?.content[1], image('oldest'), "Pi's own messages keep their references");
+  assert.deepEqual(messages[0]?.content[1], image('oldest'), 'the messages given keep their references');
 
   // Once one is left out, the rest are too, without reading their files.
   read.length = 0;
@@ -139,39 +172,11 @@ async function databaseFiles(dataDir: string) {
   return Buffer.concat(await Promise.all(names.map((name) => readFile(join(dataDir, name))))).toString('latin1');
 }
 
-/** A script that shows `images` with `image()`, reads `nested.png` as a nested call, and waits while it is running. */
-function script(images: readonly Buffer[]) {
-  const shown = images.map(
-    (bytes) => `image({ type: 'image', data: encode([${[...bytes].join(',')}]), mimeType: 'image/png' });`,
-  );
-
-  // The bytes are numbers the script encodes itself, so no base64 is in the call's arguments.
-  return `const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const encode = (bytes) => {
-  let data = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    data += abc[(n >> 18) & 63] + abc[(n >> 12) & 63] + (i + 1 < bytes.length ? abc[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? abc[n & 63] : '=');
-  }
-  return data;
-};
-${shown.join('\n')}
-await tools.read({ path: 'nested.png' });
-await tools.bash({ command: 'while [ ! -f release ]; do sleep 0.05; done' });
-return 'done';`;
-}
-
-test('the images of `read`, a script and its nested calls become attachments: the model gets their bytes or a note, the app references, and nothing else holds them', async () => {
+test('the images `read` returns become attachments: the model gets their bytes or a note, the app references, and nothing else holds them', async () => {
   await using rig = await lifecycleRig();
 
-  // The model refuses the wide ones.
-  const images = {
-    shot: realPng(3, 2),
-    wide: realPng(3001, 1, BLACK),
-    nested: realPng(5, 2),
-    drawn: realPng(4, 3),
-    drawnWide: realPng(3002, 1, BLACK),
-  };
+  // The model refuses the wide one.
+  const images = { shot: realPng(3, 2), wide: realPng(3001, 1, BLACK) };
 
   const payloads: string[] = [];
 
@@ -198,7 +203,7 @@ test('the images of `read`, a script and its nested calls become attachments: th
     const session = await rig.create();
     const stream = await rig.events(session.id);
 
-    for (const name of ['shot', 'wide', 'nested'] as const) {
+    for (const name of ['shot', 'wide'] as const) {
       const written = await sandboxRun(
         session.workspace.id,
         `printf %s ${images[name].toString('base64')} | base64 -d > ${name}.png`,
@@ -213,30 +218,6 @@ test('the images of `read`, a script and its nested calls become attachments: th
     assert.match(refused, /3001x1.*3000/);
     assert.equal(refused.includes('base64'), false);
 
-    const code = script([images.drawn, images.drawnWide]);
-    await rig.accepted(
-      await rig.send(session.id, 'Draw them', undefined, {
-        id: 'call-script',
-        name: 'codemode',
-        arguments: { code },
-      }),
-    );
-
-    // The app sees a nested call's image while the script still runs.
-    const nested = await waitFor(
-      async () => {
-        const snapshot = Snapshot.parse(JSON.parse(await read(rig.conversation(session.id) + '/snapshot')));
-
-        return snapshot.live.tools.find((tool) => tool.name === 'read' && tool.parentToolCallId === 'call-script');
-      },
-      (tool) => (tool?.images.length ?? 0) > 0,
-    );
-
-    await sandboxRun(session.workspace.id, 'touch release');
-    assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-    assert.deepEqual(sentImages('call-script'), [source(images.drawn)]);
-    assert.match(JSON.stringify(resultContent(rig.bodies.at(-1) ?? '', 'call-script')), /3002x1.*3000/);
-
     const history = HistoryResponse.parse(JSON.parse(await read(rig.conversation(session.id) + '/history?limit=100')));
 
     const listed = (callId: string) =>
@@ -246,8 +227,6 @@ test('the images of `read`, a script and its nested calls become attachments: th
     const expected = [
       [listed('call-shot'), [images.shot]],
       [listed('call-wide'), [images.wide]],
-      [listed('call-script'), [images.drawn, images.drawnWide]],
-      [nested?.images ?? [], [images.nested]],
     ] as const;
 
     for (const [shown, files] of expected) {
@@ -262,7 +241,7 @@ test('the images of `read`, a script and its nested calls become attachments: th
       }
     }
 
-    const attached = ['call-shot', 'call-wide', 'call-script'].flatMap(listed);
+    const attached = ['call-shot', 'call-wide'].flatMap(listed);
 
     // One wait for them all: the entries can arrive in one event, and a second wait would never see another.
     await stream.until(({ history: { entries } }) =>
@@ -273,7 +252,7 @@ test('the images of `read`, a script and its nested calls become attachments: th
       ),
     );
 
-    assert.equal((await readdir(join(rig.dataDir, 'attachments', session.id))).length, 5);
+    assert.equal((await readdir(join(rig.dataDir, 'attachments', session.id))).length, 2);
     await read(rig.conversation(session.id) + '/snapshot');
     await read(`/v1/sessions/${session.id}`);
     await read('/v1/sessions');

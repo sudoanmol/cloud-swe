@@ -1,20 +1,6 @@
 import { endCommandsOfDeletedSandbox, refreshOpenBackground } from '../commands/background.ts';
-import { openCommands } from '../commands/records.ts';
-import { type ToolHost, toolWorkspace } from '../core/tool-host.ts';
 import { resyncSandbox } from '../environments/sync.ts';
-
-/**
- * Looks whether a run is active and stores the answer, which is what a restarted server goes by. A run is active while
- * Pi has work in any of the session's conversations, which share the sandbox, or a command is open. Called under the
- * session's admission lock: a message Pi is about to get would not count yet.
- */
-export async function checkActive({ store, harness }: ToolHost): Promise<boolean> {
-  const { active, at } = (await harness.pi()).wake();
-  const running = active || at !== undefined || openCommands(store).length > 0;
-  store.setAwake(running);
-
-  return running;
-}
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 
 /**
  * One keep-alive step; returns whether to run again.
@@ -31,7 +17,8 @@ export async function keepAlive(host: ToolHost, active: boolean, changed: () => 
   // Only a finished run reads `stopped` here, since an active one resumes the sandbox; either way nothing is left to
   // keep alive. A deleted sandbox took any command with it.
   if (state === 'deleted' && endCommandsOfDeletedSandbox(host)) changed();
-
+  // Its first sandbox is still being made, or could not be: a run going on may need it kept alive later.
+  if (state === 'starting') return active;
   if (state !== 'running') return false;
 
   // On the final step too: the sandbox then runs at most IDLE_TTL_SECONDS, less than the token's margin, so its GitHub token

@@ -30,6 +30,7 @@ import {
   ToolOutcome,
 } from '../src/index.ts';
 import { Question } from '../src/interaction.ts';
+import { ListMcpServersResponse, McpServerView, McpTestResult } from '../src/mcp.ts';
 import { SearchSessionsResponse, SessionMatch } from '../src/search.ts';
 
 const DIR = new URL('../fixtures/', import.meta.url);
@@ -60,7 +61,7 @@ const runStates = {
 };
 
 const toolOutcomes = {
-  unavailable: { kind: 'unavailable', reason: 'Native tool ended without a readable result' },
+  unavailable: { kind: 'unavailable', reason: 'The call ended without a readable result' },
   pending: { kind: 'pending' },
   running: { kind: 'running', output: 'Running 12 tests' },
   succeeded: { kind: 'succeeded', output: '12 passed' },
@@ -72,7 +73,6 @@ const toolOutcomes = {
 const tool = {
   toolCallId: 'toolu_01',
   parentToolCallId: null,
-  taskId: '7',
   name: 'bash',
   arguments: { command: 'pnpm test' },
   outcome: toolOutcomes.succeeded,
@@ -81,7 +81,8 @@ const tool = {
 };
 
 const entries = {
-  native: { id: '3', createdAt: at, kind: 'native', nativeKind: 'pi.compaction', payload: { summary: 'Earlier work' } },
+  notice: { id: '2', createdAt: at, kind: 'notice' },
+  compaction: { id: '3', createdAt: at, kind: 'compaction' },
   message: {
     id: '4',
     createdAt: at,
@@ -163,7 +164,7 @@ const backgroundCommands = {
   lost: {
     ...background,
     state: 'lost',
-    reason: 'The sandbox was deleted, which ended this command; it was not restarted',
+    reason: 'The sandbox was deleted, which ended this command; it may have partially run and was not retried',
     endedAt: later,
   },
 };
@@ -293,9 +294,20 @@ const changes = {
   truncated: false,
 };
 
-const history = { entries: Object.values(entries), nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ' };
+const history = {
+  entries: [entries.compaction, entries.message, entries.tool],
+  nextCursor: 'eyJzZXNzaW9uSWQiOiIuLi4ifQ',
+};
 const snapshot = { conversationId: '1', session, history, live };
 const receipt = { operationId, sessionId, conversationId: '1', runId, status: 'accepted', acceptedAt: at };
+
+const mcpServer = { name: 'linear', origin: 'https://mcp.linear.app', updatedAt: at };
+
+const mcpTests = {
+  connected: { status: 'connected', tools: 23 },
+  sign_in: { status: 'sign_in', url: 'https://mcp.linear.app/authorize?response_type=code' },
+  failed: { status: 'failed', message: "The server can't be reached." },
+};
 
 type Sample = readonly [z.ZodType, unknown];
 
@@ -525,6 +537,21 @@ const FIXTURES = new Map<string, Sample>([
   ...variants('Question', Question, questions),
   ...variants('ModelCredentialStatus', ModelCredentialStatus, credentialStatuses),
   ...variants('BackgroundCommand', BackgroundCommand, backgroundCommands),
+  // The app has no screen for these, and its tests decode every sample outside this folder.
+  ['without-app/McpServerView', [McpServerView, { ...mcpServer, auth: 'oauth', tools: 23 }]],
+  [
+    'without-app/ListMcpServersResponse',
+    [
+      ListMcpServersResponse,
+      {
+        servers: [
+          { ...mcpServer, auth: 'none', tools: null },
+          { ...mcpServer, name: 'notes', origin: 'http://localhost:3000', auth: 'key', tools: 4 },
+        ],
+      },
+    ],
+  ],
+  ...variants('without-app/McpTestResult', McpTestResult, mcpTests),
 ]);
 
 // Key order is the schema's and every value is fixed, so the text is the same on every run.
@@ -543,6 +570,7 @@ test('every variant of every client-facing union has a fixture', () => {
     ModelCredentialStatus,
     BackgroundCommand,
     FileContent,
+    'without-app/McpTestResult': McpTestResult,
   };
 
   for (const [name, union] of Object.entries(unions)) {
@@ -583,13 +611,14 @@ test('every variant of a union nested in a response appears in its fixture', () 
 test('the committed fixtures are what the schemas produce', async () => {
   if (process.env.UPDATE_FIXTURES === '1') {
     await rm(DIR, { recursive: true, force: true });
-    await mkdir(DIR);
+    await mkdir(new URL('without-app/', DIR), { recursive: true });
 
     for (const [file, json] of rendered) await writeFile(new URL(file, DIR), json);
   }
 
   const hint = 'run `bun run --cwd protocol fixtures` and commit protocol/fixtures/';
-  assert.deepEqual((await readdir(DIR)).sort(), [...rendered.keys()].sort(), hint);
+  const files = (await readdir(DIR, { recursive: true })).filter((file) => file.endsWith('.json'));
+  assert.deepEqual(files.sort(), [...rendered.keys()].sort(), hint);
 
   for (const [file, json] of rendered)
     assert.equal(await readFile(new URL(file, DIR), 'utf8'), json, `${file}: ${hint}`);

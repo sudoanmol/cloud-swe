@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// A chat while it starts, drawn like the chat it becomes so nothing jumps when that takes over: the floating header
-/// ("New chat", "Starting · cloud-swe"), the person's message, the transcript's "Starting the sandbox…" line, and the
-/// composer, disabled until the chat exists. The title pill and "…" do nothing yet.
+/// ("New chat", "Starting · cloud-swe"), the person's message, the transcript's "Thinking" line, and the composer,
+/// disabled until the chat exists. The title pill and "…" do nothing yet.
 struct StartingChatScreen: View {
     let starting: StartingChat
     /// The created chat's session as its stream last told it, for the title as soon as the server has one.

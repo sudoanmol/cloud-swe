@@ -11,13 +11,13 @@ import {
   Snapshot,
 } from '@cloud-swe/protocol';
 
-import { SessionStore } from '../../src/core/session-store.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
 import { sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, headers, type Json, model, runEnded, waitFor } from './rig.ts';
+import { type Call, call, callApi, headers, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
 import { commandIdentity, commandProgress, sandboxFetch, sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, type Settings, testServer } from './server.ts';
 
@@ -135,8 +135,18 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     return Session.parse(await response.json());
   };
 
+  /** The conversation a session began with. */
+  const firstConversation = (id: string) =>
+    String(
+      server
+        .services()
+        .db.sql.query<{ id: number | null }, [string]>('SELECT min(id) AS id FROM conversations WHERE session_id = ?')
+        .get(id)?.id ?? 1,
+    );
+
   // A conversation's routes; the session's first conversation unless another is named.
-  const conversation = (id: string, conversationId = '1') => `/v1/sessions/${id}/conversations/${conversationId}`;
+  const conversation = (id: string, conversationId = firstConversation(id)) =>
+    `/v1/sessions/${id}/conversations/${conversationId}`;
 
   const rig = {
     bodies,
@@ -158,6 +168,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       store.saveSession({ ...store.requireSession(), archivedAt: archivedAt.toISOString() });
     },
     sandbox,
+    firstConversation,
     conversation,
     events: (id: string, conversationId?: string) =>
       sessionEvents(new URL(conversation(id, conversationId) + '/events', server.url('/')), headers),
@@ -200,11 +211,18 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     lastOutput: () => rig.lastResult()?.output ?? '',
     createResponse: (operationId = crypto.randomUUID(), environment?: string) =>
       api('/v1/sessions', { operationId, template: 'base', model, ...(environment && { environment }) }),
-    create: async (environment?: string) => {
+    /** A new chat, as the app gets it: its sandbox is still being made. */
+    begin: async (environment?: string) => {
       const response = await rig.createResponse(undefined, environment);
       assert.equal(response.status, 201, await response.clone().text());
 
       return CreateSessionResponse.parse(await response.json()).session;
+    },
+    /** A new chat whose sandbox is ready. */
+    create: async (environment?: string) => {
+      const { id } = await rig.begin(environment);
+
+      return waitFor(() => session(id), sandboxSettled);
     },
     send: (
       id: string,

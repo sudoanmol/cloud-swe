@@ -1,10 +1,12 @@
 import { FOLLOW_UP_LIMIT } from '@cloud-swe/protocol';
 import { type AnswerQuestionRequest, Question, QUESTION_LIMITS, QuestionItems } from '@cloud-swe/protocol/interaction';
-import { defineTool } from '@earendil-works/pi-durable';
-import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
+import { z } from 'zod';
 
-import { type FollowUpHost, followUps, newestEntry, RECENT } from '../core/follow-ups.ts';
-import type { SessionStore } from '../core/session-store.ts';
+import { callKey } from '../harness/entries.ts';
+import { type FollowUpHost, followUps, RECENT } from '../harness/follow-ups.ts';
+import type { SessionStore } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
+import { defineTool } from '../harness/tools.ts';
 import { failure, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { text } from '../lib/tool-result.ts';
@@ -41,7 +43,7 @@ export function resolveAnswers(
   return resolved;
 }
 
-/** What the model receives, in the words of the Pi package this tool follows. */
+/** What the model receives. */
 export function answerMessage(question: Question): string {
   if (question.state !== 'answered') return 'User declined to answer questions';
 
@@ -83,50 +85,35 @@ Usage notes:
 - Add a markdown preview to an option of a single-select question to compare real artifacts: a mockup, code or config.
 - If you recommend an option, make it the first and add "(Recommended)" at the end of its label.`;
 
-const parameters = obj({
-  questions: arr(
-    obj({
-      question: str({
-        description: 'The complete question, ending with a question mark',
-        maxLength: QUESTION_LIMITS.question,
-      }),
-      header: str({ description: 'A very short label for the question', maxLength: QUESTION_LIMITS.header }),
-      options: arr(
-        obj({
-          label: str({ description: '1-5 words', maxLength: QUESTION_LIMITS.label }),
-          description: str({
-            description: 'What this choice means or costs',
-            maxLength: QUESTION_LIMITS.description,
-          }),
-          preview: opt(str({ description: 'Markdown shown beside the option', maxLength: QUESTION_LIMITS.preview })),
-        }),
-        { minItems: QUESTION_LIMITS.minOptions, maxItems: QUESTION_LIMITS.options },
-      ),
-      multiSelect: opt(bool()),
-    }),
-    { minItems: 1, maxItems: QUESTION_LIMITS.questions },
-  ),
+const Option = z.object({
+  label: z.string().max(QUESTION_LIMITS.label).describe('1-5 words'),
+  description: z.string().max(QUESTION_LIMITS.description).describe('What this choice means or costs'),
+  preview: z.string().max(QUESTION_LIMITS.preview).optional().describe('Markdown shown beside the option'),
 });
 
-/** Scripts can't call it: a codemode script could never receive the answer. */
-export function questionTool(store: SessionStore) {
-  return defineTool({
+const Asked = z.object({
+  question: z.string().max(QUESTION_LIMITS.question).describe('The complete question, ending with a question mark'),
+  header: z.string().max(QUESTION_LIMITS.header).describe('A very short label for the question'),
+  options: z.array(Option).min(QUESTION_LIMITS.minOptions).max(QUESTION_LIMITS.options),
+  multiSelect: z.boolean().optional(),
+});
+
+const parameters = z.object({ questions: z.array(Asked).min(1).max(QUESTION_LIMITS.questions) });
+
+export const questionTool = ({ store, transcript }: Pick<ToolHost, 'store' | 'transcript'>) =>
+  defineTool({
     name: 'ask_user_question',
     description: DESCRIPTION,
     parameters,
-    callers: ['model'],
     // The ID derives from the call ID, so a replay finds the record instead of filing another.
     replay: 'safe',
-    async execute(args, api, context) {
+    execute(args, { ref, conversationId }) {
       const items = QuestionItems.safeParse(args.questions);
 
       if (!items.success) return text(items.error.issues[0]?.message ?? 'Invalid questions', true);
-      const id = deterministicUuid('question:' + api.callId);
+      const id = deterministicUuid(`question:${callKey(ref)}`);
 
       if (!questions.has(store, id)) {
-        // Read before the count, so nothing else runs between counting and writing.
-        const afterEntry = await newestEntry(api, context);
-
         if (questions.openCount(store) >= MAX_OPEN) {
           return text(
             `${MAX_OPEN} questions are already waiting for the user. Wait for answers before asking more.`,
@@ -135,7 +122,11 @@ export function questionTool(store: SessionStore) {
         }
 
         const createdAt = new Date().toISOString();
-        questions.file(store, { id, state: 'pending', questions: items.data, createdAt }, afterEntry);
+        questions.file(
+          store,
+          { id, state: 'pending', questions: items.data, createdAt },
+          transcript.newestId(conversationId),
+        );
       }
 
       return text(
@@ -143,7 +134,6 @@ export function questionTool(store: SessionStore) {
       );
     },
   });
-}
 
 // Previews can be 8000 characters per option and every SSE frame carries the questions, so only open ones keep them.
 const withoutPreviews = (question: Question): Question => ({

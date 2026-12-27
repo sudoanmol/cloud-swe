@@ -8,7 +8,7 @@ nonisolated enum EnvironmentLimits {
     static let variables = 50
     static let networkSecrets = 20
     /// Across all of an environment's network secrets, not for each one.
-    static let hosts = 8
+    static let hosts = 7
     /// A variable's value in UTF-8 bytes.
     static let variableBytes = 4096
     /// Also the longest header, which what `format` adds counts towards.

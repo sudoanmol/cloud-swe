@@ -187,6 +187,9 @@ struct ComposerBox: View {
 
     private func tapTrailing() {
         let sends = trailingAction == .sendEnabled && model.edit == nil
+        // Before the box is disabled for the send: one disabled with the keyboard up takes it back when it is enabled,
+        // which raised the keyboard over the new chat while this sheet closed.
+        if sends, context.conversation == nil { UIApplication.shared.dismissKeyboard() }
         model.tapTrailing(in: context)
         if sends { followLatest() }
     }

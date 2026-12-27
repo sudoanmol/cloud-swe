@@ -1,0 +1,343 @@
+import {
+  AttachmentId,
+  MessageMode,
+  OperationId,
+  PENDING_INPUTS_LIMIT,
+  SessionTitle,
+  RunId,
+  SessionId,
+  Timestamp,
+  WorkspaceId,
+} from '@cloud-swe/protocol';
+import { EnvironmentName } from '@cloud-swe/protocol/environments';
+import { z } from 'zod';
+
+import { decode, encode, type StateDb } from '../db/state.ts';
+import { noUsage } from './store.ts';
+
+export const StoredSession = z.object({
+  id: SessionId,
+  // The conversation messages go to, `Session.activeConversationId`: a rewind makes another.
+  conversationId: z.int(),
+  // The time of the last rewind, which counts as activity; absent on a session never rewound.
+  rewoundAt: Timestamp.optional(),
+  workspace: z.object({ id: WorkspaceId }),
+  environment: EnvironmentName.nullable(),
+  title: z.string().nullable(),
+  // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
+  // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
+  titleFrom: OperationId.nullable(),
+  // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
+  archivedAt: Timestamp.nullable(),
+  createdAt: Timestamp,
+});
+
+export type StoredSession = z.infer<typeof StoredSession>;
+
+// `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
+// registration is its own.
+export const StoredRepo = z.object({ url: z.string(), path: z.string(), cloning: z.string().optional() });
+
+export type StoredRepo = z.infer<typeof StoredRepo>;
+
+/** A session's registered repositories, and the URL of the one that is its base. */
+const StoredRepos = z.object({ baseUrl: z.string().nullable(), repos: z.array(StoredRepo).max(50) });
+
+export type StoredRepos = z.infer<typeof StoredRepos>;
+
+/** A skill as the model's list shows it. An unlisted one is loaded only when the person asks for it by name. */
+const Skill = z.object({ name: z.string(), description: z.string(), listed: z.boolean() });
+
+export type Skill = z.infer<typeof Skill>;
+
+/** What a repository tells the agent: the `AGENTS.md` at its top, the deeper folders that have one, and its skills. */
+const RepoGuidance = z.object({
+  instructions: z.string().optional(),
+  folders: z.array(z.string()),
+  skills: z.array(Skill),
+});
+
+export type RepoGuidance = z.infer<typeof RepoGuidance>;
+
+// By the repository's path.
+const Guidance = z.record(z.string(), RepoGuidance);
+
+// What the list shows of a session beyond its own record: the state of its run, how many requests wait on the user, the
+// start of its newest message and the time of its last activity. `run` is a `Session['run']`.
+export const StoredActivity = z.object({
+  preview: z.string().nullable(),
+  run: z.looseObject({ kind: z.string() }),
+  openRequests: z.int().nonnegative(),
+  updatedAt: Timestamp,
+});
+
+export type StoredActivity = z.infer<typeof StoredActivity>;
+
+export const NOTICE_LIMIT = 4000;
+
+const Attachments = z.array(AttachmentId).optional();
+
+export const CancelOperation = z.object({
+  request: z.object({ operationId: OperationId, runId: RunId }),
+  messageOperationIds: z.array(OperationId).min(1).max(PENDING_INPUTS_LIMIT),
+  receipt: z.object({
+    operationId: OperationId,
+    sessionId: SessionId,
+    conversationId: z.string(),
+    runId: RunId,
+    action: z.literal('cancel_run'),
+    status: z.literal('accepted'),
+    acceptedAt: Timestamp,
+    restoredMessages: z.array(
+      z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
+    ),
+  }),
+  state: z.enum(['prepared', 'accepted']),
+});
+
+export type CancelOperation = z.infer<typeof CancelOperation>;
+
+// A rewind, written once in the transaction that moves the session to the fork: a retry reads its receipt back.
+export const RewindOperation = z.object({
+  // The conversation the client named and the entry it cut before.
+  request: z.object({ operationId: OperationId, conversationId: z.string(), before: z.string() }),
+  receipt: z.object({
+    operationId: OperationId,
+    sessionId: SessionId,
+    conversationId: z.string(),
+    action: z.literal('rewind_conversation'),
+    status: z.literal('accepted'),
+    acceptedAt: Timestamp,
+  }),
+});
+
+export type RewindOperation = z.infer<typeof RewindOperation>;
+type OperationKind = 'cancel' | 'rewind';
+type Column = 'record' | 'repos' | 'guidance' | 'activity' | 'sandbox_sync' | 'pending_notice';
+
+/** The session archived, keeping the first time on a repeat, or unarchived. */
+const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
+  ...session,
+  archivedAt: archived ? (session.archivedAt ?? new Date().toISOString()) : null,
+});
+
+/**
+ * Every method is one synchronous read or write. A caller that needs several as one wraps them in `transaction`, and
+ * nothing else in the server runs in between.
+ */
+export class SessionStore {
+  readonly db: StateDb;
+  readonly id: string;
+
+  constructor(db: StateDb, id: string) {
+    this.db = db;
+    this.id = id;
+  }
+
+  transaction<T>(work: () => T extends Promise<infer _> ? never : T): T {
+    return this.db.transaction(work);
+  }
+
+  private column(name: Column): string | null | undefined {
+    return this.db.sql
+      .query<{ value: string | null }, [string]>(`SELECT ${name} AS value FROM sessions WHERE id = ?`)
+      .get(this.id)?.value;
+  }
+
+  /** Writes to the session's row. One whose session was deleted meanwhile writes nothing. */
+  private setColumn(name: Column, value: string | null) {
+    this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ?`).run(value, this.id);
+  }
+
+  /** Undefined for a session that was never set up, or has been deleted. */
+  session(): StoredSession | undefined {
+    const record = this.column('record');
+
+    return record ? decode(StoredSession, record) : undefined;
+  }
+
+  requireSession(): StoredSession {
+    const session = this.session();
+
+    if (!session) throw new Error('The session does not exist');
+
+    return session;
+  }
+
+  /** The session's first write: from here on it exists, is listed, and has the repository it was created with. */
+  createSession(session: z.input<typeof StoredSession>, repos: StoredRepos) {
+    const activity = { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: session.createdAt };
+
+    this.db.sql
+      .query('INSERT INTO sessions (id, record, repos, home_repo, activity, usage_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(
+        this.id,
+        encode(StoredSession, session),
+        encode(StoredRepos, repos),
+        repos.baseUrl,
+        encode(StoredActivity, activity),
+        JSON.stringify(noUsage()),
+      );
+  }
+
+  saveSession(session: z.input<typeof StoredSession>) {
+    this.setColumn('record', encode(StoredSession, session));
+  }
+
+  /** Removes the session and everything in the main database that belongs to it. */
+  deleteSession() {
+    this.db.sql.query('DELETE FROM sessions WHERE id = ?').run(this.id);
+  }
+
+  /** Renames, archives or unarchives the session. */
+  changeSession(change: { title?: string; archived?: boolean }) {
+    this.transaction(() => {
+      const saved = this.requireSession();
+      // A rename ends the provisional title, so a model's title arriving later is dropped.
+      const titled = change.title === undefined ? saved : { ...saved, title: change.title, titleFrom: null };
+      this.saveSession(change.archived === undefined ? titled : withArchive(titled, change.archived));
+    });
+  }
+
+  /**
+   * Stores a model's title for the message `from` names, only while the title is still that message's provisional one:
+   * a rename, or an earlier model title, already ended it. True when it was stored; a title `SessionTitle` refuses throws.
+   */
+  nameSession(from: string, title: string): boolean {
+    return this.transaction(() => {
+      const session = this.session();
+
+      if (session?.titleFrom !== from) return false;
+      this.saveSession({ ...session, title: SessionTitle.parse(title), titleFrom: null });
+
+      return true;
+    });
+  }
+
+  repos(): StoredRepos {
+    return decode(StoredRepos, this.column('repos') ?? '{"baseUrl":null,"repos":[]}');
+  }
+
+  saveRepos(repos: StoredRepos) {
+    this.setColumn('repos', encode(StoredRepos, repos));
+  }
+
+  /** What each cloned repository tells the agent, by its path. One that wasn't looked at yet is missing. */
+  guidance(): Record<string, RepoGuidance> {
+    return decode(Guidance, this.column('guidance') ?? '{}');
+  }
+
+  saveGuidance(repo: string, guidance: RepoGuidance) {
+    this.transaction(() => this.setColumn('guidance', encode(Guidance, { ...this.guidance(), [repo]: guidance })));
+  }
+
+  /** What the list row shows, as sessions/projection.ts last saved it. */
+  activity(): StoredActivity {
+    return decode(StoredActivity, this.column('activity') ?? 'null');
+  }
+
+  saveActivity(activity: z.input<typeof StoredActivity>) {
+    this.setColumn('activity', encode(StoredActivity, activity));
+  }
+
+  /** Whether there may be work left, for a restarted server to go on with. */
+  setAwake(awake: boolean) {
+    this.db.sql.query('UPDATE sessions SET awake = ? WHERE id = ?').run(awake, this.id);
+  }
+
+  /** What environments/sync.ts last applied, as it wrote it. */
+  sandboxSync(): string | null {
+    return this.column('sandbox_sync') ?? null;
+  }
+
+  saveSandboxSync(json: string) {
+    this.setColumn('sandbox_sync', json);
+  }
+
+  /** Takes the notice for the next message, set when the session's sandbox is replaced. */
+  takeNotice(): string | null {
+    const notice = this.column('pending_notice') ?? null;
+    if (notice !== null) this.setColumn('pending_notice', null);
+
+    return notice;
+  }
+
+  /**
+   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also gives
+   * it `title` for now, and is the one a model titles.
+   */
+  messageAdmitted({ operationId, title, system }: { operationId: string; title: string; system: boolean }) {
+    const session = withArchive(this.requireSession(), false);
+    const isFirst = !system && session.title === null;
+    const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
+    this.saveSession(isFirst ? { ...session, ...titled } : session);
+    this.setAwake(true);
+  }
+
+  /** Binds the session to its replacement sandbox and queues the notice, as one write. */
+  rebindWorkspace(workspaceId: StoredSession['workspace']['id'], notice: string) {
+    this.transaction(() => {
+      const session = this.requireSession();
+
+      // A concurrent message may have bound it already, and its notice may be delivered by now. Bind once.
+      if (session.workspace.id === workspaceId) return;
+      this.saveSession({ ...session, workspace: { id: workspaceId } });
+      this.setColumn('pending_notice', notice);
+    });
+  }
+
+  private operation<S extends z.ZodType>(schema: S, kind: OperationKind, id: string): z.output<S> | undefined {
+    return this.db.record(
+      schema,
+      'SELECT record FROM operations WHERE session_id = ? AND id = ? AND kind = ?',
+      this.id,
+      id,
+      kind,
+    );
+  }
+
+  /** Writes an operation, or its newer state: a rewrite keeps its place in the order. */
+  private putOperation(kind: OperationKind, conversation: number, id: string, record: string) {
+    this.db.sql
+      .query(
+        `INSERT INTO operations (session_id, id, kind, conversation_id, record) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (session_id, id) DO UPDATE SET record = excluded.record WHERE kind = excluded.kind`,
+      )
+      .run(this.id, id, kind, conversation, record);
+  }
+
+  /** What the operation ID names in this session besides a message, if anything. */
+  operationKind(id: string): OperationKind | undefined {
+    return this.db.sql
+      .query<{ kind: OperationKind }, [string, string]>('SELECT kind FROM operations WHERE session_id = ? AND id = ?')
+      .get(this.id, id)?.kind;
+  }
+
+  cancellation(id: string): CancelOperation | undefined {
+    return this.operation(CancelOperation, 'cancel', id);
+  }
+
+  /** The conversation's newest cancellation. */
+  currentCancellation(conversation: number): CancelOperation | undefined {
+    return this.db.record(
+      CancelOperation,
+      `SELECT record FROM operations WHERE session_id = ? AND kind = 'cancel' AND conversation_id = ?
+       ORDER BY seq DESC LIMIT 1`,
+      this.id,
+      conversation,
+    );
+  }
+
+  saveCancellation(conversation: number, operation: CancelOperation) {
+    this.putOperation('cancel', conversation, operation.request.operationId, encode(CancelOperation, operation));
+  }
+
+  rewind(id: string): RewindOperation | undefined {
+    return this.operation(RewindOperation, 'rewind', id);
+  }
+
+  /** Called inside the transaction that moves the session to the fork, so a receipt exists exactly when the move does. */
+  saveRewind(conversation: number, operation: RewindOperation) {
+    this.putOperation('rewind', conversation, operation.request.operationId, encode(RewindOperation, operation));
+  }
+}
