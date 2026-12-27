@@ -91,39 +91,12 @@ struct ChatOnScreenTests {
         #expect(rig.screen.element("Scroll to the newest message") == nil)
     }
 
-    @Test func theToDoStripLeavesRoomForAnEditAndForAQueuedMessageOverTheKeyboard() async throws {
-        let queued = Sample.pendingInput("Then run the full suite.", mode: .followUp, run: "run-queued")
-        let rig = ChatRig(SampleState.retryChat.changing { $0.pending = [queued] })
-        func shows() -> Bool { rig.screen.labels.contains { $0.contains("2 of 3") } }
-        try await rig.screen.wait("the strip", for: shows)
-        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
-        try await rig.screen.wait("no strip over the keyboard") { !shows() }
-        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil)
-        try await rig.screen.wait("the strip again", for: shows)
-        rig.chat.composer.beginEditing(entry: "1", text: "Edited", laterMessages: 1, in: rig.chat.id)
-        try await rig.screen.wait("no strip while editing") { !shows() }
-    }
-
     @Test func theComposersChipNamesTheModelAndOpensThePicker() async throws {
         let rig = ChatRig(SampleState.darkModeChat)
         await rig.app.catalogue.answer.refresh()
         try await rig.screen.press("Opus 5.6 Medium")
         #expect(rig.app.navigator.sheets == [.modelPicker])
         #expect(rig.app.navigator.panel == nil)
-    }
-
-    @Test func theToDoSheetFollowsTheChat() async throws {
-        let service = SampleService(.chats)
-        let store = ConversationStore(feed: service, conversation: SampleState.retryConversation)
-        store.start()
-        defer { store.stop() }
-        let screen = OnScreen(TodosSheet(store: store).environment(Navigator()))
-        try await screen.find("1 of 3 done")
-        let done = Sample.todos.map { Sample.todo($0.id, $0.subject, status: .completed) }
-        service.emit(.session(SampleState.retryChat.changing { $0.todos = done }), to: SampleState.retryConversation)
-        try await screen.find("3 of 3 done")
-        service.emit(.session(SampleState.retryChat.changing { $0.todos = [] }), to: SampleState.retryConversation)
-        try await screen.find("No to-dos yet.")
     }
 }
 

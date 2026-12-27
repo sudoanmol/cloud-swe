@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// What floats over the chat's bottom edge: the agent's requests, what the chat can't do, the to-dos and the
-/// composer. A view of its own, so a streamed word redraws the transcript and not the composer.
+/// What floats over the chat's bottom edge: the agent's requests, what the chat can't do and the composer. A
+/// view of its own, so a streamed word redraws the transcript and not the composer.
 struct ChatDock: View {
     let app: AppModel
     let chat: ChatModel
     let store: ConversationStore
 
-    @State private var isKeyboardUp = false
     /// The person is typing into a request's card, which gets the composer's room meanwhile.
     @State private var isTypingInCard = false
 
@@ -22,17 +21,14 @@ struct ChatDock: View {
             if case .refused(let message) = store.connection, !store.isBlank {
                 DockFailureBanner(message: message, retry: store.reopen)
             }
-            if let session = store.session, chat.composer.edit == nil {
-                if session.compactionFailure != nil && session.compaction == nil {
-                    DockFailureBanner(
-                        message: "Couldn't summarise this chat. It may stop when it runs out of room.",
-                        isRetrying: chat.isCompacting
-                    ) {
-                        Task { await ChatActions(store: app.sessions, navigator: app.navigator).compact(chat) }
-                    }
-                }
-                if !hidesTodos(session), let progress = TodoProgress(session.todos) {
-                    TodoStrip(progress: progress) { app.navigator.open(.todos(session.id)) }
+            if let session = store.session, session.compactionFailure != nil, session.compaction == nil,
+                chat.composer.edit == nil
+            {
+                DockFailureBanner(
+                    message: "Couldn't summarise this chat. It may stop when it runs out of room.",
+                    isRetrying: chat.isCompacting
+                ) {
+                    Task { await ChatActions(store: app.sessions, navigator: app.navigator).compact(chat) }
                 }
             }
             if !isTypingInCard {
@@ -43,19 +39,6 @@ struct ChatDock: View {
         }
         .padding(.horizontal, DSSpacing.dockMargin)
         .padding(.bottom, DSSpacing.sm)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardUp = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardUp = false
-        }
-    }
-
-    /// With the keyboard up and a waiting message's strip over the composer, the dock is too tall for the to-do strip
-    /// as well: it covered the transcript. It comes back when the keyboard goes; the panel lists the to-dos meanwhile.
-    /// A steer has no strip: it waits in the transcript.
-    private func hidesTodos(_ session: Session) -> Bool {
-        isKeyboardUp && session.pending.contains { $0.status.known != .running && $0.mode.known != .steer }
     }
 }
 

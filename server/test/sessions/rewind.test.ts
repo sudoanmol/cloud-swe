@@ -302,23 +302,14 @@ test('a cut inside a tool round keeps a well-formed request and files-kept note,
   );
 });
 
-test('a rewind takes the todo list back, and a cut background command alone adds the files-kept note', async () => {
+test('a cut background command alone adds the files-kept note', async () => {
   await using rig = await lifecycleRig();
-
-  const add = (subject: string) => call('todo', { action: 'create', subject });
-
   const { id } = await rig.create();
-  await rig.run(id, 'KEEP', add('Kept'));
-  const { todos } = await rig.session(id);
-
-  const background = call('bash_background', { command: 'true' });
-  await rig.run(id, 'CUT', [add('Cut'), background]);
-  assert.equal((await rig.session(id)).todos.length, todos.length + 1);
+  await rig.run(id, 'KEEP');
+  await rig.run(id, 'CUT', call('bash_background', { command: 'true' }));
 
   const cutAt = userMessage((await rig.history(id)).entries, 'CUT').id;
   const { conversationId } = await rig.rewind(id, cutAt);
-  assert.deepEqual((await rig.session(id)).todos, todos);
-
   await rig.run(id, 'AFTER', undefined, conversationId);
   assert.ok(rig.bodies.at(-1)?.includes(NOTE));
 });

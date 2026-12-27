@@ -14,7 +14,6 @@ import { readTool } from './files/read.ts';
 import { writeTool } from './files/write.ts';
 import { questionTool } from './questions.ts';
 import { skillTool } from './skill.ts';
-import { todoTool } from './todo.ts';
 import { webTools } from './web/web-tools.ts';
 
 /** Every tool of a chat, always in the same order: the model's cache holds the list. */
@@ -32,7 +31,6 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     // There is no git_push: agents push with git, and the GitHub token is added outside the sandbox (environments/sync.ts).
     ...repoTools(host),
     skillTool(guidance),
-    todoTool(host.transcript),
     // The person isn't watching a subagent, which asks its parent instead. So it does for a variable, which every chat
     // with the environment would get.
     ...(isSubagent(host.store) ? [] : [environmentTool(host.store), questionTool(host), secretRequestTool(host)]),

@@ -15,7 +15,7 @@ nonisolated enum TranscriptSamples {
     ) -> Session {
         Sample.session(
             id: "retry-proxy", title: "Retry Git proxy pushes", workspace: workspace, wait: wait, run: run,
-            compaction: compaction, pending: pending, repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
+            compaction: compaction, pending: pending, repos: [retryRepo], updatedAt: Sample.now)
     }
 
     /// A message steered into the retry run, waiting for the model.

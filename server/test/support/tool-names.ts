@@ -9,7 +9,6 @@ export const TOOL_NAMES = [
   'git_clone',
   'git_set_base_repo',
   'skill',
-  'todo',
   'set_environment_variable',
   'ask_user_question',
   'request_network_secret',

@@ -24,7 +24,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     init?(_ tool: ToolActivity, sandboxIsStarting: Bool = false) {
         let path = tool.argument("path")
         switch tool.name {
-        case "todo", "ask_user_question":
+        case "ask_user_question":
             return nil
         case "read":
             self.init(.read, "doc", "Read", "Reading", path)

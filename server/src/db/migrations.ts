@@ -165,15 +165,6 @@ export const MIGRATIONS = [
 
   CREATE UNIQUE INDEX compactions_running ON compactions (conversation_id) WHERE status = 'running';
 
-  -- The agent's task list as of an entry, so a rewind brings back the one from then.
-  CREATE TABLE todos (
-    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
-    after_entry INTEGER NOT NULL,
-    record TEXT NOT NULL,
-    PRIMARY KEY (session_id, conversation_id, after_entry)
-  ) STRICT, WITHOUT ROWID;
-
   -- What a client asked of a session besides a message, each once. The highest seq of a kind in a conversation is its
   -- current one. An operation ID is new in both this table and inputs.
   CREATE TABLE operations (

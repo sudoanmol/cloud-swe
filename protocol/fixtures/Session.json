@@ -79,15 +79,6 @@
       "createdAt": "2026-11-16T09:30:00.000Z"
     }
   ],
-  "todos": [
-    {
-      "id": 1,
-      "subject": "Fix the token check",
-      "activeForm": "Fixing the token check",
-      "status": "in_progress",
-      "blockedBy": []
-    }
-  ],
   "backgroundCommands": [
     {
       "id": "9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b",

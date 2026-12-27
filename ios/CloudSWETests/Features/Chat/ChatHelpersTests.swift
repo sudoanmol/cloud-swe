@@ -40,19 +40,6 @@ struct ChatLinkTests {
     }
 }
 
-struct TodoProgressTests {
-    @Test func tracksInProgressTaskAndProgressFraction() throws {
-        let progress = try #require(TodoProgress(Sample.todos))
-        #expect(progress.text == "2 of 3")
-        #expect(abs(progress.fraction - 1.0 / 3) < 0.001)
-    }
-
-    @Test func hidesTheStripWhenEverythingIsDone() {
-        #expect(TodoProgress([Sample.todo(1, status: .completed)]) == nil)
-        #expect(TodoProgress([]) == nil)
-    }
-}
-
 struct QuestionAnswersTests {
     @Test func pairsEachQuestionWithItsAnswerAndDeclinesAsEmptyPairs() {
         let pairs = QuestionAnswers.pairs(of: .question(TranscriptSamples.answeredQuestion))

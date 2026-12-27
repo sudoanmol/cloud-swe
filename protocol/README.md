@@ -50,7 +50,7 @@ The same rules the server tests apply in `server/test/support/event-stream.ts`, 
 7. `live`: replace the live layer whole.
 8. Reconnect with `Last-Event-ID: <lastId>`, or `?after=<lastId>` when opening fresh from a cached transcript. Expect `session`, then `entries` if any, then `live`; or a `snapshot`, when that entry is unknown to this conversation or more than 100 entries behind the newest.
 9. Older pages: page `history` from the snapshot's `nextCursor`. It stays right as entries are appended, because it points before the first held entry.
-10. After applying a `session` or `snapshot` event, compare `session.activeConversationId` with the stream's conversation. If they differ, the session was rewound: its `run`, `pending` and `todos` now describe the new conversation. Close the stream and open the active conversation's, either without a cursor (a `snapshot` follows) or with `?after=<the newest held entry above the cut>` after dropping the held entries from the cut on, which continues without a snapshot.
+10. After applying a `session` or `snapshot` event, compare `session.activeConversationId` with the stream's conversation. If they differ, the session was rewound: its `run` and `pending` now describe the new conversation. Close the stream and open the active conversation's, either without a cursor (a `snapshot` follows) or with `?after=<the newest held entry above the cut>` after dropping the held entries from the cut on, which continues without a snapshot.
 
 ## Tolerance and samples
 

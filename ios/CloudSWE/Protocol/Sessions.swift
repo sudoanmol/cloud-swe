@@ -113,7 +113,7 @@ nonisolated struct SessionUsage: Hashable, Sendable, Decodable {
     let cost: Cost
 }
 
-/// A session. `run`, `compaction`, `compactionFailure`, `pending` and `todos` describe the active conversation.
+/// A session. `run`, `compaction`, `compactionFailure` and `pending` describe the active conversation.
 nonisolated struct Session: Hashable, Sendable, Decodable, Identifiable {
     let id: SessionID
     /// Null until the first user message is admitted.
@@ -133,7 +133,6 @@ nonisolated struct Session: Hashable, Sendable, Decodable, Identifiable {
     var questions: [Question]
     /// Open secret requests plus the most recent decided ones.
     var secretRequests: [SecretRequest]
-    var todos: [Todo]
     /// Running commands plus the most recently ended, newest first.
     var backgroundCommands: [BackgroundCommand]
     let usage: SessionUsage

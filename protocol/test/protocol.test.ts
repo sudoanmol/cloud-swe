@@ -50,7 +50,6 @@ const session = {
   repos: [],
   questions: [],
   secretRequests: [],
-  todos: [],
   backgroundCommands: [],
   usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
   archivedAt: null,

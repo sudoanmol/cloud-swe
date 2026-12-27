@@ -282,21 +282,4 @@ export class Transcript {
       .query('UPDATE sessions SET usage_json = ? WHERE id = ?')
       .run(encode(SessionUsage, total), this.#session);
   }
-
-  /** The task list as of the conversation's newest entry, as tools/todo.ts wrote it. */
-  todos(conversation: number): string | undefined {
-    return this.#db.sql
-      .query<{ record: string }, Record<string, string | number>>(
-        `${LINE} SELECT t.record FROM line JOIN todos t
-           ON t.session_id = $session AND t.conversation_id = line.id AND t.after_entry <= line.upto
-         ORDER BY t.after_entry DESC LIMIT 1`,
-      )
-      .get({ conversation, session: this.#session })?.record;
-  }
-
-  saveTodos(conversation: number, json: string) {
-    this.#db.sql
-      .query('INSERT OR REPLACE INTO todos (session_id, conversation_id, after_entry, record) VALUES (?, ?, ?, ?)')
-      .run(this.#session, conversation, this.newestId(conversation), json);
-  }
 }

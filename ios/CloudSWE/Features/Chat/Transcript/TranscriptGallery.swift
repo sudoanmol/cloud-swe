@@ -41,11 +41,6 @@ extension GalleryCatalog {
             GalleryEntry("chat", state: "subagents") {
                 GalleryChat(S.subagentSession, S.subagentEntries, expanded: ["u-6"])
             },
-            GalleryEntry("chat", state: "todos") {
-                SheetSample {
-                    TodosSheet(store: ConversationStore(snapshot: S.snapshot(S.retrySession(), S.retryEntries())))
-                }
-            },
             GalleryEntry("chat", state: "edit") {
                 GalleryChat(S.darkSession(), S.darkEntries() + S.darkFollowUp, prepare: edit)
             },

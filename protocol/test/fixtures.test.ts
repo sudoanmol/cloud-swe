@@ -206,15 +206,6 @@ const session = Session.parse({
   repos: [{ url: 'https://github.com/octo/hello', path: 'hello', base: true }],
   questions: [questions.pending],
   secretRequests: [secretRequest],
-  todos: [
-    {
-      id: 1,
-      subject: 'Fix the token check',
-      activeForm: 'Fixing the token check',
-      status: 'in_progress',
-      blockedBy: [],
-    },
-  ],
   backgroundCommands: [backgroundCommands.running],
   usage: {
     input: 1200,
