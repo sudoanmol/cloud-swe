@@ -14,7 +14,7 @@ import (
 )
 
 // The protocol of the helper inside a sandbox is described in ../guest/src/serve/mod.rs: one call per connection, one line of
-// JSON each way, and raw bytes after it for files and ports.
+// JSON each way, and raw bytes after it for files.
 const guestPort = 1024
 
 type guestCall struct {
@@ -24,7 +24,6 @@ type guestCall struct {
 	TimeoutMs int64  `json:"timeoutMs,omitempty"`
 	Length    *int64 `json:"length,omitempty"`
 	Max       int64  `json:"max,omitempty"`
-	Port      int    `json:"port,omitempty"`
 	Ns        string `json:"ns,omitempty"`
 }
 

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -594,10 +593,8 @@ func TestNothingIsKeptOfASandboxThatIsGone(t *testing.T) {
 			t.Errorf("the line of the delete doesn't name its chat: %s", log)
 		}
 		if what == "a delete" {
-			for _, path := range []string{"", "/ports/3000/"} {
-				if got := call(s, "GET", "/v1/sandboxes/"+first+path, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {
-					t.Errorf("a look at it%s answers %d and leaves %d boxes", path, got.Code, len(h.boxes))
-				}
+			if got := call(s, "GET", "/v1/sandboxes/"+first, nil); got.Code != http.StatusGone || len(h.boxes) != 0 {
+				t.Errorf("a look at it answers %d and leaves %d boxes", got.Code, len(h.boxes))
 			}
 		}
 	}
@@ -904,8 +901,6 @@ func TestRefusals(t *testing.T) {
 		// The source of a copy must be awake, and another sandbox.
 		{"POST", "/v1/sandboxes/" + second + "/copies", `{"id":"` + unknown + `","installationId":"installation","chat":"` + first + `"}`, 409},
 		{"POST", "/v1/sandboxes/" + first + "/copies", `{"id":"` + first + `","installationId":"installation","chat":"` + first + `"}`, 400},
-		{"GET", "/v1/sandboxes/" + second + "/ports/3000/", "", 409},
-		{"GET", "/v1/sandboxes/" + first + "/ports/70000/", "", 400},
 		{"PUT", "/v1/sandboxes/" + first + "/file?path=a&maxBytes=2", "abc", 413},
 		// Deleting what never existed succeeds, and a create that arrives after it makes nothing.
 		{"DELETE", "/v1/sandboxes/" + unknown, "", 200},
@@ -1055,65 +1050,6 @@ func TestCleaning(t *testing.T) {
 	}
 	if gone, err := s.deleteUnused(first, now.Add(time.Second), now); err != nil || !gone {
 		t.Errorf("not deleted: %v", err)
-	}
-}
-
-func TestPorts(t *testing.T) {
-	s, p := testServer(t)
-	seen := make(chan *http.Request, 1)
-	fakeGuest(t, p, func(call guestCall, conn net.Conn, reader *bufio.Reader) {
-		if call.Port != 3000 && call.Port != 3002 && call.Port != 3003 {
-			fmt.Fprintln(conn, `{"ok":false,"error":"not_found","message":""}`)
-			return
-		}
-		fmt.Fprintln(conn, `{"ok":true}`)
-		request, err := http.ReadRequest(reader)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		if call.Port == 3002 {
-			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nX-Large: %s\r\nContent-Length: 0\r\n\r\n", strings.Repeat("x", 2*maxHeaders))
-			return
-		}
-		if call.Port == 3003 {
-			fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nno length\r\n")
-			return
-		}
-		seen <- request
-		fmt.Fprint(conn, "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\nhello")
-	})
-
-	request := httptest.NewRequest("POST", "/v1/sandboxes/"+first+"/ports/3000/a%2Fb//../c?q=1;2", strings.NewReader("body"))
-	request.Header.Set("Authorization", "Bearer "+testToken)
-	request.Header.Set("Tailscale-User-Login", "somebody")
-	got := httptest.NewRecorder()
-	s.ServeHTTP(got, request)
-	if got.Code != http.StatusCreated || got.Body.String() != "hello" {
-		t.Errorf("answered %d %q", got.Code, got.Body)
-	}
-	request = <-seen
-	if request.RequestURI != "/a%2Fb//../c?q=1;2" || request.Host != "localhost:3000" || request.Method != "POST" {
-		t.Errorf("%s %s to %s", request.Method, request.RequestURI, request.Host)
-	}
-	if request.Header.Get("Authorization") != "" {
-		t.Error("the server's token reached the sandbox")
-	}
-	if request.Header.Get("Tailscale-User-Login") != "" {
-		t.Error("the sandbox learns who called")
-	}
-	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3001/", nil); got.Code != http.StatusNotFound {
-		t.Errorf("a port nobody listens on answers %d", got.Code)
-	}
-	if got := call(s, "GET", "/v1/sandboxes/"+first+"/ports/3002/", nil); got.Code != http.StatusBadGateway {
-		t.Errorf("headers without an end are answered with %d", got.Code)
-	}
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	defer log.SetOutput(os.Stderr)
-	call(s, "GET", "/v1/sandboxes/"+first+"/ports/3003/", nil)
-	if logged.Len() > 0 {
-		t.Errorf("a program in the sandbox had this logged: %s", &logged)
 	}
 }
 
