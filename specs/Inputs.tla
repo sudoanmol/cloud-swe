@@ -58,7 +58,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-22. The gate is `admission` in controller.ts, one lock per
+  Last confirmed against the code on 2026-12-23. The gate is `admission` in controller.ts, one lock per
   session; a cancel executes outside it, and stops the open commands of the messages it froze.
 *)
 EXTENDS Naturals, FiniteSets

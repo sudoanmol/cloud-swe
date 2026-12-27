@@ -293,6 +293,15 @@ export function sandboxView(db: StateDb, environment: string) {
   };
 }
 
+/** Every value of the environment, network secrets included, for taking them out of text (lib/redact.ts). */
+export function secretValues(db: StateDb, environment: string): string[] {
+  const stored = read(db, environment);
+
+  return [...Object.values(stored?.variables ?? {}), ...Object.values(stored?.networkSecrets ?? {})].map(
+    ({ value }) => value,
+  );
+}
+
 /** Every network secret as the header it goes in, by host. */
 export function networkHeaders(db: StateDb, environment: string): HostHeaders {
   const stored = read(db, environment);

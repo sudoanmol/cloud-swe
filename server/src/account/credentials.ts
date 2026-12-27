@@ -1,4 +1,6 @@
-import type { ModelProvider } from '@cloud-swe/protocol';
+import { unescape } from 'node:querystring';
+
+import { ModelProvider } from '@cloud-swe/protocol';
 import {
   ModelCredentialParams,
   ModelCredentialStatus,
@@ -36,7 +38,30 @@ const FALLBACK = {
   openai: 'OPENAI_API_KEY',
 } as const satisfies Record<ModelProvider, keyof Env>;
 
-type CredentialEnv = Pick<Env, (typeof FALLBACK)[ModelProvider] | 'GITHUB_APP_CLIENT_ID' | 'GITHUB_APP_PRIVATE_KEY'>;
+// The server's other keys that no text it passes on may hold.
+const PLATFORM_KEYS = [
+  'E2B_API_KEY',
+  'FIRECRAWL_API_KEY',
+  'GITHUB_APP_CLIENT_SECRET',
+  'GITHUB_APP_PRIVATE_KEY',
+  'MASTER_KEY',
+] as const satisfies ReadonlyArray<keyof Env>;
+
+type CredentialEnv = Pick<
+  Env,
+  | (typeof FALLBACK)[ModelProvider]
+  | (typeof PLATFORM_KEYS)[number]
+  | 'GITHUB_APP_CLIENT_ID'
+  | 'OTEL_EXPORTER_OTLP_HEADERS'
+>;
+
+/** The values in the trace service's headers, and each word of one: the key alone in `Bearer <key>`. */
+const headerValues = (headers = ''): string[] =>
+  headers.split(',').flatMap((header) => {
+    const value = unescape(header.slice(header.indexOf('=') + 1)).trim();
+
+    return [value, ...value.split(/\s+/)];
+  });
 
 export class Credentials {
   // Both in memory only, so no GitHub token is written to disk; a restart just mints a new one. Callers that ask at the
@@ -83,6 +108,14 @@ export class Credentials {
 
   modelKey(provider: ModelProvider): string | undefined {
     return this.model(provider).key;
+  }
+
+  /** Every key of the server and its providers, for taking them out of text (lib/redact.ts). */
+  secrets(): string[] {
+    const models = ModelProvider.options.map((provider) => this.modelKey(provider));
+    const tracing = headerValues(this.env.OTEL_EXPORTER_OTLP_HEADERS);
+
+    return [...models, ...tracing, ...PLATFORM_KEYS.map((name) => this.env[name])].filter((key) => key !== undefined);
   }
 
   modelStatus(provider: ModelProvider) {

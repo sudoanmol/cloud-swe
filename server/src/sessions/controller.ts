@@ -4,6 +4,7 @@ import {
   type CancelRunRequest,
   CancelRunResponse,
   type CompactRequest,
+  type ModelProvider,
   type OperationReceipt,
   type PageQuery,
   type RewindRequest,
@@ -282,11 +283,32 @@ export class SessionController {
 
     if (!found.ok) return found;
     const ready = await readyProvider(host.models, found.value);
+    const retry = store.operationKind(request.operationId) === 'message';
+
+    // From here, so the trace of a run has the wait for its sandbox in it. One already going on keeps its own.
+    const traced = !retry && host.trace.on && host.trace.beginRun((await found.value.agent(BG)).model, request.text);
+    let admitted = false;
+
+    try {
+      const result = await this.admitOnce(found.value, request, { ready, retry, system });
+      admitted = result.ok;
+
+      return result;
+    } finally {
+      if (traced && !admitted) host.trace.endRun('refused');
+    }
+  }
+
+  private async admitOnce(
+    { id }: Conversation,
+    request: SubmitMessageRequest,
+    { ready, retry, system }: { ready: Result<ModelProvider>; retry: boolean; system: true | undefined },
+  ): Promise<Result<OperationReceipt>> {
+    const { host, store } = this;
+    const conversationId = String(id);
 
     // A retry of an admitted message gets its receipt and never starts, pays for or replaces a sandbox; nor does a new
     // message the session would refuse for its conversation, its model or an operation ID another request took.
-    const retry = store.operationKind(request.operationId) === 'message';
-
     if (!retry) {
       const blocked =
         operationTaken(store, request.operationId) ??

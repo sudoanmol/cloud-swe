@@ -48,7 +48,8 @@ export function gif(width: number, height: number, padding = 1000) {
   header.writeUInt16LE(width, 6);
   header.writeUInt16LE(height, 8);
 
-  return Buffer.concat([header, randomBytes(padding)]);
+  // `;` ends the file, or the random bytes would sometimes begin a picture of some other size.
+  return Buffer.concat([header, Buffer.from(';'), randomBytes(padding)]);
 }
 
 /** A PNG that decodes: every pixel `rgb`, or random ones, so each image's base64 is its own. */

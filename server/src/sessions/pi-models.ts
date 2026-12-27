@@ -9,9 +9,11 @@ import { BACKGROUND_CONTEXT as BG } from '@earendil-works/chord/context';
 import type {
   Api,
   AssistantMessage,
+  AssistantMessageEvent,
   AssistantMessageEventStream,
   CredentialStore,
   Model,
+  StreamOptions,
   TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { createModels, type Provider } from '@earendil-works/pi-ai/models';
@@ -28,6 +30,7 @@ import type { ModelImage } from '../images/attachments.ts';
 import { withImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
+import type { SessionTrace } from '../telemetry.ts';
 import { failureMessage } from './failures.ts';
 
 // How each provider says it declined a request, as Pi words it: Anthropic, then Google, then OpenAI.
@@ -71,10 +74,16 @@ const noUsage = (): SessionUsage => ({
 function sanitizedStream(
   model: Model<Api>,
   open: () => Promise<AssistantMessageEventStream>,
+  traced: ((event: AssistantMessageEvent) => void) | undefined,
 ): AssistantMessageEventStream {
   const output = createAssistantMessageEventStream();
 
-  const message = (aborted: boolean, errorMessage: string): AssistantMessage => ({
+  const push = (event: AssistantMessageEvent) => {
+    traced?.(event);
+    output.push(event);
+  };
+
+  const message = (aborted: boolean, errorMessage: string, usage = noUsage()): AssistantMessage => ({
     role: 'assistant',
     api: model.api,
     provider: model.provider,
@@ -83,35 +92,35 @@ function sanitizedStream(
     stopReason: aborted ? 'aborted' : 'error',
     errorMessage,
     timestamp: Date.now(),
-    usage: noUsage(),
+    usage,
   });
 
-  const failed = (aborted: boolean, raw: string) =>
+  const failed = (aborted: boolean, raw: string, usage?: SessionUsage) =>
     aborted
-      ? message(true, 'Model request cancelled')
-      : message(false, failureMessage(classifyProviderError(message(false, raw))));
+      ? message(true, 'Model request cancelled', usage)
+      : message(false, failureMessage(classifyProviderError(message(false, raw))), usage);
 
   void (async () => {
     try {
       for await (const event of await open()) {
         if (event.type === 'error') {
-          output.push({
+          push({
             type: 'error',
             reason: event.reason,
-            error: failed(event.reason === 'aborted', event.error.errorMessage ?? ''),
+            error: failed(event.reason === 'aborted', event.error.errorMessage ?? '', event.error.usage),
           });
 
           return;
         }
 
-        output.push(event);
+        push(event);
 
         if (event.type === 'done') return;
       }
 
-      output.push({ type: 'error', reason: 'error', error: failed(false, 'Provider stream ended without a result') });
+      push({ type: 'error', reason: 'error', error: failed(false, 'Provider stream ended without a result') });
     } catch (error) {
-      output.push({ type: 'error', reason: 'error', error: failed(false, String(error)) });
+      push({ type: 'error', reason: 'error', error: failed(false, String(error)) });
     }
   })();
 
@@ -124,10 +133,18 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
+/** What Pi's options tell of a request: only a title has no Pi session, and only a summary is never cached. */
+function purposeOf(options: StreamOptions | undefined) {
+  if (options?.sessionId === undefined) return 'title';
+
+  return options.cacheRetention === 'none' ? 'compaction' : 'answer';
+}
+
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */
 export function sessionProvider<TApi extends Api>(
   provider: Provider<TApi>,
   imageOf: (attachmentId: string) => Promise<ModelImage>,
+  trace?: SessionTrace,
 ): Provider<TApi> {
   const filled = async (model: Model<TApi>, context: TranscriptContext): Promise<TranscriptContext> => {
     const room = (model.inputLimits?.maxRequestBytes ?? REQUEST_BYTES) - TEXT_BYTES;
@@ -135,25 +152,40 @@ export function sessionProvider<TApi extends Api>(
     return { ...context, messages: await withImages(context.messages, imageOf, room) };
   };
 
+  const traced = (model: Model<TApi>, { messages }: TranscriptContext, options: StreamOptions | undefined) =>
+    trace?.modelRequest(model, messages, purposeOf(options));
+
   return {
     ...provider,
     stream: (model, context, options) =>
-      sanitizedStream(model, async () => provider.stream(model, await filled(model, context), options)),
+      sanitizedStream(
+        model,
+        async () => provider.stream(model, await filled(model, context), options),
+        traced(model, context, options),
+      ),
     streamSimple: (model, context, options) =>
-      sanitizedStream(model, async () => provider.streamSimple(model, await filled(model, context), options)),
+      sanitizedStream(
+        model,
+        async () => provider.streamSimple(model, await filled(model, context), options),
+        traced(model, context, options),
+      ),
   };
 }
 
 export type ModelKeys = Pick<Credentials, 'modelKey'>;
 
-export function sessionModels(keys: ModelKeys, imageOf: (attachmentId: string) => Promise<ModelImage>) {
+export function sessionModels(
+  keys: ModelKeys,
+  imageOf: (attachmentId: string) => Promise<ModelImage>,
+  trace?: SessionTrace,
+) {
   const models = createModels({
     credentials: keyStore(keys),
     // Never fall back to the server's own environment or files for a key.
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
 
-  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider<Api>(provider, imageOf));
+  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider<Api>(provider, imageOf, trace));
 
   return models;
 }

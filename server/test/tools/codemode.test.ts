@@ -3,12 +3,14 @@ import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { CodemodeRun } from '@earendil-works/pi-codemode';
+import { z } from 'zod';
 
 import { MAX_SCRIPTS, ScriptSandbox } from '../../src/tools/scripts.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { call, model, waitFor } from '../support/rig.ts';
 import { commandIdentity, commandProgress } from '../support/sandbox-reader.ts';
+import { TOOL_NAMES } from '../support/tool-names.ts';
 
 const script = (code: string) => call('codemode', { code });
 
@@ -182,6 +184,18 @@ function start(code: string, computeMs: number, signal: AbortSignal, onWait: (ru
 }
 
 const ignore = () => undefined;
+
+test('a server that measures the agent without scripts does not offer the tool', async () => {
+  await using rig = await lifecycleRig({ EVAL_CODEMODE: 'false' });
+  const { id } = await rig.create();
+  await rig.run(id, 'Hello');
+  const { tools } = z.object({ tools: z.array(z.object({ name: z.string() })) }).parse(JSON.parse(rig.bodies[0] ?? ''));
+
+  assert.deepEqual(
+    tools.map(({ name }) => name).filter((name) => name !== '__pi_deferred_placeholder__'),
+    TOOL_NAMES.filter((name) => name !== 'codemode'),
+  );
+});
 
 test('a script is limited by all it computes, however it is split up, and by its heap', async () => {
   const { signal } = new AbortController();

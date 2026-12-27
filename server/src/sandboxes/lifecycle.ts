@@ -2,6 +2,7 @@ import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { singleFlight } from '../lib/concurrency.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
+import { tracedWake } from '../telemetry.ts';
 import { WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
 import {
   inspectWorkspace,
@@ -186,7 +187,16 @@ export class Workspaces {
   }
 
   /** Makes sure an admitted creation's own sandbox exists and runs. Safe to repeat for the same creation. */
-  async ensure(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
+  ensure(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
+    return tracedWake(
+      creation.sessionId,
+      'create',
+      () => this.create(creation),
+      (made) => (made.ok ? undefined : made.code),
+    );
+  }
+
+  private async create(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
     const made = await this.provisioning.run(creation.workspaceId, () => provision(this.db, this.env, creation));
 
     if (!made.ok) return made;
@@ -277,7 +287,12 @@ export class Workspaces {
     this.waking.add(entry.id);
 
     try {
-      return await this.wake(entry, live);
+      return await tracedWake(
+        entry.sessionId,
+        'resume',
+        () => this.wake(entry, live),
+        (refused) => refused,
+      );
     } finally {
       this.waking.delete(entry.id);
     }

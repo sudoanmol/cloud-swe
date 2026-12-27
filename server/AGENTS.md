@@ -4,7 +4,7 @@ For `server/` and its models in `specs/`. The root [`AGENTS.md`](../AGENTS.md) a
 
 ## Where things go
 
-One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The four loose files wire them together.
+One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The loose files wire them together, and `telemetry.ts` traces what they do; any folder may import it.
 
 | Folder          | Holds                                                                        |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -64,6 +64,19 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 | `--e2b --github --anthropic`          | Also a real model in a real sandbox, secrets included | About $0.05 |
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool. To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`), pass `E2B_TEMPLATE=<name>`, and delete it afterwards.
+
+### Benchmark
+
+`bun scripts/eval.ts` runs [Terminal-Bench 2.1](https://github.com/harbor-framework/terminal-bench-2-1) tasks through this checkout's server, one at a time, each in its own image with the sandbox double inside. Run it without arguments for its commands. Everything it keeps is in `.eval/`, which Git ignores. Most images are x86-64 only, so score on a Linux machine of that kind, as root or with `sudo` that asks nothing.
+
+1. `isolation <host:port …>` once after each boot, with every address a task must not reach: the live server, SSH, another machine on the tailnet. `run` checks them again each time and refuses without it.
+2. `oracle <task …>` before paying: each task's own solution must score 1.
+3. `ANTHROPIC_API_KEY=… bun scripts/eval.ts run chosen --max-cost-usd <dollars> --repeat 3 --variant <name>`. `chosen` is the list in `scripts/eval/tasks.ts`. Add `--server-env NAME=VALUE` for the setting under test, and `OTEL_*` in the environment to trace. The budget is checked before each task, so the last one can pass it.
+4. `report <results.jsonl …>` with the files of both variants. The score is the cost per solved task; the share solved must not drop.
+5. `clean` after a run that was killed.
+
+- **The task's folder has two names in there.** The double's file calls refuse any path outside its own folder, so a volume shows the task's folder in both places, and the message tells the model.
+- **Never score on a Mac:** no firewall rule reaches Docker's virtual machine there, so `run` needs `--local-unprotected`.
 
 ## Models
 

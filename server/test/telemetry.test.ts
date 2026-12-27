@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { z } from 'zod';
+
+import { readEnv } from '../src/env.ts';
+import { putEnvironment, setNetworkSecret, setVariable } from '../src/environments/environments.ts';
+import { imageRef } from '../src/images/image-refs.ts';
+import { redactForTrace, startTelemetry, stopTelemetry } from '../src/telemetry.ts';
+import { realPng, upload } from './support/images.ts';
+import { lifecycleRig } from './support/lifecycle-rig.ts';
+import { modelAnswer, providerError } from './support/model-answer.ts';
+import { call, model, runEnded, waitFor } from './support/rig.ts';
+import { settings } from './support/server.ts';
+
+const Value = z.object({
+  stringValue: z.string().optional(),
+  intValue: z.coerce.number().optional(),
+  doubleValue: z.number().optional(),
+  arrayValue: z.object({ values: z.array(z.object({ stringValue: z.string() })) }).optional(),
+});
+
+const Export = z.object({
+  resourceSpans: z.array(
+    z.object({
+      scopeSpans: z.array(
+        z.object({
+          spans: z.array(
+            z.object({
+              name: z.string(),
+              traceId: z.string(),
+              spanId: z.string(),
+              parentSpanId: z.string().optional(),
+              status: z.object({ code: z.number().optional(), message: z.string().optional() }),
+              attributes: z.array(z.object({ key: z.string(), value: Value })),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+type Attribute = string | number | string[] | undefined;
+
+/** Listens where OpenTelemetry sends traces when nothing says otherwise. */
+function collector() {
+  const bodies: string[] = [];
+
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 4318,
+    async fetch(request) {
+      bodies.push(await request.text());
+
+      return Response.json({});
+    },
+  });
+
+  return {
+    url: 'http://127.0.0.1:4318',
+    bodies,
+    spans: () =>
+      bodies
+        .flatMap((body) => Export.parse(JSON.parse(body)).resourceSpans)
+        .flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans }) => spans))
+        .map(({ attributes, ...span }) => ({
+          ...span,
+          attributes: Object.fromEntries(
+            attributes.map(({ key, value }): [string, Attribute] => [
+              key,
+              value.stringValue ??
+                value.intValue ??
+                value.doubleValue ??
+                value.arrayValue?.values.map(({ stringValue }) => stringValue),
+            ]),
+          ),
+        })),
+    [Symbol.asyncDispose]: () => server.stop(true),
+  };
+}
+
+/** Sends traces to `url` as the server's process would, until disposed. */
+function tracing(url: string, more: Record<string, string> = {}) {
+  const env = { OTEL_EXPORTER_OTLP_ENDPOINT: url, ...more };
+  // The exporter reads its address from the process.
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = url;
+  startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused', ...env }));
+
+  return {
+    async [Symbol.asyncDispose]() {
+      await stopTelemetry();
+      delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+    },
+  };
+}
+
+const MODEL_KEY = 'planted-model-key-value';
+const VARIABLE = 'planted "odd"\nvariable-tail';
+const NEW_VARIABLE = 'planted-new-variable';
+const NETWORK = 'planted-network-value';
+const PROVIDER_DETAIL = 'planted-provider-detail';
+
+test('a run is one trace of its wake, model requests and tools, with no secret or image in it', async () => {
+  await using collected = collector();
+  const picture = realPng(24, 24);
+
+  {
+    await using _ = tracing(collected.url, { EVAL_TASK_ID: 'task-7', EVAL_VARIANT: 'idea-1' });
+    await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: MODEL_KEY });
+    const { db } = rig.services();
+    putEnvironment(db, 'dev');
+    setVariable(db, 'dev', 'DATABASE', VARIABLE, { kind: 'client' });
+    setNetworkSecret(db, 'dev', 'KEY', { value: NETWORK, hosts: ['api.example.test'], header: 'x-key' });
+
+    const { id } = await rig.create('dev');
+    const image = crypto.randomUUID();
+    assert.ok((await upload(rig.base(), id, image, picture)).ok);
+    // As JSON, which a trace holds as JSON again.
+    const print = `echo '${JSON.stringify([MODEL_KEY, VARIABLE, NETWORK])}'; printf '${picture.toString('base64')}'`;
+
+    const answers = [
+      () => modelAnswer(model.id, [rig.bash(print), call('codemode', { code: `await tools.read({ path: 'none' })` })]),
+      () => modelAnswer(model.id, [call('set_environment_variable', { name: 'NEW', value: NEW_VARIABLE })]),
+      () => providerError(400, 'invalid_request_error', PROVIDER_DETAIL),
+    ];
+
+    rig.setAnswer(() => answers.shift()?.() ?? modelAnswer(model.id));
+    await rig.accepted(await rig.submit(id, { text: `Use ${VARIABLE}`, attachments: [image] }));
+    const { run } = await waitFor(() => rig.session(id), runEnded);
+    assert.equal(run.kind, 'failed', 'the provider refused the second request');
+  }
+
+  const spans = collected.spans();
+  const [run] = spans.filter(({ name }) => name === 'agent.run');
+  assert.ok(run);
+  const inRun = spans.filter(({ traceId }) => traceId === run.traceId);
+  const named = (name: string) => inRun.filter((span) => span.name === name);
+
+  const chats = named('gen_ai.chat').filter(({ attributes }) => attributes['cloud_swe.purpose'] === 'answer');
+  assert.equal(chats.length, 3);
+  assert.ok(chats.every(({ parentSpanId }) => parentSpanId === run.spanId));
+  const [first, , last] = chats;
+  assert.equal(first?.attributes['gen_ai.request.model'], model.id);
+  assert.equal(first?.attributes['gen_ai.usage.output_tokens'], 5);
+  assert.equal(typeof first?.attributes['cloud_swe.ttft_ms'], 'number');
+  assert.ok(last?.status.message, 'a refused request is marked as failed');
+
+  assert.equal(named('tool.bash')[0]?.parentSpanId, run.spanId);
+  const [script] = named('tool.codemode');
+  assert.ok(script);
+  assert.equal(named('tool.read')[0]?.parentSpanId, script.spanId, 'a nested call is under its script');
+  assert.ok(spans.some(({ name, attributes }) => name === 'sandbox.wake' && attributes['cloud_swe.wake'] === 'create'));
+
+  assert.equal(run.attributes['cloud_swe.turns'], 2);
+  assert.equal(run.attributes['cloud_swe.variant'], 'idea-1');
+  assert.deepEqual(run.attributes['langfuse.trace.tags'], ['pi-durable', 'anthropic', model.id, 'task-7']);
+
+  // The planted values were in what the spans show, and only they are gone.
+  assert.equal(run.attributes['langfuse.observation.input'], 'Use [redacted]');
+  assert.match(String(named('tool.bash')[0]?.attributes['langfuse.observation.output']), /(?:\[redacted\][\\",]+){2}/);
+  const sent = collected.bodies.join('\n');
+  assert.ok(sent.includes('{"key":"deployment.environment.name","value":{"stringValue":"eval"}}'));
+  assert.match(String(named('tool.set_environment_variable')[0]?.attributes['langfuse.observation.input']), /"NEW"/);
+  for (const planted of [MODEL_KEY, 'variable-tail', NEW_VARIABLE, NETWORK, PROVIDER_DETAIL])
+    assert.ok(!sent.includes(planted), planted);
+  assert.ok(!sent.includes(picture.toString('base64').slice(100, 200)), 'image data');
+});
+
+test('images and long text are replaced by what they are', () => {
+  const id = crypto.randomUUID();
+  const image = (data: string) => ({ type: 'image', data, mimeType: 'image/png' });
+
+  assert.deepEqual(JSON.parse(redactForTrace([image(imageRef(id)), image('A'.repeat(400))], [])), [
+    { type: 'image', attachmentId: id, mediaType: 'image/png' },
+    { type: 'image', mediaType: 'image/png', bytes: 300 },
+  ]);
+
+  const long = redactForTrace(`${'start '.repeat(20_000)}end`, []);
+  assert.ok(long.length < 33_000 && long.startsWith('start') && long.endsWith('end'));
+});
+
+test('numbers alone are sent when content is off', async () => {
+  await using collected = collector();
+
+  {
+    await using _ = tracing(collected.url, { OTEL_CAPTURE_CONTENT: 'false' });
+    await using rig = await lifecycleRig();
+    await rig.run((await rig.create()).id, 'A private question');
+  }
+
+  assert.ok(collected.spans().some(({ name }) => name === 'agent.run'));
+  assert.ok(!collected.bodies.join('\n').includes('A private question'));
+});
+
+test('without an address nothing is sent, not even to the default one', async () => {
+  await using collected = collector();
+
+  {
+    startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused' }));
+    await using rig = await lifecycleRig();
+    await rig.run((await rig.create()).id, 'Hello');
+    await stopTelemetry();
+  }
+
+  assert.deepEqual(collected.bodies, []);
+});
