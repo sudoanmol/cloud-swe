@@ -8,7 +8,7 @@ import { headers, model, refusal, sandboxSettled, waitFor } from '../support/rig
 
 test('sessions are created once each, and survive a restart', async (t) => {
   await using rig = await lifecycleRig({ MODEL_ID: model.id });
-  const intent = CreateSessionRequest.parse({ operationId: crypto.randomUUID(), template: 'base', model });
+  const intent = CreateSessionRequest.parse({ operationId: crypto.randomUUID(), model });
   const post = (body: string) => fetch(new URL('/v1/sessions', rig.base()), { method: 'POST', headers, body });
   const create = (body: CreateSessionRequest) => post(JSON.stringify(body));
   const list = async () => (await rig.list()).sessions;
@@ -31,7 +31,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
       {},
       { ...intent, token: 'never-accepted' },
       { ...intent, model: { provider: 'other', id: 'other' } },
-      { ...intent, template: 'not-allowlisted' },
+      { ...intent, template: 'no-such-field' },
       { ...intent, workspaceId: crypto.randomUUID() },
     ]) {
       const response = await post(JSON.stringify(value));
@@ -86,7 +86,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
     assert.equal(provisions(session.workspace.id), 1, 'retries never provision a second sandbox');
     assert.equal(provisions(first.workspace.id), 1);
 
-    // Omitting template and model applies defaults, and naming them on a retry is a different body (conflict).
+    // Omitting the model applies the default, and naming it on a retry is a different body (conflict).
     const bare = { operationId: crypto.randomUUID() };
     const bareCreated = await post(JSON.stringify(bare));
     assert.equal(bareCreated.status, 201, await bareCreated.clone().text());
@@ -108,21 +108,9 @@ test('sessions are created once each, and survive a restart', async (t) => {
   });
 });
 
-test('a provider with no key fails closed, and a sandbox at another one still holds its slot', async () => {
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
-  const noProvider = { WORKSPACE_BACKEND: 'e2b' };
+test('a provider with no key fails closed', async () => {
+  await using rig = await lifecycleRig({ WORKSPACE_BACKEND: 'vm' });
 
-  const refused = async () => refusal(await rig.createResponse());
-  const notConfigured = { status: 503, code: 'sandbox_not_configured' };
-
-  await rig.restart(undefined, noProvider);
-  assert.deepEqual(await refused(), notConfigured);
+  assert.deepEqual(await refusal(await rig.createResponse()), { status: 503, code: 'sandbox_not_configured' });
   assert.deepEqual((await rig.list()).sessions, []);
-
-  await rig.restart(undefined, { WORKSPACE_BACKEND: 'docker' });
-  await rig.create();
-
-  // It runs where it was made, whatever new ones use.
-  await rig.restart(undefined, noProvider);
-  assert.deepEqual(await refused(), { status: 409, code: 'sandbox_limit_reached' });
 });

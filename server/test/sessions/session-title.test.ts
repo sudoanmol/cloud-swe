@@ -111,7 +111,7 @@ test(
   { timeout: 180_000 },
   async (t) => {
     const key = `sk-ant-title-test-${crypto.randomUUID()}`;
-    await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: key, MAX_SANDBOXES: '6' });
+    await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: key });
 
     const listed = async (id: string) => (await rig.row(id))?.title;
 

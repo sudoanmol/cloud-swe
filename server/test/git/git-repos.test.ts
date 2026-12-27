@@ -107,6 +107,13 @@ test('a clone that is killed leaves no checkout, so the next one starts over', a
     execFileSync('git', ['init', '-q', 'up'], { cwd: home });
     execFileSync('bash', script(join(home, 'up')), { cwd: home, env, stdio: 'ignore' });
     assert.equal(existsSync(join(home, 'repo', '.git')), true);
+
+    // A subagent's clone of a repository that has no commit at its server gets the subagent's branch all the same.
+    const start = { commit: 'a'.repeat(40), branch: 'subagent/look' };
+    const again = cloneScript({ url: join(home, 'up'), path: 'again', start });
+    assert.match(execFileSync('bash', ['-c', again], { cwd: home, env }).toString(), /isn't at GitHub/);
+    const branch = execFileSync('git', ['-C', 'again', 'branch', '--show-current'], { cwd: home });
+    assert.equal(branch.toString(), 'subagent/look\n');
   } finally {
     await rm(home, { recursive: true, force: true });
   }

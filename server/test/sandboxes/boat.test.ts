@@ -6,6 +6,7 @@ import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
 import { setNetworkSecret } from '../../src/environments/environments.ts';
 import { boat } from '../../src/sandboxes/boat.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
+import { listSandboxes } from '../../src/sandboxes/index.ts';
 import { RoomLine } from '../../src/sandboxes/room.ts';
 import { installationId, readWorkspace, sessionCreation } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
@@ -17,7 +18,6 @@ import { vmDouble } from '../support/vm-double.ts';
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', BOAT_REST_MS: '200' };
 
 const NO_KEYS = {
-  E2B_API_KEY: undefined,
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
   SANDBOX_HOST_URL: undefined,
@@ -252,6 +252,23 @@ test('a create whose answer got lost is found again, and never makes a second sa
   assert.equal(double.starts.length, 1, 'its label found it');
 });
 
+test('a chat for which Boat may hold more than one sandbox gets no other one', async () => {
+  await using server = await atBoat({ BOAT_SILENT_MS: '300' });
+  const { rig, double } = server;
+  double.loses = true;
+  // Two that carry the chat's label. Nobody can say which one is its own.
+  double.twice = true;
+
+  const log = await printed(async () => {
+    const { id } = await rig.create();
+    await rig.run(id, 'go', rig.bash('echo here'));
+  });
+
+  assert.match(log, /sandbox_creation_unconfirmed/);
+  assert.match(rig.lastOutput(), /could not be started/);
+  assert.equal(double.starts.length, 1);
+});
+
 test('a chat waits while Boat has no machine, and asks with a new key after each refusal', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
@@ -461,10 +478,6 @@ for (const [status, code] of [
     await waitFor(
       () => rig.api(`/v1/sessions/${next.id}/files`),
       (response) => response.status === 200,
-    );
-    await waitFor(
-      () => rig.services().workspaces.shortage() ?? 'none',
-      (why) => why === 'none',
     );
     assert.equal((await rig.session(broken.id)).workspace.state, 'waiting');
     assert.equal(double.of(awake.workspace.id)?.ttlSeconds, 900);
@@ -1128,11 +1141,33 @@ test('sandboxes are listed from every page, and one that is gone is replaced', a
   double.pageSize = 1;
   const chats = [await rig.create(), await rig.create(), await rig.create()];
   const env = { ...double.settings, ...NO_KEYS };
-  const listed = await boat.list(env, installationId(rig.services().db), AbortSignal.timeout(5000));
+  const installation = installationId(rig.services().db);
+  const listed = await boat.list(env, installation, AbortSignal.timeout(5000));
   assert.deepEqual(
     listed.map(({ sandboxId }) => sandboxId).toSorted(),
     chats.map(({ workspace }) => double.of(workspace.id)?.id).toSorted(),
   );
+  // The sweep sees none whose age nobody knows, and none of another installation, whatever Boat lists.
+  const [undated, foreign, own] = chats.map(({ workspace }) => double.of(workspace.id));
+  assert.ok(undated && foreign && own);
+  const mark = `${foreign.workspaceId}","cloud-swe-installation":"`;
+  const { createdAt } = undated;
+  undated.createdAt = '';
+  rig.setIntercept(async (request) => {
+    const answer = await double.intercept(request);
+
+    return answer && request.search.includes('label=')
+      ? new Response((await answer.text()).replace(mark + installation, `${mark}another`))
+      : answer;
+  });
+  const swept = await listSandboxes(env, 'boat', installation);
+  assert.ok(!(swept instanceof Error));
+  assert.deepEqual(
+    swept.map(({ sandboxId }) => sandboxId),
+    [own.id],
+  );
+  undated.createdAt = createdAt;
+  rig.setIntercept(double.intercept);
 
   const [gone] = chats;
   assert.ok(gone);

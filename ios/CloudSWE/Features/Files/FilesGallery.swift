@@ -15,7 +15,6 @@ extension GalleryCatalog {
             filesEntry("loading") { $0.holdNext(.files) },
             filesEntry("deleted", workspace: .deleted) { $0.onEvery(.files, .fail(.refusal(.sandboxDeleted))) },
             filesEntry("no-starts", workspace: .stopped) { $0.onEvery(.files, .fail(.refusal(.sandboxNoStarts))) },
-            filesEntry("limit", workspace: .stopped) { $0.onEvery(.files, .fail(.refusal(.sandboxLimitReached))) },
             filesEntry("empty", path: "cloud-swe/docs") { service in
                 service.update { $0.directories["cloud-swe/docs"] = Sample.directory("cloud-swe/docs", entries: []) }
             },

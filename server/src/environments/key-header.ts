@@ -26,9 +26,10 @@ export const HeaderFormat = z
   .string()
   .max(64)
   .regex(/^[\x20-\x7e]*$/)
-  .refine((format) => format.split(/\{key\}|\{base64\}/).length === 2, 'Use {key} or {base64} once, as in Bearer {key}')
-  // The provider fills in `${e2b.…}` itself, from the account's stored secrets, and refuses every header over a broken one.
-  .refine((format) => !format.includes('$'), 'A format has no $');
+  .refine(
+    (format) => format.split(/\{key\}|\{base64\}/).length === 2,
+    'Use {key} or {base64} once, as in Bearer {key}',
+  );
 
 /** How most APIs take a key: as a bearer token in `Authorization`, and bare in a header of their own. */
 export const defaultFormat = (header: string) => (header.toLowerCase() === 'authorization' ? 'Bearer {key}' : '{key}');
@@ -45,15 +46,8 @@ export function headerValue({ value, header, format = defaultFormat(header) }: H
 
 const HEADER_VALUE = new RegExp(`^[\\x20-\\x7e]{1,${ENVIRONMENT_LIMITS.networkSecretLength}}$`);
 
-/**
- * Whether the key fits its header, which is plain text and which the format's own text counts towards. The provider would
- * fill in a `${e2b.…}` itself.
- */
-export function fitsHeader(secret: HeaderParts): boolean {
-  const header = headerValue(secret);
-
-  return HEADER_VALUE.test(header) && !header.includes('${e2b.');
-}
+/** Whether the key fits its header, which is plain text and which the format's own text counts towards. */
+export const fitsHeader = (secret: HeaderParts): boolean => HEADER_VALUE.test(headerValue(secret));
 
 /** Where an agent wants a secret sent. An absent header or format keeps what the secret has, or its default. */
 export const NetworkAccess = z.strictObject({

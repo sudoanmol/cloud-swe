@@ -93,8 +93,7 @@ async function busy(rig: Awaited<ReturnType<typeof family>>, chats: readonly str
 }
 
 test("a subagent works in its parent's sandbox, with its tools and its files as they are", async () => {
-  // The cap would leave no place for another sandbox.
-  await using rig = await family(undefined, { MAX_SANDBOXES: '1' });
+  await using rig = await family();
   const { id, child, workspace } = rig;
   await rig.sh(id, 'mkdir -p repo && echo "not committed" > repo/draft');
   assert.match(await rig.use(child, 'read', { path: 'repo/draft' }), /not committed/);
@@ -121,7 +120,6 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
   assert.equal(rig.creates().length, 1);
 
   // No other chat gets it.
-  await rig.restart(undefined, { MAX_SANDBOXES: undefined });
   const other = await rig.create();
   assert.equal(await rig.sh(other.id, 'cat repo/draft 2>/dev/null || echo nothing'), 'nothing\n');
   assert.notEqual((await rig.session(other.id)).workspace.id, workspace.id);

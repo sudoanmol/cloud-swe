@@ -20,7 +20,6 @@ test('the initial repo is registered with the session, a dot-named repo gets a u
 
   const refused = await api('/v1/sessions', 'POST', {
     operationId: crypto.randomUUID(),
-    template: 'base',
     model: session.model,
     repo: { url: 'https://example.com/~tilde' },
   });

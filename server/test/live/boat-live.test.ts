@@ -36,7 +36,6 @@ const {
 } = process.env;
 
 const env = {
-  E2B_API_KEY: undefined,
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
   SANDBOX_HOST_URL: undefined,
@@ -56,7 +55,6 @@ const copies: ReturnType<typeof newCreation>['workspaceId'][] = [];
 const newCreation = () =>
   SessionCreation.parse({
     request: { operationId: crypto.randomUUID() },
-    template: 'cloud-swe',
     model: { ...model, effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),

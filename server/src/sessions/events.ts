@@ -11,7 +11,7 @@ import type { ConversationState } from './transcript.ts';
 const FRAME_WINDOW = '100 millis';
 
 // The states of a sandbox that change without a heartbeat to say so.
-const CHANGING: ReadonlySet<WorkspaceState> = new Set(['starting', 'waiting', 'unreachable']);
+const CHANGING: ReadonlySet<WorkspaceState> = new Set(['starting', 'waiting', 'stopped', 'unreachable']);
 
 /** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
 export type EventSource = {
@@ -175,9 +175,8 @@ export function events(source: EventSource, after: string | undefined, heartbeat
       Effect.promise(async () => {
         const heartbeat = !sent || signals.includes('heartbeat');
 
-        // One that is starting, or that could not be made and may be tried again, is looked up on every frame, so a
-        // client sees it ready without waiting for the heartbeat. The provider's own `unreachable` is a cached answer. So
-        // is one that waits for room, or did until now.
+        // One that is starting, sleeps, waits for room or could not be made is looked up on every frame, so a client sees
+        // it ready without waiting for the heartbeat. What the provider says of it is a cached answer.
         if (heartbeat || CHANGING.has(workspace) || source.waitsForRoom()) workspace = await source.workspace();
         const state = source.read(workspace);
 

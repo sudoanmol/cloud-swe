@@ -27,7 +27,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 ## Working rules
 
 - **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
-- **E2B, Boat and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
+- **Boat and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
 - **A tool** is made with `defineTool` (`harness/tools.ts`). Set `replay: 'safe'` only if running a call twice does no more than running it once. The harness imports no tool, model or image code: it is given them.
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
@@ -43,7 +43,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **No test waits on a production timer.** Each timer is a setting in `server/src/env.ts` with its real value as the default; a test passes a short one to its rig. Never set these in production.
 - **Keep shortened limits apart,** so the wrong path can't pass too. Keep a silence limit at 2.5 s or more: a loaded machine stalls.
 - **A rule about time gets a unit test with a made-up clock,** at the real values, as in `server/test/harness/retry.test.ts`. `support/runner-rig.ts` runs the loop with a scripted model and no server.
-- **Order events with a gate** (`hold()` in `server/test/sandboxes/sandbox-cap.test.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
+- **Order events with a gate** (`hold()` in `server/test/support/lifecycle-rig.ts`) and wait with `waitFor`. A fixed sleep is only for checking that nothing happened.
 - **Assert the effect, not the number of calls.** Timers send their own.
 - **Tool calls in one answer run in parallel:** find a command by its text, not its place.
 - **A test that expects to find nothing first proves it can find something.** `printed()` returns what the server logged; give it a line that must be there.
@@ -58,16 +58,16 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
 
-| Flag                                  | Real                                                  | Cost        |
-| ------------------------------------- | ----------------------------------------------------- | ----------- |
-| `--e2b`                               | Sandboxes, which it deletes                           | Cents       |
-| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up      | Free        |
-| `--anthropic`, `--google`, `--openai` | That provider's models                                | Cents       |
-| `--e2b --github --anthropic`          | Also a real model in a real sandbox, secrets included | About $0.05 |
+| Flag                                  | Real                                                    | Cost        |
+| ------------------------------------- | ------------------------------------------------------- | ----------- |
+| `--vm`                                | Sandboxes on a sandbox server, which must be a test one | Free        |
+| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up        | Free        |
+| `--anthropic`, `--google`, `--openai` | That provider's models                                  | Cents       |
+| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included   | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes four of the plan's starts.
 
-Run the last after changing `prompts/environment.md` or the `request_network_secret` tool. To try a template change, build it under another name (`bun run --cwd server e2b:template <name>`), pass `E2B_TEMPLATE=<name>`, and delete it afterwards.
+Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
 ### Benchmark
 
@@ -83,13 +83,13 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds seven TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
 - **A step** is the code between two calls that leave the process. Model such a call as two steps: the far side acting, and the answer arriving.
 - **Fairness** goes only to steps the server or client must take, never to a person's choice.
-- **Known limits, not bugs:** `SandboxCap.SandboxCallResumes.cfg`, `Inputs.ClientForgetsCancel.cfg`.
+- **A known limit, not a bug:** `Inputs.ClientForgetsCancel.cfg`.
 - **After a large change, and before upgrading everystate,** run TLC too. Keep models valid for both: write `[][(x \in S) => …]_vars`, with the brackets.
 
 ## Lessons
@@ -102,16 +102,9 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
 - A zod object keeps the schema's order of keys, not the input's: compare stored JSON only with JSON that went through the same schema.
 
-**E2B**
-
-- A new tool, or a change to `cswe-exec`, reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`, which needs rustup). A sandbox made before keeps the old one.
-- `setEnvs` reaches only the build. A variable for commands goes in a file under `/etc/profile.d/`, which also runs in the build steps.
-- `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. Git needs `Basic`.
-- Its logs keep command text and `envs`, but not files. No value goes into a command.
-- Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
-
 **Boat**
 
+- Wiping a data folder gives the server a new ID, so its old sandboxes are never swept: delete them by hand.
 - Its API refuses a delete without the sandbox's ID in the header `X-Ascii-Confirm-Delete`.
 - For two minutes after a create that came to nothing, its key counts as in use.
 - It sees our server at an IPv6 address when there is one, but its sandboxes are reached over IPv4: ask for the own address over IPv4 (`askAddress`).

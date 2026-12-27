@@ -13,8 +13,8 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
  * A sandbox pauses at its deadline whatever it is doing, so an active run pushes the deadline out, and resumes a sandbox
  * that paused under a command a tool call waits for, or that the agent is to be woken for. That may wait in line for
  * room, until `signal` aborts. Otherwise it sleeps on, also after the run: the next tool that needs it wakes it, and so
- * does the reconciler to stop a command. Once the run ends, one final renewal shortens the deadline to a few minutes, so
- * the sandbox pauses soon and frees its slot. A failed final renewal is retried by the same job; the existing deadline is
+ * does the reconciler to stop a command. Once the run ends, one final renewal sets the deadline to the
+ * idle time. A failed final renewal is retried by the same job; the existing deadline is
  * the fallback. `changed` tells the session's streams and list row about a command the step ended or refreshed.
  */
 export async function keepAlive(
@@ -54,8 +54,8 @@ export async function keepAlive(
   if (state === 'starting' || state === 'stopped') return active;
   if (state !== 'running') return false;
 
-  // On the final step too, so that the GitHub token outlives a sandbox at E2B, which runs for minutes more. One on our own
-  // server may stay awake for an hour, and a program that goes on in it can outlive the token: the next command renews it.
+  // On the final step too, so that a program that goes on after the run has the GitHub token for longer. A sandbox may stay
+  // awake for an hour, and the program can outlive the token: the next command renews it.
   await resyncSandbox(host);
 
   // Every step, the final one included, while the sandbox runs anyway: background commands are refreshed only when

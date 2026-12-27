@@ -21,7 +21,7 @@ export async function inRepo<T>(
 }
 
 /**
- * One read, as client activity: a stopped sandbox is woken first, under the cap, and every read keeps it awake for the
+ * One read, as client activity: a stopped sandbox is woken first, and every read keeps it awake for the
  * idle TTL from then. A deleted sandbox is never replaced here. Each read is one command in the sandbox and keeps it
  * billed, so a client must not poll these.
  *
@@ -48,7 +48,6 @@ export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Re
   });
 
   if (done.ok) return done.value;
-  if (done.refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
   if (isShortage(done.refused)) return failure(WORKSPACE_API_ERROR[done.refused]);
 
   return failure(done.refused === 'expired' ? 'sandbox_deleted' : 'sandbox_unreachable');

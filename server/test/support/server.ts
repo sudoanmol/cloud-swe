@@ -33,7 +33,6 @@ export const settings = {
   GITHUB_APP_CLIENT_SECRET: 'app-client-secret',
   GITHUB_APP_PRIVATE_KEY: privateKey,
   WORKSPACE_BACKEND: 'docker',
-  WORKSPACE_TEMPLATES: 'base',
   MODEL_ID: 'claude-haiku-5-5',
 } satisfies Settings;
 

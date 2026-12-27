@@ -28,7 +28,7 @@ async function sweepOrphans(db: StateDb, env: Env, provider: WorkspaceProvider):
 
   for (const { sandboxId, startedAt } of listed) {
     // Read after listing, and again for each one: a row written meanwhile claims its sandbox.
-    if (startedAt + deleteAfterMs(env, provider) > Date.now() || knownSandbox(db, sandboxId)) continue;
+    if (startedAt + deleteAfterMs(provider) > Date.now() || knownSandbox(db, sandboxId)) continue;
     const failed = await deleteWorkspace(env, { provider, sandboxId });
 
     if (failed instanceof WorkspaceError)
@@ -44,7 +44,7 @@ export async function sweepSandboxes(db: StateDb, env: Env): Promise<void> {
     const entry = readWorkspace(db, id);
 
     if (!entry || entry.state === 'deleted') continue;
-    const due = Date.parse(entry.lastActiveAt) + deleteAfterMs(env, entry.provider);
+    const due = Date.parse(entry.lastActiveAt) + deleteAfterMs(entry.provider);
 
     if (entry.state !== 'deleting' && due > Date.now()) continue;
     // Claimed first, so no message can resume or touch a sandbox that this call is about to delete.

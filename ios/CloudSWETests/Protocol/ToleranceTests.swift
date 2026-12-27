@@ -106,8 +106,8 @@ struct ToleranceTests {
         try reads(ApiError.self, #"{ "error": { "code": "tea_time", "message": "Later." } }"#) {
             $0.error.code == .unknown("tea_time") && $0.error.code.rawValue == "tea_time"
         }
-        let known = try decode(ApiError.self, #"{ "error": { "code": "sandbox_limit_reached", "message": "Wait." } }"#)
-        #expect(known.error.code == .known(.sandboxLimitReached))
+        let known = try decode(ApiError.self, #"{ "error": { "code": "sandbox_too_many", "message": "Wait." } }"#)
+        #expect(known.error.code == .known(.sandboxTooMany))
         let unavailable = try decode(ApiError.self, #"{ "error": { "code": "github_unavailable", "message": "Down." } }"#)
         #expect(unavailable.error.code == .known(.githubUnavailable))
         let missing = try decode(ApiError.self, #"{ "error": { "code": "github_identity_missing", "message": "Sign in." } }"#)

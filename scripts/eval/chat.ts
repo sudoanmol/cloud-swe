@@ -72,7 +72,6 @@ export async function startServer({ dataDir, log, sandbox, env }: ServerStart) {
         GITHUB_APP_CLIENT_SECRET: 'eval',
         GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
         WORKSPACE_BACKEND: 'docker',
-        WORKSPACE_TEMPLATES: 'eval',
         DOCKER_SANDBOX_URL: sandbox.url,
         DOCKER_SANDBOX_TOKEN: sandbox.token,
       },

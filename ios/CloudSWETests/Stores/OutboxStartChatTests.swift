@@ -10,7 +10,7 @@ struct OutboxStartChatTests {
     private let folder = TemporaryFolder()
     /// The chat every creation makes.
     private let created = OutboxTestService.conversation
-    // Template and model left out on purpose: a retry must leave them out too.
+    // The model is left out on purpose: a retry must leave it out too.
     private let create = CreateSessionRequest(operationId: .random(), environment: "staging")
     private let first = SubmitMessageRequest.new("Add a retry.")
 
@@ -67,7 +67,7 @@ struct OutboxStartChatTests {
 
     @Test("A refused creation fails the first message too, and sends nothing more")
     func refusedCreationFailsBoth() async throws {
-        let refusal = ServiceError.refusal(.sandboxLimitReached)
+        let refusal = ServiceError.refusal(.unknownEnvironment)
         let service = OutboxTestService(onCreate: { _, _ in throw refusal })
         let outbox = folder.outbox(service)
 

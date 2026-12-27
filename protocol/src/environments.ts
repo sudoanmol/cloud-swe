@@ -25,7 +25,7 @@ export const EnvironmentName = z
   .brand<'EnvironmentName'>();
 
 const RESERVED_NAMES = new Set([
-  // Set in every sandbox (server/scripts/e2b-template/sandbox-ca.sh), so a secret can't shadow them.
+  // Set in every sandbox (sandbox-host/image/files/sandbox.sh), so a secret can't shadow them.
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
   'SSL_CERT_FILE',
@@ -46,10 +46,9 @@ export const SecretName = z
 
 /**
  * Domains, with every host under them, a network secret may never be sent to. GitHub's carry the GitHub App's token.
- * E2B's API returns a sandbox's headers, keys included, to whoever holds the key of the account it runs in, and a
- * sandbox's own port URLs would hand a key back to the agent. Boat's API and its sandboxes' URLs are under one domain.
+ * Boat's API and its sandboxes' port URLs are under one domain, and such a URL would hand a key back to the agent.
  */
-const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'e2b.app', 'e2b.dev', 'boat.dev'];
+const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'boat.dev'];
 
 /** Package registries: they would get the key with every install. */
 const EXCLUDED_HOSTS = new Set([

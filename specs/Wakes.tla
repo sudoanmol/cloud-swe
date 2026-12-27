@@ -58,7 +58,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. Where a sandbox keeps the records of its commands changes no step.
+  Last confirmed against the code on 2026-12-25. Where a sandbox keeps the records of its commands, and
+  how a subagent's sandbox is made, change no step.
 *)
 EXTENDS Naturals
 

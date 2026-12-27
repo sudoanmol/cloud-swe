@@ -182,8 +182,7 @@ export async function sandboxDeleted({ store, workspaces }: ToolHost, workspaceI
 /**
  * Reads until the supervisor reports past `from`, or `COMMAND_CONFIRM_MS` pass; undefined if it never does. A silent
  * verdict is confirmed this way before it ends a command nobody asked to stop, because the read it came from may have
- * been the one that woke a paused sandbox: E2B resumes on any call, and that read sees the heartbeat from before the
- * pause.
+ * been the first after a sleep, and that read sees the heartbeat from before it.
  */
 function nextBeat(
   host: ToolHost,

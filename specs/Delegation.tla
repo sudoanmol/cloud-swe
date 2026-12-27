@@ -44,9 +44,9 @@
   Left out: a run that fails, which reports like any other end; a rewind, which closes the tasks it cuts as a
   stop does; a subagent its parent stops, which is a stop of P that leaves P's run; a command that a chat is
   to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are
-  like C's to P without a report, and which a stop doesn't take back; the sandbox cap, since a subagent's sandbox is admitted like any other chat's
-  (SandboxCap.tla); and where a subagent works. Its copy of P's sandbox, or its worktree when there can be none,
-  is made before the write that starts it, and is given back when that write fails.
+  like C's to P without a report, and which a stop doesn't take back; and where a subagent works. Its copy of P's
+  sandbox, or its worktree when there can be none, is made before the write that starts it, and is given back when
+  that write fails.
 
   Run it: bun run verify
 

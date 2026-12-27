@@ -44,26 +44,26 @@ Open a folder's rules yourself: not every tool loads them for you.
 
 Never cross these.
 
-- **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
-- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or a proxy of ours sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
+- **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or image. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
+- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and a proxy of ours sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation. Two servers must never share a data folder, so never point a local one at the data of one that is deployed.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address**: it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
-- **Real sandboxes cost money:** `bun run test --e2b` is billed, at cents a run. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a cloud sandbox: GitHub access, header rules, the template, the model path, other network hops or provider behavior. Never create E2B snapshots automatically.
+- **Sandboxes at Boat use up a plan:** each start counts toward an hour's and a day's, and each hour awake toward the month's. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a real sandbox: GitHub access, header rules, the image, the model path, other network hops or provider behavior. Never turn on Boat's paid extras.
 - **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Archive each test chat afterwards and say which.
-- **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those. If tests reached E2B, list the account's sandboxes and report what's left.
+- **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those.
 
 ## Checks
 
-| Command                                              | Does                                                                                                       |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), folder order (`scripts/check-folders.mjs`)     |
-| `bun run typecheck`                                  | `protocol`, `server` and `ios/web`                                                                         |
-| `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for E2B, GitHub and the model. `bun test` skips the server's |
-| `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                        |
-| `bun run verify`                                     | The models in `specs/`                                                                                     |
-| `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                        |
+| Command                                              | Does                                                                                                                 |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), folder order (`scripts/check-folders.mjs`)               |
+| `bun run typecheck`                                  | `protocol`, `server` and `ios/web`                                                                                   |
+| `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's |
+| `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                  |
+| `bun run verify`                                     | The models in `specs/`                                                                                               |
+| `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                  |
 
 Run the first three before you finish. CI runs all of them on pull requests and `main`, and deploys nothing. The app's checks are in [`ios/AGENTS.md`](ios/AGENTS.md).
 

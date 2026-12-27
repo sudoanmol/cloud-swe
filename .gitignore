@@ -23,6 +23,3 @@ xcuserdata/
 
 # What scripts/eval.ts downloads and records
 .eval/
-
-# Built by server/scripts/e2b-template.ts
-server/scripts/e2b-template/cswe-exec

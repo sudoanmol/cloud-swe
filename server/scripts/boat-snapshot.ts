@@ -47,7 +47,7 @@ const files = new Bun.Archive(
   {
     'boat.sh': await bytesOf(image, 'boat.sh'),
     'sandbox.sh': await bytesOf(image, 'files/sandbox.sh'),
-    runc: await bytesOf(import.meta.dirname, 'e2b-template/runc'),
+    runc: await bytesOf(image, 'files/runc'),
     'cswe-exec': await bytesOf(program),
     'ca.crt': certificate,
   },

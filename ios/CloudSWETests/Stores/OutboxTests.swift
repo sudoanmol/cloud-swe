@@ -68,7 +68,7 @@ struct OutboxTests {
             return OutboxTestService.created(by: request)
         })
         let outbox = folder.outbox(service)
-        // Leave template and model nil so we verify defaults are never filled in on retry.
+        // Leave the model nil so we verify a default is never filled in on retry.
         let request = CreateSessionRequest(operationId: .random(), environment: "dev")
 
         var told: [OperationID] = []

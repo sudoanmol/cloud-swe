@@ -15,7 +15,6 @@ const API_ERRORS = {
   request_too_large: { status: 413, message: 'That request is too large. Shorten it and try again.' },
   invalid_request: { status: 400, message: "That request wasn't valid. Check it and try again." },
   invalid_cursor: { status: 400, message: 'That page of results is no longer valid. Reload the list and try again.' },
-  unknown_template: { status: 400, message: "That sandbox template isn't available. Pick another one and try again." },
   unknown_environment: {
     status: 400,
     message: "That environment doesn't exist. Create it or pick another one, then try again.",
@@ -133,10 +132,6 @@ const API_ERRORS = {
   input_queue_full: {
     status: 409,
     message: 'Too many messages are waiting in this session. Wait for some to finish, then try again.',
-  },
-  sandbox_limit_reached: {
-    status: 409,
-    message: "You've reached your limit of {limit} running sandboxes. Wait for one to stop, then try again.",
   },
   sandbox_no_memory: {
     status: 503,

@@ -23,7 +23,7 @@ test('a network secret reaches its own hosts only, from any tool, and its value 
   const { api } = server;
 
   await api('/v1/environments/dev', 'PUT', {});
-  const session = await createSession(api, undefined, 'base', 'dev');
+  const session = await createSession(api, undefined, 'dev');
 
   for (const secret of [
     { name: 'BEARER_KEY', value: 'sk-real-one', hosts: ['one.test'] },

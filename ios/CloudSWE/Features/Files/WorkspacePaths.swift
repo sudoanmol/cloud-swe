@@ -6,7 +6,7 @@ import Foundation
 ///
 /// The sandbox's working directory is the workspace root, and each repository is cloned into a folder under it
 /// (`Repo.path`). A path comes in one of these shapes:
-/// - **Absolute**: `/home/user/cloud-swe-e2e/src/x.ts` (E2B) or `/workspace/<id>/cloud-swe-e2e/src/x.ts` (Docker).
+/// - **Absolute**: `/home/user/cloud-swe-e2e/src/x.ts` or `/workspace/<id>/cloud-swe-e2e/src/x.ts` (Docker).
 ///   The root is cut off. A path under neither root is found by its repository folder.
 /// - **Relative to the workspace**: `cloud-swe-e2e/src/x.ts`. It already starts with a repository's folder.
 /// - **Relative to the repository**: `src/x.ts`. A reply names files as a person would, and an agent that has just
@@ -54,7 +54,7 @@ nonisolated struct WorkspacePaths: Hashable, Sendable {
         return nil
     }
 
-    /// What follows the sandbox's workspace root, for the roots the server uses: E2B's home folder, and the Docker
+    /// What follows the sandbox's workspace root, for the roots the server uses: a sandbox's home folder, and the Docker
     /// double's `/workspace/<id>`. Nil for any other path.
     static func belowRoot(_ parts: [String]) -> [String]? {
         if parts.starts(with: ["home", "user"]) { return Array(parts.dropFirst(2)) }

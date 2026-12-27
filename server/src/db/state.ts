@@ -30,7 +30,7 @@ export class StateDb {
     if (applied > MIGRATIONS.length) throw new Error('The database was written by a newer server');
 
     // Its chats can't be read, so they are never touched. The table is one that no layout before this one had.
-    if (applied > 0 && !this.sql.query("SELECT 1 FROM sqlite_schema WHERE name = 'handed_over'").get())
+    if (applied > 0 && !this.sql.query("SELECT 1 FROM sqlite_schema WHERE name = 'thread_deliveries'").get())
       throw new Error('The database is from an older server. Start with a new data folder');
 
     for (const [index, change] of MIGRATIONS.entries()) {

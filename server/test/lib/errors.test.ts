@@ -15,10 +15,6 @@ test('every API error code answers with an error status and a complete, valid me
     assert.ok(error.message.length > 0, code);
     assert.doesNotMatch(error.message, /[{}]/, code);
   }
-
-  const limit = ApiError.parse(await apiError('sandbox_limit_reached', { limit: 4 }).json());
-
-  assert.match(limit.error.message, /limit of 4 running/);
 });
 
 test('a fault logs one line of JSON with its class and its chat, never its message', (t) => {

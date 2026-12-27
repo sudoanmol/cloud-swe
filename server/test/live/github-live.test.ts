@@ -4,7 +4,6 @@ import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { Snapshot } from '@cloud-swe/protocol';
-import { Sandbox } from 'e2b';
 import { z } from 'zod';
 
 import { appInstallations, mintInstallationToken } from '../../src/account/github.ts';
@@ -21,10 +20,6 @@ const OWNER = 'sudoanmol';
 const REPO = 'cloud-swe-e2e';
 const SLUG = `${OWNER}/${REPO}`;
 const live = process.env.GITHUB_BACKEND === 'github';
-
-// With --e2b the sandbox is a real E2B one, billed.
-const cloud = process.env.WORKSPACE_BACKEND === 'e2b';
-const e2bKey = process.env.E2B_API_KEY;
 
 // With --anthropic too, the agent is the real model, billed.
 const thinking = Boolean(process.env.ANTHROPIC_API_KEY);
@@ -68,16 +63,6 @@ async function readBranch(token: string, name: string) {
   return response.status === 404 ? null : Ref.parse(await response.json()).object.sha;
 }
 
-/** Kills the E2B sandboxes of an app workspace, found by the metadata the server gives them. */
-async function killSandboxes(workspaceId: string) {
-  const found = await Sandbox.list({
-    apiKey: e2bKey,
-    query: { metadata: { cloudSweWorkspace: workspaceId } },
-  }).nextItems();
-
-  for (const sandbox of found) await Sandbox.kill(sandbox.sandboxId, { apiKey: e2bKey });
-}
-
 /** Deletes this run's branches, which also closes a pull request still open from one. */
 async function cleanUp(token: string, suffix: string) {
   for (const name of await branches(token)) {
@@ -100,7 +85,6 @@ async function connect() {
 }
 
 test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeout: 600_000 }, async (t) => {
-  const template = cloud ? process.env.E2B_TEMPLATE || 'cloud-swe' : 'base';
   const { app, token, readOnly } = await connect();
   const startBranches = await branches(token);
   const main = await readBranch(token, 'main');
@@ -111,14 +95,9 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   let suffix: string | undefined;
 
   try {
-    const settings: Record<string, string> = {
-      ...(cloud && { WORKSPACE_BACKEND: 'e2b', WORKSPACE_TEMPLATES: template, E2B_API_KEY: e2bKey ?? '' }),
-      ...(vm && vmEnv),
-    };
-
-    server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies, settings);
+    server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies, vm ? vmEnv : {});
     const { api } = server;
-    const session = await createSession(api, `https://github.com/${SLUG}`, template);
+    const session = await createSession(api, `https://github.com/${SLUG}`);
     workspace = session.workspace.id;
     suffix = branchSuffix(session.id);
     const branch = `cloud-swe/live-test-${suffix}`;
@@ -177,8 +156,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       assert.equal(author?.login, 'cloud-swe[bot]', 'GitHub links the commit to the bot account');
 
       // The Docker double mounts the workspace noexec, so Git skips the hook there; a real sandbox runs it.
-      if (cloud || vm)
-        assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
+      if (vm) assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
     });
 
     await t.test(
@@ -225,7 +203,6 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   } finally {
     await server?.[Symbol.asyncDispose]();
 
-    if (cloud && workspace) await killSandboxes(workspace);
     if (vm && workspace) await host('DELETE', `/sandboxes/${workspace}`);
     if (suffix) await cleanUp(token, suffix);
   }
@@ -236,9 +213,8 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
 
 test(
   "the real model pushes, asks for a key's site, uses the key and loses it once it's deleted",
-  { skip: !live || !cloud || !thinking, timeout: 900_000 },
+  { skip: !live || !vm || !thinking, timeout: 900_000 },
   async (t) => {
-    const template = process.env.E2B_TEMPLATE || 'cloud-swe';
     const { app, token } = await connect();
     const startBranches = await branches(token);
     // Made up. The echo service answers with the headers it received.
@@ -252,9 +228,7 @@ test(
         : realFetch(request.url, { method: 'POST', headers: request.headers, body });
 
     const server = await gitServer({ appSettings: app, handle: realFetch, answer }, [], [], {
-      WORKSPACE_BACKEND: 'e2b',
-      WORKSPACE_TEMPLATES: template,
-      E2B_API_KEY: e2bKey ?? '',
+      ...vmEnv,
       ANTHROPIC_API_KEY: modelKey,
       // A deleted secret stops with the next tick, which is 2 minutes away by default.
       KEEPALIVE_INTERVAL_SECONDS: '20',
@@ -270,7 +244,7 @@ test(
       const saved = await api('/v1/environments/dev/network-secrets/ECHO_API_KEY', 'PUT', { value });
       assert.equal(saved.status, 200, await saved.text());
 
-      const session = await createSession(api, `https://github.com/${SLUG}`, template, 'dev');
+      const session = await createSession(api, `https://github.com/${SLUG}`, 'dev');
       workspace = session.workspace.id;
       suffix = branchSuffix(session.id);
       const branch = `cloud-swe/live-model-${suffix}`;
@@ -420,7 +394,7 @@ test(
     } finally {
       await server[Symbol.asyncDispose]();
 
-      if (workspace) await killSandboxes(workspace);
+      if (workspace) await host('DELETE', `/sandboxes/${workspace}`);
 
       if (suffix) await cleanUp(token, suffix);
     }

@@ -42,7 +42,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25.
+  Last confirmed against the code on 2026-12-25. Nothing on this server is counted before a create, so every refusal
+  is the provider's.
 *)
 EXTENDS Naturals, FiniteSets
 

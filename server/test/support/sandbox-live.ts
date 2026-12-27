@@ -68,7 +68,7 @@ export async function checkSandboxListing(
   const list = (installation: string) => run(listSandboxes(env, provider, installation));
   let listed = await list(installationId);
 
-  // E2B's list takes up to about half a second to show a new sandbox.
+  // A list may take a moment to show a new sandbox.
   for (let attempt = 0; listed.length === 0 && attempt < 40; attempt++) {
     await setTimeout(250);
     listed = await list(installationId);

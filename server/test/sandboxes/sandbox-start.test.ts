@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
-import { Sandbox } from 'e2b';
+import { CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { call, callApi, model, sandboxSettled, waitFor } from '../support/rig.ts';
+import { call, model, sandboxSettled, waitFor } from '../support/rig.ts';
 import { sandboxFile } from '../support/sandbox-reader.ts';
-import { answerFetch, realFetch, signIn, start } from '../support/server.ts';
 
 const SANDBOX = /^\/workspaces\/[^/]+$/;
 
@@ -69,13 +64,13 @@ test('a sandbox that could not be made fails the tool that needs it, and the nex
   );
 
   const { id, workspace } = await rig.create();
-  assert.equal(workspace.state, 'unreachable');
+  assert.equal(workspace.state, 'stopped');
   await rig.accepted(await rig.send(id, 'Go', undefined, rig.bash('printf ran-once')));
   assert.equal((await rig.settled(id)).run.kind, 'completed', 'the model answered, told what went wrong');
   assert.match(JSON.stringify(rig.results()), /The sandbox could not be started\. /);
 
   const stream = await rig.events(id);
-  await stream.until(({ session }) => session.workspace.state === 'unreachable');
+  await stream.until(({ session }) => session.workspace.state === 'stopped');
   rig.setIntercept(() => undefined);
   await rig.accepted(await rig.send(id, 'Again', undefined, rig.bash('printf ran-twice')));
   assert.equal((await rig.settled(id)).run.kind, 'completed');
@@ -148,7 +143,6 @@ test('the clone of a new chat starts once, before any of its tools', async () =>
   try {
     const created = await rig.api('/v1/sessions', {
       operationId: crypto.randomUUID(),
-      template: 'base',
       model,
       repo: { url: 'https://github.com/octo/app' },
     });
@@ -217,106 +211,4 @@ test("a sandbox's home folder is looked up once, and a replacement's anew", asyn
   assert.notEqual(replaced.id, workspace.id);
   assert.equal(lookups(replaced.id), 1);
   assert.match(rig.lastOutput(), new RegExp(replaced.id));
-});
-
-/**
- * Servers on a fake of E2B's API, which has no idempotency key on create, unlike the Docker double, so only it shows a
- * second sandbox. `create` answers each create, and `listed` is what E2B's list shows, which can be late.
- */
-async function fakeE2B(t: TestContext, create: () => Promise<never>) {
-  const dataDir = await mkdtemp(join(tmpdir(), 'cloud-swe-lost-create-'));
-  const listed: { sandboxId: string }[] = [];
-  const created = t.mock.method(Sandbox, 'create', create);
-
-  t.mock.method(Sandbox, 'list', () => {
-    let hasNext = true;
-
-    return {
-      get hasNext() {
-        return hasNext;
-      },
-      nextItems: async () => {
-        hasNext = false;
-
-        return listed;
-      },
-    };
-  });
-  t.mock.method(Sandbox, 'getInfo', async () => ({ state: 'running' }));
-  answerFetch(() => Response.json([]));
-
-  const servers: ReturnType<typeof start>[] = [];
-
-  const serve = () => {
-    const running = start(dataDir, { WORKSPACE_BACKEND: 'e2b', E2B_API_KEY: 'fake', SANDBOX_LANDING_MS: '600' });
-    servers.push(running);
-
-    return running;
-  };
-
-  signIn(serve().services);
-  const base = () => servers.at(-1)?.server.url ?? '';
-  const operationId = crypto.randomUUID();
-
-  return {
-    listed,
-    creates: () => created.mock.callCount(),
-    /** Starts another server over the same data. The one before is gone without a word, as after a crash. */
-    crash: () => void serve(),
-    /** Creates the chat, or sends the same request again. */
-    create: async () => {
-      const response = await callApi(base(), '/v1/sessions', 'POST', { operationId, template: 'base', model });
-      assert.ok(response.ok, await response.clone().text());
-
-      return CreateSessionResponse.parse(await response.json()).session;
-    },
-    session: async (id: string) => Session.parse(await (await callApi(base(), `/v1/sessions/${id}`)).json()),
-    async [Symbol.asyncDispose]() {
-      for (const { server, services } of servers) {
-        await server.stop(true);
-        await services.close();
-      }
-
-      globalThis.fetch = realFetch;
-      await rm(dataDir, { recursive: true, force: true });
-    },
-  };
-}
-
-test('a restart finds the E2B sandbox its last create made, however late it lands, and makes no second one', async (t) => {
-  const lost = Promise.withResolvers<never>();
-  await using e2b = await fakeE2B(t, () => lost.promise);
-
-  try {
-    const { id } = await e2b.create();
-    await waitFor(() => e2b.creates() === 1, Boolean);
-
-    // The first server never hears of its create, which lands after the second one started.
-    e2b.crash();
-    assert.equal((await e2b.session(id)).workspace.state, 'starting');
-    // The provider finishes the old request a while after the new server is up.
-    await setTimeout(200);
-    e2b.listed.push({ sandboxId: 'landed-late' });
-
-    assert.equal((await waitFor(() => e2b.session(id), sandboxSettled)).workspace.state, 'running');
-    assert.equal(e2b.creates(), 1);
-  } finally {
-    lost.reject(new Error('the connection is gone'));
-  }
-});
-
-test('a create that failed without a clear answer is looked for before another is sent, once it had time to show', async (t) => {
-  await using e2b = await fakeE2B(t, () => Promise.reject(new Error('the connection is gone')));
-
-  const { id } = await e2b.create();
-  assert.equal((await waitFor(() => e2b.session(id), sandboxSettled)).workspace.state, 'unreachable');
-
-  // Tried again at once, while E2B's list doesn't show the sandbox yet.
-  assert.equal((await e2b.create()).workspace.state, 'starting');
-  // E2B's list is this late.
-  await setTimeout(200);
-  e2b.listed.push({ sandboxId: 'made-after-all' });
-
-  assert.equal((await waitFor(() => e2b.session(id), sandboxSettled)).workspace.state, 'running');
-  assert.equal(e2b.creates(), 1);
 });

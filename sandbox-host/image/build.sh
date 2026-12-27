@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the disk and kernel that new sandboxes start from, unless the current one was made from the same recipe:
-# what server/scripts/e2b-template.ts installs, on plain Ubuntu, with the helper, our certificate and a kernel.
+# plain Ubuntu with what the agent works with, the helper, our certificate and a kernel.
 # Usage: build.sh <release> <data folder>
 set -euo pipefail
 

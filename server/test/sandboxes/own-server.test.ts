@@ -37,11 +37,10 @@ const waits = (rig: Rig, id: string) =>
   );
 
 test('chats wait in line for room, first come first served, and go on once there is some', async () => {
-  await using server = await ownServer({ MAX_SANDBOXES: '1' });
+  await using server = await ownServer();
   const { rig, vm } = server;
   vm.room = 2;
   const busy = [await rig.create(), await rig.create()];
-  assert.equal(vm.boxes.size, 2, 'MAX_SANDBOXES is for the other providers');
 
   const [first, second] = [await rig.begin(), await rig.begin()];
   // Nothing needs its sandbox yet, so it is like one that sleeps.
@@ -190,7 +189,7 @@ test('without room for long enough the agent is told, and an app read is refused
 
 test('a chat keeps the sandbox provider it was made on when new ones go elsewhere', async () => {
   await using vm = vmDouble();
-  await using rig = await lifecycleRig({ MAX_SANDBOXES: '1' });
+  await using rig = await lifecycleRig();
   rig.setIntercept(vm.intercept);
   const old = await rig.create();
   await rig.run(old.id, 'write', rig.bash('echo kept > file'));
@@ -198,7 +197,7 @@ test('a chat keeps the sandbox provider it was made on when new ones go elsewher
   await rig.restart(undefined, vm.settings);
   const young = await rig.create();
   assert.ok(vm.boxes.has(young.workspace.id));
-  // It sleeps and wakes where it is, with its files, and only the sandboxes there count for its place.
+  // It sleeps and wakes where it is, with its files.
   await rig.sandbox(old.workspace.id, '/stop', '{}');
   await rig.run(old.id, 'read', rig.bash('cat file'));
   assert.match(rig.lastOutput(), /kept/);
@@ -588,18 +587,21 @@ test('a copy is found again when the server died before its chat was written', a
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
   let isDying = true;
-  let isPacked = false;
+  let isSetUp = false;
 
-  rig.setIntercept((request) => {
-    const isBundle = decodeURIComponent(request.search).includes('packed-');
-    if (!isDying || (!isBundle && request.method !== 'DELETE')) return vm.intercept(request);
-    isPacked ||= isBundle;
-
+  rig.setIntercept(async (request) => {
+    // The script that puts the clone on the subagent's branch.
+    const isSettingUp = request.body.includes('refs/cloud-swe/copied');
+    if (!isDying || (!isSettingUp && request.method !== 'DELETE')) return vm.intercept(request);
     // Nothing tidies up after a server that is killed.
-    return isBundle ? new Promise(() => {}) : new Response('from a proxy', { status: 502 });
+    if (!isSettingUp) return new Response('from a proxy', { status: 502 });
+    await vm.intercept(request);
+    isSetUp = true;
+
+    return new Promise(() => {});
   });
   await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
-  await waitFor(() => isPacked, Boolean);
+  await waitFor(() => isSetUp, Boolean);
 
   await rig.restart(async () => {
     isDying = false;
@@ -639,6 +641,11 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   vm.sleepMs = 1000;
   await rig.run(id, 'Go', pull);
   assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running', 'it still falls asleep');
+  await waitFor(() => vm.boxes.get(child.workspace.id)?.state !== 'running', Boolean);
+  vm.room = 1;
+  await rig.run(id, 'Go', pull);
+  assert.match(rig.lastOutput(), /no memory left/);
+  vm.room = Infinity;
   await rig.run(child.id, 'Go', rig.bash('echo awake'));
   assert.equal(rig.lastOutput(), 'awake\n');
 });
@@ -683,13 +690,6 @@ const NONE = {
     ({ shell, sandbox }) =>
       shell(sandbox, 'mkdir -p .git/refs/cloud-swe && touch .git/refs/cloud-swe/copied').then(() => undefined),
   ],
-  'what GitHub does not have is too large': [
-    /because no sandbox of its own could be started: The commits in hello [^]* too much to hand over\./,
-    ({ shell, sandbox }) =>
-      shell(sandbox, 'head -c 68000000 /dev/urandom > large && git add -A && git commit -qm large').then(
-        () => undefined,
-      ),
-  ],
 } satisfies Record<
   string,
   [
@@ -717,10 +717,8 @@ for (const [cause, [told, arrange]] of Object.entries(NONE)) {
     assert.equal(child.workspace.id, sandbox);
     assert.equal((await rig.list()).sessions.length, 2);
     const { path } = rig.store(child.id).requireSession().worktree ?? {};
-    const isLarge = cause.includes('large');
-    if (!isLarge) assert.match(rig.lastOutput(), LEFT_OUT);
-    const begins = `cd ../${path} && ${isLarge ? 'git status --porcelain; cat node_modules/package' : BEGINS}`;
-    assert.equal(await shell(sandbox, begins), isLarge ? 'installed' : BEGUN);
+    assert.match(rig.lastOutput(), LEFT_OUT);
+    assert.equal(await shell(sandbox, `cd ../${path} && ${BEGINS}`), BEGUN);
     assert.equal(await whole(), before);
   });
 }
@@ -909,7 +907,6 @@ async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>
 
   const created = await rig.api('/v1/sessions', {
     operationId: crypto.randomUUID(),
-    template: 'base',
     model,
     repo: { url: 'https://github.com/octo/app' },
   });

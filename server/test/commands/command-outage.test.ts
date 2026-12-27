@@ -131,9 +131,8 @@ test('an outage past the silence limit, then an old heartbeat, does not end a ru
   assert.ok(replayed, 'the stale read was served');
 });
 
-// On E2B a read of a paused sandbox resumes it, so it succeeds and leaves reachedAt alone, and it can land before the
-// woken supervisor beats again.
-test('a read that wakes a paused sandbox past the silence limit, seeing the heartbeat from before the pause, does not end a running command', async () => {
+// A read right after a wake succeeds and leaves reachedAt alone, and it can land before the woken supervisor beats again.
+test('a read right after a wake past the silence limit, seeing the heartbeat from before the pause, does not end a running command', async () => {
   let stale: string | undefined;
   let held = false;
 

@@ -58,7 +58,7 @@ export const StoredRepo = z.object({
   url: z.string(),
   path: z.string(),
   cloning: z.string().optional(),
-  start: z.object({ branch: z.string(), commit: z.string().optional() }).optional(),
+  start: z.object({ branch: z.string(), commit: z.string() }).optional(),
 });
 
 export type StoredRepo = z.infer<typeof StoredRepo>;

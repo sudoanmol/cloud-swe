@@ -6,10 +6,9 @@ import { ListSessionsResponse } from '@cloud-swe/protocol';
 
 import { GITHUB_TOKEN_MARGIN_MS } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
-import { createSession, getSession, gitServer, send, settled } from '../support/git-env.ts';
+import { createSession, getSession, gitServer } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
-import { toolResults } from '../support/provider-request.ts';
-import { call, type Call, waitFor } from '../support/rig.ts';
+import { type Call, waitFor } from '../support/rig.ts';
 import { sandboxFetch, sandboxFile, sandboxRun, wakeSandbox } from '../support/sandbox-reader.ts';
 
 const REPO = 'https://github.com/octo/hello';
@@ -124,20 +123,36 @@ test("a subagent starts from its parent's last commit, and its own commits come 
   assert.equal(await shell('ls -A ../.cloud-swe | grep -c bundle || true'), '0');
 });
 
-test('a subagent that lost its sandbox clones the same commit again, also when GitHub lost its branch', async () => {
+test('a subagent that lost its sandbox clones its commit again when GitHub has it, and is told when it has not', async () => {
   await using rig = await onRepository();
   const start = await rig.shell(
     `git switch -qc cloud-swe/open && ${commit('local')} && git push -q origin cloud-swe/open`,
   );
-  const { child, sandbox } = await rig.delegate('Look');
+  const pushed = await rig.delegate('Pushed');
   await rig.shell('git push -q https://github.com/octo/hello :cloud-swe/open');
+  const unpushed = await rig.shell(commit('unpushed'));
+  const local = await rig.delegate('Local');
 
-  assert.equal((await sandboxFetch(sandbox, '', { method: 'DELETE' })).status, 200);
-  const cloned = await rig.server.agent(child, 'git_clone', { url: REPO });
-  assert.equal(cloned?.isError, false, cloned?.output);
-  const { workspace } = await getSession(rig.server.api, child);
-  assert.notEqual(workspace.id, sandbox);
-  assert.equal(await rig.shellIn(workspace.id)('git rev-parse HEAD'), start);
+  const cloneAgain = async ({ child, sandbox }: typeof pushed) => {
+    assert.equal((await sandboxFetch(sandbox, '', { method: 'DELETE' })).status, 200);
+    const cloned = await rig.server.agent(child, 'git_clone', { url: REPO });
+    assert.equal(cloned?.isError, false, cloned?.output);
+    const { workspace } = await getSession(rig.server.api, child);
+    assert.notEqual(workspace.id, sandbox);
+    const at = await rig.shellIn(workspace.id)('git branch --show-current && git rev-parse HEAD origin/HEAD');
+
+    return { said: cloned.output, at: at.split('\n') };
+  };
+
+  // GitHub still gives a commit by its ID when the branch is gone.
+  const same = await cloneAgain(pushed);
+  assert.deepEqual(same.at.slice(0, 2), [`subagent/pushed-${branchSuffix(pushed.child)}`, start]);
+  assert.doesNotMatch(same.said, /isn't at GitHub/);
+
+  const other = await cloneAgain(local);
+  assert.equal(other.at[0], `subagent/local-${branchSuffix(local.child)}`);
+  assert.equal(other.at[1], other.at[2]);
+  assert.match(other.said, new RegExp(`${unpushed}, isn't at GitHub, so this begins at its default branch`));
 });
 
 test("a subagent's commits come back also when its parent lost the one it began at", async () => {
@@ -154,24 +169,6 @@ test("a subagent's commits come back also when its parent lost the one it began 
   assert.match(pulled.output, / fix\n[0-9a-f]+ local$/m);
 });
 
-test('of two subagents that are made at once, one gets the last sandbox and the other a worktree', async () => {
-  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
-  const delegate = (title: string) => call('delegate_task', { title, task: 'Look', isolation: 'sandbox', wait: true });
-  rig.calls.push([delegate('One'), delegate('Two')]);
-  await send(rig.server.api, rig.id, 'Go');
-  await settled(rig.server.api, rig.id);
-  const { bodies } = rig;
-  const results = toolResults(
-    bodies.findLast((body) => body.includes('delegate_task') && toolResults(body).length === 2) ?? '',
-  );
-  assert.deepEqual(
-    results.map(({ isError }) => isError),
-    [false, false],
-    JSON.stringify(results),
-  );
-  assert.equal(results.filter(({ output }) => /in a worktree [^]* no more than 2 sandboxes/.test(output)).length, 1);
-});
-
 test('only the chat above a subagent gets its commits', async () => {
   await using rig = await onRepository();
   const { child } = await rig.delegate('Look');
@@ -184,25 +181,23 @@ test('only the chat above a subagent gets its commits', async () => {
   assert.match(own.output, /no tool|unknown|not available/i);
 });
 
-test('commits too large to hand over are refused, and a subagent over the cap works in a worktree', async () => {
-  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
-  const delegate = (title: string) =>
-    rig.server.agent(rig.id, 'delegate_task', { title, task: 'Look', isolation: 'sandbox', wait: true });
-  const large = await rig.shell(
-    `git rev-parse HEAD && head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null`,
-  );
-  const tooLarge = await delegate('Large');
+test('commits too large to hand over are refused', async () => {
+  await using rig = await onRepository();
+  const { child, shell: inChild } = await rig.delegate('Look');
+  await inChild('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  const tooLarge = await rig.pull(child);
   assert.equal(tooLarge?.isError, true);
-  assert.match(tooLarge.output, /more than 64 MiB, too much to hand over/);
+  assert.match(tooLarge.output, /more than 64 MiB, or too long/);
+});
 
-  await rig.shell(`git reset -q --hard ${large}`);
-  await rig.delegate('Look');
-  const full = await delegate('One too many');
-  assert.equal(full?.isError, false, full?.output);
-  assert.match(
-    full.output,
-    /works in a worktree in your sandbox, because [^]*: no more than 2 sandboxes may run at once\./,
-  );
+test("a subagent's commits come back alone when its parent's own are too large to go along", async () => {
+  await using rig = await onRepository();
+  await rig.shell('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  const { child, shell: inChild } = await rig.delegate('Look');
+  await inChild(commit('fix'));
+  const pulled = await rig.pull(child);
+  assert.equal(pulled?.isError, false, pulled?.output);
+  assert.match(pulled.output, /\n[0-9a-f]+ fix\n 1 file changed/);
 });
 
 test("a pull renews its chat's access to GitHub first, which may have ended while the sandbox slept", async () => {
@@ -244,19 +239,5 @@ test('a stop ends a pull whose packing takes long, and the next one gets the com
   assert.equal((await getSession(rig.server.api, rig.id)).run.kind, 'cancelled');
 
   await inChild('rm .git/info/attributes');
-  assert.match((await rig.pull(child))?.output ?? '', / fix$/m);
-});
-
-test("a pull says so when there is no room to wake the subagent's sandbox, and works once there is", async () => {
-  await using rig = await onRepository({ MAX_SANDBOXES: '2' });
-  const { child, sandbox, shell: inChild } = await rig.delegate('Look');
-  await inChild(commit('fix'));
-  await sandboxFetch(sandbox, '/stop', { method: 'POST', body: '{}' });
-  const { workspace: other } = await createSession(rig.server.api);
-  const refused = await rig.pull(child);
-  assert.equal(refused?.isError, true);
-  assert.match(refused.output, /limit of 2 running sandboxes/);
-
-  await sandboxFetch(other.id, '/stop', { method: 'POST', body: '{}' });
   assert.match((await rig.pull(child))?.output ?? '', / fix$/m);
 });

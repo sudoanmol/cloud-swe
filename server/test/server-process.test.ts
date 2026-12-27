@@ -127,7 +127,7 @@ async function processRig() {
         ?.count,
     /** A new chat whose sandbox is ready. */
     async create() {
-      const response = await api('/v1/sessions', 'POST', { operationId: crypto.randomUUID(), template: 'base', model });
+      const response = await api('/v1/sessions', 'POST', { operationId: crypto.randomUUID(), model });
       assert.equal(response.status, 201, await response.clone().text());
       const { id } = CreateSessionResponse.parse(await response.json()).session;
 

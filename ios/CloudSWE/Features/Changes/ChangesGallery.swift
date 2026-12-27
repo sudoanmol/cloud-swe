@@ -11,7 +11,7 @@ extension GalleryCatalog {
             changesEntry("file-kinds", ChangesSamples.fileKinds),
             changesEntry("empty", Sample.changes(files: [])),
             changesEntry("deleted", workspace: .deleted) { service, _ in service.refuseReads(.sandboxDeleted) },
-            changesEntry("limit", workspace: .stopped) { service, _ in service.refuseReads(.sandboxLimitReached) },
+            changesEntry("limit", workspace: .stopped) { service, _ in service.refuseReads(.sandboxNoStarts) },
             changesEntry("loading") { service, _ in service.holdReads() },
             changesEntry("failed") { service, _ in service.refuseReads(.sandboxUnreachable) },
             // A pull to refresh that got no answer: the diff stays.

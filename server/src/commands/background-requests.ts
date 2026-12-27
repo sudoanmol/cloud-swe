@@ -22,7 +22,7 @@ async function running(host: ToolHost, changed: () => void) {
 
 /**
  * The output from `offset`, live only from a sandbox the provider says runs right now: a sleeping one is never woken
- * for it, as that could pass the sandbox cap.
+ * for it.
  */
 export async function commandOutput(
   host: ToolHost,

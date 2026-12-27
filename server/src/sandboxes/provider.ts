@@ -22,12 +22,7 @@ export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
 export type ProviderKeys = Pick<
   Env,
-  | 'DOCKER_SANDBOX_URL'
-  | 'DOCKER_SANDBOX_TOKEN'
-  | 'E2B_API_KEY'
-  | 'SANDBOX_HOST_URL'
-  | 'SANDBOX_HOST_TOKEN'
-  | 'SANDBOX_HOST_DISK_KEY'
+  'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN' | 'SANDBOX_HOST_URL' | 'SANDBOX_HOST_TOKEN' | 'SANDBOX_HOST_DISK_KEY'
 > &
   Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'BOAT_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
 export type WorkspaceState = Session['workspace']['state'];
@@ -72,7 +67,7 @@ export interface SandboxApi {
   dispatch(command: string, signal: AbortSignal, listener?: EndListener): Promise<void>;
   /**
    * Runs a short platform command to its end. Never for agent commands: those go through the supervisor, so a lost
-   * receipt can't run them twice. Its text must hold no secret (E2B logs it).
+   * receipt can't run them twice. Its text must hold no secret: every program in the sandbox can read it.
    */
   exec(command: string, timeoutMs: number): Promise<{ exitCode: number; stdout: string }>;
   /**
@@ -151,12 +146,11 @@ export interface Provider {
   hasSpareStart?: () => boolean;
   /**
    * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there, and returns
-   * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`. Missing where the
-   * service can't copy.
+   * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`.
    */
-  copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
+  copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
   /** Deletes what a copy made for this workspace, if it made one, however far it came. */
-  deleteCopy?(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
+  deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
   /** Deletes what copies of this installation left behind that is no sandbox. Missing where nothing can be left. */
   tidy?(env: ProviderKeys, installationId: string, signal: AbortSignal): Promise<void>;
 }

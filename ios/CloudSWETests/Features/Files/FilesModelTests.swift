@@ -95,9 +95,7 @@ struct SandboxReadTests {
 
     @Test func theSandboxFailuresAreToldApart() {
         #expect(SandboxFailure(.refusal(.sandboxDeleted)) == .deleted)
-        for code in [
-            ApiErrorCode.sandboxLimitReached, .sandboxNoMemory, .sandboxNoMachine, .sandboxNoStarts, .sandboxTooMany,
-        ] {
+        for code in [ApiErrorCode.sandboxNoMemory, .sandboxNoMachine, .sandboxNoStarts, .sandboxTooMany] {
             #expect(SandboxFailure(.refusal(code)) == .limit, "\(code)")
         }
         #expect(SandboxFailure(.refusal(.sandboxUnreachable)) == .unreachable)

@@ -76,7 +76,7 @@ struct StartingChatTests {
 
     @Test func aFinalRefusalReopensNewChatWithTheDraftAndTheReason() async throws {
         let rig = try NewChatRig()
-        rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
+        rig.service.onNext(.createSession, .fail(.refusal(.unknownEnvironment)))
         let image = ComposerImage(
             id: AttachmentID("image-1"),
             state: .ready(OutboxImage(id: AttachmentID("image-1"), model: OutboxImageFile(data: Data([1]), mediaType: .png))),
@@ -99,7 +99,7 @@ struct StartingChatTests {
         let backoff = SampleGate()
         let rig = try NewChatRig(sleep: { _ in try await backoff.pass() })
         rig.service.onNext(.createSession, .fail(.noAnswer))
-        rig.service.onNext(.createSession, .fail(.refusal(.sandboxLimitReached)))
+        rig.service.onNext(.createSession, .fail(.refusal(.unknownEnvironment)))
         send(rig)
         try await waitUntil { rig.model.isWaitingForAnswer }
         rig.navigator.back()

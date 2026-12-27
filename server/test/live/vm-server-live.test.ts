@@ -35,7 +35,7 @@ async function chat(
   const { api } = server;
 
   if (environment) await api(`/v1/environments/${environment}`, 'PUT', {});
-  const session = await createSession(api, undefined, undefined, environment);
+  const session = await createSession(api, undefined, environment);
   const { id: sandboxId } = session.workspace;
   const path = `/v1/sessions/${session.id}`;
 

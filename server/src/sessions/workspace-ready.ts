@@ -98,7 +98,5 @@ export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undef
 
   if (!refused) return undefined;
 
-  if (refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
-
   return failure(isShortage(refused) ? WORKSPACE_API_ERROR[refused] : 'sandbox_not_ready');
 }

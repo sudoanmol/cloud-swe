@@ -53,7 +53,6 @@ for (const { killAt, title, runs, output } of [
     try {
       const created = await callApi(running.base, '/v1/sessions', 'POST', {
         operationId: crypto.randomUUID(),
-        template: 'base',
         model,
       });
 

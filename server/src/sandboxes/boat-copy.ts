@@ -6,7 +6,7 @@ import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
 import type { SandboxApi } from './provider.ts';
 
-/** While this file is there, the wrapper of runc starts no container (scripts/e2b-template/runc). */
+/** While this file is there, the wrapper of runc starts no container (sandbox-host/image/files/runc). */
 const NO_CONTAINERS = '/run/cswe-no-containers';
 
 /** How long Boat may take to bring back the containers of a sandbox that is ready. Seen: 6 to 11 seconds. */
