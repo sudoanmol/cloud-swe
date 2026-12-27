@@ -328,7 +328,7 @@ async function unpack(
   path: string,
   signal: AbortSignal,
 ) {
-  const sandbox = await untilAborted(toolWorkspace(host), signal);
+  const sandbox = await toolWorkspace(host, signal);
   // A login shell's profile may have printed something first.
   const answer = (await inClone(sandbox, path, findPlace(branch, packed.commit), signal)).split('\n').at(-1) ?? '';
   const [, merged, found, name] = PLACE.exec(answer) ?? [];

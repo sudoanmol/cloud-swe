@@ -685,18 +685,23 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   assert.equal(rig.lastOutput(), 'awake\n');
 });
 
-test("a report comes and says why when its commits can't, because the parent's sandbox can't be woken", async () => {
-  await using server = await ownServer();
+test("a subagent's commits wait in line for the parent's sandbox, and the report says why when it can't be woken", async () => {
+  await using server = await ownServer({ ROOM_SILENT_MS: '1000' });
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
   await rig.run(id, 'Go', delegate('Fix it'));
   const child = await titled(rig, 'Fix it');
   await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
   vm.sleep(sandbox);
-  vm.room = 1;
+  vm.broken = sandbox;
   assert.match(await reportOf(rig, id, child.id), /did not come to your clone\. [^]*They are still in its sandbox/);
+  vm.broken = '';
+  vm.sleep(sandbox);
+  vm.room = 1;
+  const report = reportOf(rig, id, child.id);
+  await waits(rig, id);
   vm.room = Infinity;
-  assert.match(await reportOf(rig, id, child.id), / fixed\n 1 file changed/);
+  assert.match(await report, / fixed\n 1 file changed/);
 });
 
 test('a sandbox of its own needs a base repository', async () => {
