@@ -23,14 +23,25 @@ import { answerSecretRequest, secretRequests } from '../environments/secret-requ
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
-import { leftOut } from '../git/handover.ts';
+import { bringCommits, leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { Worktree } from '../harness/session-store.ts';
 import type { RunModel } from '../harness/store.ts';
-import { arriving, closeTask, type Delivery, dropMessages, expired, thread, type NewTask } from '../harness/threads.ts';
+import {
+  arriving,
+  closeTask,
+  type Delivery,
+  dropMessages,
+  expired,
+  heldReports,
+  isHeld,
+  type NewTask,
+  release,
+  thread,
+} from '../harness/threads.ts';
 import { sandboxState } from '../harness/tool-host.ts';
 import { waitAtMost } from '../lib/concurrency.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
@@ -75,6 +86,7 @@ export class SessionController {
   private readonly keepAlive: Job;
   private readonly delivery: Job;
   private readonly arrivals: Job;
+  private readonly handover: Job;
 
   private readonly followUps: FollowUpHost;
 
@@ -123,6 +135,14 @@ export class SessionController {
       everyMs: env.DELIVERY_INTERVAL_MS,
       firstAfterMs: 0,
     });
+
+    // Beside the arrivals, which other chats' messages would otherwise wait for.
+    this.handover = new Job({
+      name: 'commit-handover',
+      step: () => this.takeCommits(),
+      everyMs: env.DELIVERY_INTERVAL_MS,
+      firstAfterMs: 0,
+    });
   }
 
   /** Goes on with the work a stopped server left: runs, open commands and what is on its way to the session. */
@@ -132,6 +152,7 @@ export class SessionController {
     this.host.reconciler.watch();
     this.delivery.watch();
     this.arrivals.watch();
+    this.handover.watch();
     void this.carryOutStops();
     this.publish();
   }
@@ -144,7 +165,7 @@ export class SessionController {
   /** Stops the session's work, which goes on after the next start. */
   async close(): Promise<void> {
     this.closing.abort();
-    const jobs = [this.host.reconciler, this.keepAlive, this.delivery, this.arrivals];
+    const jobs = [this.host.reconciler, this.keepAlive, this.delivery, this.arrivals, this.handover];
 
     await waitAtMost(CLOSE_WITHIN_MS, () => Promise.all([...jobs.map((job) => job.stop()), this.host.runner.close()]));
   }
@@ -405,6 +426,25 @@ export class SessionController {
   /** Another chat sent the session something, or a subagent its report. */
   arrived() {
     this.arrivals.watch();
+    this.handover.watch();
+  }
+
+  /** Brings the commits of the subagents whose reports wait for that, and lets each report go. */
+  private async takeCommits(): Promise<boolean> {
+    const { host } = this;
+    const { db, id } = this.store;
+
+    for (const report of heldReports(db, id)) {
+      const came = await bringCommits(host, report.from, {
+        isWanted: () => isHeld(db, report.id),
+        stopped: this.closing.signal,
+      });
+
+      release(db, report.id, came);
+      this.arrivals.watch();
+    }
+
+    return false;
   }
 
   /** Takes in what other chats sent, in order. Returns whether something is left, such as a report a call waits for. */

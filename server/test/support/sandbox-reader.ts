@@ -20,6 +20,13 @@ export const wakeSandbox = (workspaceId: string) =>
     return DockerWorkspaceInfo.parse(await response.json()).state === 'running' || undefined;
   });
 
+/** Waits until a sandbox sleeps. */
+export const sandboxSleeps = (workspaceId: string) =>
+  waitFor(
+    async () => DockerWorkspaceInfo.parse(await (await sandboxFetch(workspaceId, '')).json()).state,
+    (state) => state === 'stopped',
+  );
+
 /** A file in the Docker sandbox double, read past the server; undefined when it can't be read. */
 export async function sandboxFile(workspaceId: string, path: string): Promise<string | undefined> {
   const response = await sandboxFetch(workspaceId, '/file?path=' + encodeURIComponent(path));

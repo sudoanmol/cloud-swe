@@ -213,7 +213,8 @@ export const MIGRATIONS = [
   ) STRICT;
 
   -- What chats send each other, taken in once: a row is marked in the write that admits its message. The call is the
-  -- parent's that waits for a report. A stop drops what is still on its way.
+  -- parent's that waits for a report. A report is held until the subagent's commits were brought to its parent
+  -- (git/handover.ts). A stop drops what is still on its way.
   CREATE TABLE thread_deliveries (
     id INTEGER PRIMARY KEY,
     operation_id TEXT NOT NULL UNIQUE,
@@ -227,7 +228,7 @@ export const MIGRATIONS = [
     call_entry_id INTEGER,
     call_id TEXT,
     command_id TEXT,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'dropped')),
+    status TEXT NOT NULL CHECK (status IN ('held', 'pending', 'delivered', 'dropped')),
     created_at TEXT NOT NULL
   ) STRICT;
 

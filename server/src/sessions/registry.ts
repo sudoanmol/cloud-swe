@@ -130,7 +130,7 @@ export class Sessions implements Threads {
                       WHERE session_id = sessions.id AND (record ->> 'wakeAt' IS NOT NULL
                         OR (record ->> 'endedAt' IS NULL AND record ->> '$.record.stoppedBy' IS NOT NULL)))
            OR EXISTS (SELECT 1 FROM follow_ups WHERE session_id = sessions.id AND owed)
-           OR EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = sessions.id AND status = 'pending')`,
+           OR EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = sessions.id AND status IN ('held', 'pending'))`,
       )
       .all();
 

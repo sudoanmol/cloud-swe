@@ -8,7 +8,6 @@ export const LISTED_TOOLS = [
   'skill',
   'ask_user_question',
   'delegate_task',
-  'pull_subagent_commits',
   'tool_search',
   'tool_call',
 ];

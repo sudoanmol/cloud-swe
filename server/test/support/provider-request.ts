@@ -40,3 +40,20 @@ export function toolResults(body: string) {
 
 /** Whether a request to the model is a subagent's: its task tells it so. */
 export const isSubagents = (body: string) => body.includes('You are a subagent: you work for the agent that made you');
+
+const Texts = z.object({
+  messages: z.array(
+    z.object({
+      role: z.string(),
+      content: z.union([z.string(), z.array(z.union([Text, z.object({ type: z.string() }).transform(() => null)]))]),
+    }),
+  ),
+});
+
+/** The report of a subagent that is new in a request to the model, as its parent's agent reads it. */
+export function newReport(body: string): string | undefined {
+  const content = Texts.parse(JSON.parse(body)).messages.findLast(({ role }) => role === 'user')?.content ?? '';
+  const texts = typeof content === 'string' ? [content] : content.map((block) => block?.text ?? '');
+
+  return texts.find((text) => text.startsWith('[Report of your subagent'));
+}

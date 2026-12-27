@@ -8,8 +8,9 @@ import { GITHUB_TOKEN_MARGIN_MS } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
 import { createSession, getSession, gitServer } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
-import { type Call, waitFor } from '../support/rig.ts';
-import { sandboxFetch, sandboxFile, sandboxRun, wakeSandbox } from '../support/sandbox-reader.ts';
+import { newReport } from '../support/provider-request.ts';
+import { type Call, call, waitFor } from '../support/rig.ts';
+import { sandboxFetch, sandboxFile, sandboxRun, sandboxSleeps, wakeSandbox } from '../support/sandbox-reader.ts';
 
 const REPO = 'https://github.com/octo/hello';
 
@@ -51,11 +52,21 @@ async function onRepository(settings?: Record<string, string>, tokenLifeMs?: num
       const child = listed.sessions.find((session) => session.title === title)?.id;
       assert.ok(child);
       const { workspace: sandbox } = await getSession(server.api, child);
-      await waitFor(() => sandboxFile(sandbox.id, 'hello/README'));
+      await sandboxSleeps(sandbox.id);
 
       return { child, sandbox: sandbox.id, output: made.output, shell: shellIn(sandbox.id) };
     },
-    pull: (session: string) => server.agent(id, 'pull_subagent_commits', { session }),
+    /** Has a subagent end another task, and returns its report as the parent's agent reads it. */
+    async report(session: string) {
+      const { length } = bodies;
+      await server.agent(id, 'thread_send', { session, message: 'Report again' });
+
+      const report = (await waitFor(() => bodies.slice(length).map(newReport).find(Boolean))) ?? '';
+      // Once it has handed its work over, and then nothing else puts it to sleep.
+      if (!report.includes('did not come')) await sandboxSleeps((await getSession(server.api, session)).workspace.id);
+
+      return report;
+    },
     [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   };
 }
@@ -77,50 +88,94 @@ test("a subagent starts from its parent's last commit, and its own commits come 
 
   const { child, output, shell: inChild } = await rig.delegate('Fix the login!');
   const branch = `subagent/fix-the-login-${branchSuffix(child)}`;
-  assert.match(output, /these changes of yours aren't there: draft\.$/);
+  assert.match(output, /It committed nothing new\.[^]*these changes of yours aren't there: draft\.$/);
   assert.equal(
     await inChild('git rev-parse HEAD && git branch --show-current && ls'),
     `${start}\n${branch}\nREADME\nlocal\nmerged`,
   );
   assert.equal(await inChild('git rev-parse HEAD~1'), base);
 
-  const none = await rig.pull(child);
-  assert.deepEqual([none?.isError, none?.output], [false, `Subagent ${child} has committed nothing new in hello.`]);
-
   // It builds on what was pushed to GitHub meanwhile, which its parent has not seen.
   await github.advance('octo', 'hello', 'main', 'newer', 'newer\n');
   await inChild(
     `git pull -q --no-rebase --no-edit origin main 2>/dev/null && ${commit('fix', 'Fix it')} && echo more > README`,
   );
-  const first = await rig.pull(child);
-  assert.equal(first?.isError, false, first?.output);
-  assert.match(first.output, new RegExp(`on the branch ${branch} in hello\\. It also has changes that it did not`));
-  assert.match(first.output, /^[0-9a-f]+ Fix it$/m);
+  // Nothing of the parent's is touched: not its files, its index, its stash, nor what it fetched last.
+  const whole = `git rev-parse HEAD && git status --porcelain && git stash list && cat draft .git/FETCH_HEAD`;
+  await shell(
+    'git fetch -q . main && echo kept > kept && git add kept && git stash -q -- kept && echo staged > staged && git add staged',
+  );
+  const before = await shell(whole);
+  const first = await rig.report(child);
+  assert.match(first, new RegExp(`on the branch \`${branch}\` in your clone ~/hello\\. Nothing was merged`));
+  assert.match(first, /^[0-9a-f]+ Fix it$/m);
+  assert.match(first, /changes that it did not commit:\n<quoted>\nREADME\n<\/quoted>$/);
   assert.equal(await shell(`git show ${branch}:fix`), 'fix');
-  // Nothing is merged, and the parent's own changes are as they were.
-  assert.equal(await shell('git rev-parse HEAD && cat draft'), `${start}\ndraft`);
+  assert.equal(await shell(whole), before);
+  await shell('git rm -qf staged');
 
   // Later commits come too, also when they replace the ones before.
   const amended = await inChild("git commit -q --amend -m 'Fix it well' 2>/dev/null && git rev-parse HEAD");
-  assert.match((await rig.pull(child))?.output ?? '', /Fix it well/);
+  assert.match(await rig.report(child), /Fix it well/);
   assert.equal(await shell(`git rev-parse ${branch}`), amended);
 
   // The subagent went back to the default branch, and its shell prints a greeting. Its branch still counts.
   await inChild("git stash -q && git switch -q --detach origin/HEAD && echo 'echo welcome' >> ~/.bash_profile");
-  assert.match((await rig.pull(child))?.output ?? '', /Fix it well/);
+  assert.match(await rig.report(child), /Fix it well/);
   // It started another history, which shares nothing with its parent's.
   await inChild(`git switch -q --orphan fresh && ${commit('alone')}`);
-  const alone = await rig.pull(child);
-  assert.match(alone?.output ?? '', /commits on other branches that aren't in it: 2\.[^]* alone$/);
+  assert.match(await rig.report(child), /[0-9a-f]+ alone\n[^]*commits on other branches that aren't in it: 2\.$/);
   await inChild(`git switch -q ${branch}`);
-
-  // Its parent has the branch checked out: the commits don't change under it.
-  await shell(`git stash -qu && git switch -q ${branch}`);
-  await inChild(commit('late'));
-  const refused = await rig.pull(child);
-  assert.equal(refused?.isError, true);
-  assert.match(refused.output, /could not be loaded into hello[^]*refusing to fetch into/);
   assert.equal(await shell('ls -A ../.cloud-swe | grep -c bundle || true'), '0');
+});
+
+test("a subagent's next commits come beside a branch that its parent has open or has committed on", async () => {
+  await using rig = await onRepository();
+  const { shell } = rig;
+  const { child, shell: inChild } = await rig.delegate('Look');
+  const branch = `subagent/look-${branchSuffix(child)}`;
+  const one = await inChild(commit('one'));
+  await rig.report(child);
+  await shell(`git worktree add -q ../look ${branch} 2>/dev/null`);
+
+  const two = await inChild(commit('two'));
+  const beside = await rig.report(child);
+  assert.match(beside, new RegExp(`on the branch \`${branch}-2\`[^]*\`${branch}\` is open in a worktree`));
+  assert.equal(
+    await shell(`git rev-parse ${branch} ${branch}-2 && git -C ../look status --porcelain`),
+    `${one}\n${two}`,
+  );
+
+  // Left alone again, it moves on.
+  await shell('git worktree remove ../look');
+  const three = await inChild(commit('three'));
+  assert.match(await rig.report(child), new RegExp(`on the branch \`${branch}\``));
+  assert.equal(await shell(`git rev-parse ${branch}`), three);
+
+  // The parent's own commit on it isn't lost.
+  const own = await shell(`git switch -q ${branch} && ${commit('own')} && git switch -q main`);
+  const four = await inChild(commit('four'));
+  assert.match(await rig.report(child), new RegExp(`on the branch \`${branch}-2\``));
+  assert.equal(await shell(`git rev-parse ${branch} ${branch}-2`), `${own}\n${four}`);
+
+  // What it has merged it has.
+  await shell(`git merge -q --no-edit ${branch}-2 && git branch -qD ${branch}-2`);
+  assert.match(await rig.report(child), /Your checkout ~\/hello has all that it committed\.$/);
+  assert.equal(await shell('git branch --list "*-2"'), '');
+});
+
+test('a call that waits gets the commits with the report', async () => {
+  await using rig = await onRepository();
+  const task = { title: 'Fix it', task: 'Fix it', isolation: 'sandbox', wait: true };
+  const made = rig.server.agent(rig.id, 'delegate_task', task);
+  // The parent's agent is in its call, so the subagent's is the next to be asked.
+  rig.calls.push([call('bash', { command: `cd hello && ${commit('fix', 'Fix it')}` })]);
+  const { isError, output } = (await made) ?? {};
+  assert.equal(isError, false, output);
+  const branch = /on the branch `(\S+)`/.exec(output ?? '')?.[1];
+  assert.ok(branch, output);
+  assert.equal(await rig.shell(`git log -1 --format=%s ${branch}`), 'Fix it');
+  assert.deepEqual(rig.bodies.map(newReport).filter(Boolean), [], 'it came only there');
 });
 
 test('a subagent that lost its sandbox clones its commit again when GitHub has it, and is told when it has not', async () => {
@@ -162,32 +217,21 @@ test("a subagent's commits come back also when its parent lost the one it began 
   await inChild(commit('fix'));
 
   assert.equal((await sandboxFetch(rig.sandbox, '', { method: 'DELETE' })).status, 200);
+  const failed = await rig.report(child);
+  assert.match(failed, /Its commits did not come to your clone\. [^]*hello/);
+  assert.match(failed, /They are still in its sandbox[^]*`tool_call` with \{"tool":"thread_send"/);
   const cloned = await rig.server.agent(rig.id, 'git_clone', { url: REPO });
   assert.equal(cloned?.isError, false, cloned?.output);
-  const pulled = await rig.pull(child);
-  assert.equal(pulled?.isError, false, pulled?.output);
-  assert.match(pulled.output, / fix\n[0-9a-f]+ local$/m);
+  assert.match(await rig.report(child), / fix\n[0-9a-f]+ local$/m);
 });
 
-test('only the chat above a subagent gets its commits', async () => {
-  await using rig = await onRepository();
-  const { child } = await rig.delegate('Look');
-  const { id: other } = await createSession(rig.server.api, REPO);
-  const refused = await rig.server.agent(other, 'pull_subagent_commits', { session: child });
-  assert.equal(refused?.isError, true);
-  assert.match(refused.output, new RegExp(`You have no subagent ${child}`));
-  const own = await rig.server.agent(child, 'pull_subagent_commits', { session: child });
-  assert.equal(own?.isError, true);
-  assert.match(own.output, /no tool|unknown|not available/i);
-});
-
-test('commits too large to hand over are refused', async () => {
+test('a report comes also when its commits are too large, and the next one brings what is left of them', async () => {
   await using rig = await onRepository();
   const { child, shell: inChild } = await rig.delegate('Look');
   await inChild('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
-  const tooLarge = await rig.pull(child);
-  assert.equal(tooLarge?.isError, true);
-  assert.match(tooLarge.output, /more than 64 MiB, or too long/);
+  assert.match(await rig.report(child), /did not come to your clone\. [^]*more than 64 MiB, or too long/);
+  await inChild(`git reset -q --hard HEAD~1 && ${commit('small')}`);
+  assert.match(await rig.report(child), /^[0-9a-f]+ small$/m);
 });
 
 test("a subagent's commits come back alone when its parent's own are too large to go along", async () => {
@@ -195,12 +239,10 @@ test("a subagent's commits come back alone when its parent's own are too large t
   await rig.shell('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
   const { child, shell: inChild } = await rig.delegate('Look');
   await inChild(commit('fix'));
-  const pulled = await rig.pull(child);
-  assert.equal(pulled?.isError, false, pulled?.output);
-  assert.match(pulled.output, /\n[0-9a-f]+ fix\n 1 file changed/);
+  assert.match(await rig.report(child), /\n[0-9a-f]+ fix\n 1 file changed/);
 });
 
-test("a pull renews its chat's access to GitHub first, which may have ended while the sandbox slept", async () => {
+test("commits come with new access to GitHub when the parent's has ended while its sandbox slept", async () => {
   await using rig = await onRepository({}, GITHUB_TOKEN_MARGIN_MS + 2000);
   const { github } = rig;
   const { child, shell: inChild } = await rig.delegate('Look');
@@ -211,33 +253,32 @@ test("a pull renews its chat's access to GitHub first, which may have ended whil
   for (const { token, readOnly } of github.minted) if (!readOnly) github.expired.add(token);
   await setTimeout(2000);
   await sandboxFetch(rig.sandbox, '/stop', { method: 'POST', body: '{}' });
-  const pulled = await rig.pull(child);
-  assert.equal(pulled?.isError, false, pulled?.output);
-  assert.match(pulled.output, / fix$/m);
+  assert.match(await rig.report(child), / fix$/m);
 });
 
-test('a stop ends a pull whose packing takes long, and the next one gets the commits', async () => {
+test('a stop while the commits are on their way takes the report back, and the next one brings them', async () => {
   await using rig = await onRepository();
+  const { server, id, bodies } = rig;
   const { child, sandbox, shell: inChild } = await rig.delegate('Look');
   await inChild(commit('fix'));
   // To say what changed, Git puts a file whose time is new through this filter, which takes its time.
   await inChild(
-    "echo '* filter=slow' > .git/info/attributes && git config filter.slow.clean 'touch ../packing; sleep 30; cat' && touch README",
+    "echo '* filter=slow' > .git/info/attributes && git config filter.slow.clean 'touch ../packing; sleep 5; cat' && touch README",
   );
-  const pulling = rig.pull(child);
+  const { length } = bodies;
+  const sent = server.agent(id, 'thread_send', { session: child, message: 'Report again' });
   await waitFor(() => sandboxFile(sandbox, 'packing'));
 
-  const { run, activeConversationId } = await getSession(rig.server.api, rig.id);
-  assert.ok('runId' in run && run.runId);
-  const asked = Date.now();
-  await rig.server.api(`/v1/sessions/${rig.id}/conversations/${activeConversationId}/cancel`, 'POST', {
+  const { run, activeConversationId } = await getSession(server.api, id);
+  assert.ok(run.kind === 'waiting');
+  await server.api(`/v1/sessions/${id}/conversations/${activeConversationId}/cancel`, 'POST', {
     operationId: crypto.randomUUID(),
     runId: run.runId,
   });
-  await pulling;
-  assert.ok(Date.now() - asked < 10_000, 'the stop did not wait for the packing');
-  assert.equal((await getSession(rig.server.api, rig.id)).run.kind, 'cancelled');
-
+  await sent;
   await inChild('rm .git/info/attributes');
-  assert.match((await rig.pull(child))?.output ?? '', / fix$/m);
+  assert.match(await rig.report(child), / fix$/m);
+  const reports = bodies.slice(length).map(newReport).filter(Boolean);
+  assert.equal(reports.length, 1, 'the one that was stopped never came');
+  assert.ok(bodies.some((body) => body.includes('committed stays in its own sandbox')));
 });

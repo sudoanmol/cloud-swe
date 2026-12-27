@@ -1,7 +1,6 @@
 import { backgroundTools } from '../commands/background-tools.ts';
 import { secretRequestTool } from '../environments/secret-requests.ts';
 import { environmentTool } from '../environments/variable-tool.ts';
-import { pullTool } from '../git/handover.ts';
 import { baseRepoTool, cloneTool } from '../git/tools.ts';
 import type { Guidance } from '../guidance/guidance.ts';
 import { delegateTool, taskTools, threadTools } from '../harness/orchestrator.ts';
@@ -56,7 +55,7 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     // There is no git_push: agents push with git, and the GitHub token is added outside the sandbox (environments/sync.ts).
     cloneTool(host),
     skillTool(guidance),
-    ...(isSubagent(host.store) ? [] : [questionTool(host), delegateTool(host), pullTool(host)]),
+    ...(isSubagent(host.store) ? [] : [questionTool(host), delegateTool(host)]),
     ...pairedTools(host, rareTools(host)),
   ];
 }

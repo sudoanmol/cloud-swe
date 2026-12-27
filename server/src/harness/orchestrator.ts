@@ -79,8 +79,8 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
   for (;;) {
     const report = firstReport(db, child);
 
-    if (report) return asRead(report);
-    if (!thread(db, child)?.owesReport) return `Subagent ${child} was stopped before it reported.`;
+    if (report && report !== 'held') return asRead(report);
+    if (!report && !thread(db, child)?.owesReport) return `Subagent ${child} was stopped before it reported.`;
     await sleep(REPORT_POLL_MS, undefined, { signal });
   }
 }
@@ -92,7 +92,7 @@ export const delegateTool = (host: ToolHost) =>
 
 \`isolation\` says where it works:
 - \`shared\`: on your own files as they are, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
-- \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. Take its commits with \`pull_subagent_commits\`: it can't push. If no sandbox can be started now, it works in a worktree, and you are told so.
+- \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. It can't push: what it committed comes into your clone as a branch with each of its reports. If no sandbox can be started now, it works in a worktree, and you are told so.
 - \`worktree\`: in your sandbox, in a Git worktree of your base repository, with a copy of the files Git ignores. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
 
 One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
@@ -137,7 +137,7 @@ It works beside you and its report comes to you as a message, also after you end
   });
 
 /** One of the chat's own subagents. */
-export function ownSubagent({ store }: ToolHost, id: string): Thread {
+function ownSubagent({ store }: ToolHost, id: string): Thread {
   const found = thread(store.db, id);
 
   if (found?.parent !== store.id) throw new Error(`You have no subagent ${id}`);

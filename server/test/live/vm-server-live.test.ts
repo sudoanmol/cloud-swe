@@ -409,8 +409,8 @@ test(
     assert.equal(await it.sh('cat untracked'), 'draft');
 
     await it.sh('git commit -q --allow-empty -m fixed', child.id);
-    const pulled = await it.use('pull_subagent_commits', { session: child.id });
-    assert.match(pulled.output, / fixed$/m);
+    // It reports again, and its commits come with that.
+    await it.use('thread_send', { session: child.id, message: 'Report again' });
     assert.equal(await it.sh(`git log -1 --format=%s ${branch}`), 'fixed');
 
     // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a worktree.

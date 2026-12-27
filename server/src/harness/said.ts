@@ -48,7 +48,7 @@ const SHARED = `It and other subagents may be at work there too: change only wha
 const OWN = `You have a sandbox of your own, in which nothing runs yet. The base repository is in it on a branch of your own, at that agent's last commit: what it had not committed isn't there.`;
 // What Boat doesn't save.
 const SAVED = `That agent's \`/tmp\` and \`~/.cache\` aren't there, and services that it enabled with \`systemctl\` do run.`;
-const HAND_OVER = `Commit what the other agent should get, in small commits: it takes your commits from here. You can't push.`;
+const HAND_OVER = `Commit what the other agent should get, in small commits: your report brings it what you have checked out, or your own branch. You can't push.`;
 
 /** Where a subagent in its parent's sandbox works. */
 const placeOf = (hasWorktree: boolean) =>
