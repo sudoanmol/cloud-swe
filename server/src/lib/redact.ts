@@ -20,8 +20,8 @@ const FORMATS = [
   // Hugging Face, npm and Slack.
   /\b(?:hf|npm)_[A-Za-z0-9]{20,}/g,
   /\bxox[a-z]-[A-Za-z0-9-]{10,}/g,
-  // E2B and Firecrawl.
-  /\b(?:e2b|fc)[-_][a-f0-9]{24,}\b/g,
+  // Firecrawl.
+  /\bfc[-_][a-f0-9]{24,}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   // JWTs.
   /\beyJ[A-Za-z0-9_-]{8,2000}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,

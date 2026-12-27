@@ -28,7 +28,7 @@ struct SessionPanelModelTests {
         await asleep.load()
         #expect(asleep.changes == .asleep)
 
-        let noRepoSession = Sample.session(title: "Try E2B desktop sandboxes", workspace: .running, repos: [])
+        let noRepoSession = Sample.session(title: "Try the desktop in a sandbox", workspace: .running, repos: [])
         let noRepo = SessionPanelModel(session: noRepoSession, service: service)
         #expect(noRepo.changes == .noRepository)
         await noRepo.load()

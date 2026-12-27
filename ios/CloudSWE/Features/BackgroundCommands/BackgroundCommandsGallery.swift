@@ -8,7 +8,7 @@ extension GalleryCatalog {
                 commands(SampleState.retryChat)
             },
             GalleryEntry("background-commands", state: "empty") {
-                commands(Sample.session(title: "Try E2B desktop sandboxes", workspace: .running))
+                commands(Sample.session(title: "Try the desktop in a sandbox", workspace: .running))
             },
             outputEntry("output"),
             outputEntry("failed") { $0.onEvery(.backgroundOutput, .fail(.noAnswer)) },

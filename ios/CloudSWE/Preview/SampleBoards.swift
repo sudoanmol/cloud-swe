@@ -25,13 +25,13 @@ nonisolated extension SampleState {
         state.add(bumpChat, preview: "All 214 tests pass on the new version.")
         state.add(
             Sample.session(
-                title: "Try E2B desktop sandboxes", run: .completed("run-desktop"), repos: [],
+                title: "Try the desktop in a sandbox", run: .completed("run-desktop"), repos: [],
                 updatedAt: Sample.ago(days: 2)),
             preview: "The desktop template boots in 9 seconds.")
         state.add(auditChat(Sample.failure(run: "run-audit")), preview: "I traced the 503 to the readiness check.")
         for (title, days, repo) in [
             ("Move sign-in to PKCE", 3.0, "cloud-swe"), ("Trim the Docker test image", 11, "cloud-swe"),
-            ("Rename the scoreboard tabs", 24, "bubbles"), ("Spike E2B snapshot restore", 29, "cloud-swe"),
+            ("Rename the scoreboard tabs", 24, "bubbles"), ("Spike sandbox snapshots", 29, "cloud-swe"),
         ] {
             state.add(
                 Sample.session(

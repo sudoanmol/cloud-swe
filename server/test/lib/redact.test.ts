@@ -60,7 +60,7 @@ test('keys of known formats are taken out, whoever they belong to', () => {
     `hf_${letters(34)}`,
     `npm_${letters(36)}`,
     `xoxb-${letters(24)}`,
-    `e2b_${'0a'.repeat(20)}`,
+    `fc-${'0a'.repeat(16)}`,
     `eyJ${letters(20)}.${letters(30)}.${letters(20)}`,
     `${edge('BEGIN', 'PRIVATE')}\n${letters(64)}\n${edge('END', 'PRIVATE')}`,
     // One that was cut before its end.
