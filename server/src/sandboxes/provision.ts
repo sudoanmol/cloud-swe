@@ -10,6 +10,7 @@ import {
   createWorkspace,
   deleteWorkspace,
   findWorkspace,
+  inspectWorkspace,
   openSandbox,
   resumeWorkspace,
   type Sandbox,
@@ -22,6 +23,7 @@ import {
   holdProvisioning,
   heldProvisioning,
   installationId,
+  isGone,
   readReplacement,
   readWorkspace,
   releaseProvisioning,
@@ -72,7 +74,7 @@ export function admitReplacement(
 
 /** What a chat does around its first sandbox. The sessions, which are made after the sandboxes' owner, provide it. */
 export type FirstSandbox = {
-  /** Sets the new sandbox up, before anything else gets to use it. Called once for each. */
+  /** Sets the new sandbox up, before anything else gets to use it. Called again when a stop of the server cut it short. */
   prepare: (creation: SessionCreation, sandbox: Sandbox) => Promise<void>;
   /** What the chat's clients see of its sandbox changed. */
   changed: (sessionId: string) => void;
@@ -99,14 +101,19 @@ type Provisioned = Result<{ workspace: WorkspaceEntry; existed: boolean }>;
 export class Provisioner {
   private readonly db: StateDb;
   private readonly env: Env;
-  private readonly first: FirstSandbox;
+  private readonly first: FirstSandbox & Pick<Users, 'starts'>;
   private readonly rooms: Record<WorkspaceProvider, RoomLine>;
   // Everyone who needs a chat's first sandbox shares one lookup and create, kept until the sandbox is set up.
   private readonly making = singleFlight<Result<WorkspaceEntry>>();
   // By workspace ID, until when a create that got no clear answer may still turn up at the provider.
   private readonly landing = new Map<string, number>();
 
-  constructor(db: StateDb, env: Env, first: FirstSandbox, rooms: Record<WorkspaceProvider, RoomLine>) {
+  constructor(
+    db: StateDb,
+    env: Env,
+    first: FirstSandbox & Pick<Users, 'starts'>,
+    rooms: Record<WorkspaceProvider, RoomLine>,
+  ) {
     this.db = db;
     this.env = env;
     this.first = first;
@@ -147,7 +154,7 @@ export class Provisioner {
 
   private async makeFirst(creation: SessionCreation): Promise<Result<WorkspaceEntry>> {
     try {
-      const provisioned = await this.provision(creation);
+      const provisioned = await this.provision(creation, { setUp: true });
 
       if (!provisioned.ok) {
         // The chat shows it only once something needs the sandbox. The line for room logs its own waits.
@@ -159,9 +166,15 @@ export class Provisioner {
 
       const { workspace, existed } = provisioned.value;
 
-      if (existed) return success(workspace);
+      if (existed) {
+        if (!heldProvisioning(this.db, workspace.id)) return success(workspace);
+        const failed = await this.runsAgain(workspace);
+
+        if (failed) return failed;
+      }
 
       await this.first.prepare(creation, openSandbox(this.env, workspace));
+      releaseProvisioning(this.db, workspace.id);
 
       return success(workspace);
     } catch (error) {
@@ -169,6 +182,16 @@ export class Provisioner {
 
       return failure('internal_error');
     }
+  }
+
+  /** Before the set-up of a sandbox that a stop of the server cut short, perhaps long ago. One deleted since needs none. */
+  private async runsAgain(workspace: WorkspaceEntry): Promise<Result<WorkspaceEntry> | undefined> {
+    const isLost = isGone(workspace) || (await inspectWorkspace(this.env, workspace)) === 'deleted';
+
+    if (!isLost) return this.untilItRuns(workspace);
+    releaseProvisioning(this.db, workspace.id);
+
+    return success(workspace);
   }
 
   /** Makes sure a replacement's sandbox exists and runs. Safe to repeat for the same creation. */
@@ -187,8 +210,8 @@ export class Provisioner {
       : failure('sandbox_not_ready');
   }
 
-  /** Creates an admitted creation's sandbox, or finds the one it has. */
-  private async provision(creation: SessionCreation): Promise<Provisioned> {
+  /** Creates an admitted creation's sandbox, or finds the one it has. `setUp`: it isn't done with that. */
+  private async provision(creation: SessionCreation, { setUp = false } = {}): Promise<Provisioned> {
     const stored = readWorkspace(this.db, creation.workspaceId);
 
     if (stored) return success({ workspace: stored, existed: true });
@@ -196,12 +219,12 @@ export class Provisioner {
     return tracedWake(
       creation.sessionId,
       'create',
-      () => this.create(creation),
+      () => this.create(creation, setUp),
       (made) => (made.ok ? undefined : made.code),
     );
   }
 
-  private async create(creation: SessionCreation): Promise<Provisioned> {
+  private async create(creation: SessionCreation, setUp: boolean): Promise<Provisioned> {
     const { workspaceId, sessionId } = creation;
 
     // A retry after a clear refusal has no hold, and one a day later has one that no longer counts. Then it is made where
@@ -219,7 +242,7 @@ export class Provisioner {
     const adopt = (made: Pick<WorkspaceEntry, 'sandboxId' | 'state'>) => {
       const lastActiveAt = new Date().toISOString();
       const workspace = WorkspaceEntry.parse({ ...made, id: workspaceId, sessionId, provider, lastActiveAt });
-      adoptWorkspace(this.db, workspace);
+      adoptWorkspace(this.db, workspace, { setUp: setUp && !isGone(workspace) });
 
       return workspace;
     };
@@ -293,6 +316,7 @@ export class Provisioner {
 
       if (blocked) return failure(WORKSPACE_API_ERROR[blocked]);
       const { active } = sandboxTtls(this.env, made.provider);
+      this.first.starts(made.sessionId);
       const failed = await resumeWorkspace(this.env, made, active, {
         aside: (wait) => room.aside(made.id, wait),
         // Nobody has worked in it yet.

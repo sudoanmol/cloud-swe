@@ -141,6 +141,7 @@ export class Workspaces {
       env,
       {
         ...first,
+        starts: users.starts,
         prepare: (creation, sandbox) => {
           // It was made a moment ago, so whoever looks next needn't wait for the provider to say that it runs.
           this.checked.set(sandbox.id, { state: 'running', at: Date.now() });
@@ -167,7 +168,12 @@ export class Workspaces {
 
   /** Starts making a chat's first sandbox in the background, unless it was made or is being made. */
   start(creation: SessionCreation) {
-    if (!readWorkspace(this.db, creation.workspaceId)) void this.provisioner.make(creation);
+    if (!this.isMade(readWorkspace(this.db, creation.workspaceId))) void this.provisioner.make(creation);
+  }
+
+  /** Whether the sandbox is there and set up. */
+  private isMade(entry: WorkspaceEntry | undefined): entry is WorkspaceEntry {
+    return entry !== undefined && !this.provisioner.isMaking(entry.id) && !heldProvisioning(this.db, entry.id);
   }
 
   /**
@@ -198,7 +204,7 @@ export class Workspaces {
     const { creation, entry } = this.owned(sessionId, workspaceId);
     const isMaking = this.provisioner.isMaking(workspaceId);
 
-    if (entry && !isMaking) return success(entry);
+    if (this.isMade(entry)) return success(entry);
 
     if (
       isSpare &&
@@ -480,7 +486,7 @@ export class Workspaces {
   async ready(sessionId: string, workspaceId: string): Promise<Refusal | undefined> {
     const { creation, entry } = this.owned(sessionId, workspaceId);
 
-    if (!entry || this.provisioner.isMaking(workspaceId)) {
+    if (!this.isMade(entry)) {
       this.start(creation);
 
       return undefined;

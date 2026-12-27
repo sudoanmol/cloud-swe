@@ -175,8 +175,6 @@ export function vmDouble() {
         return refuse(500, 'failed');
       }
 
-      if (route === 'commands') double.commands.push(body);
-
       if (route === 'headers') {
         box.headers = body;
 
@@ -194,8 +192,8 @@ export function vmDouble() {
       }
 
       if (!route || route === 'resume') return state();
-
       if (box.state !== 'running' || falling.has(id)) return refuse(409, 'not_running');
+      if (route === 'commands') double.commands.push(body);
 
       if (route === 'pause') {
         falling.add(id);

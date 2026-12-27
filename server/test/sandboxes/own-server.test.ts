@@ -4,7 +4,7 @@ import test from 'node:test';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
-import { readWorkspace } from '../../src/sandboxes/store.ts';
+import { holdProvisioning, readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, newReport, toolResults } from '../support/provider-request.ts';
@@ -979,13 +979,14 @@ test('a new sandbox that our server deleted before anybody used it is replaced, 
 });
 
 /** A chat with a repository whose sandbox still starts, and what of its clone the sandbox was asked to do. */
-async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>) {
+async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>, environment?: string) {
   vm.boots = true;
 
   const created = await rig.api('/v1/sessions', {
     operationId: crypto.randomUUID(),
     model,
     repo: { url: 'https://github.com/octo/app' },
+    ...(environment && { environment }),
   });
 
   assert.equal(created.status, 201, await created.clone().text());
@@ -1005,6 +1006,32 @@ test('a look at a new sandbox that fails is made again, and its repository is st
   await rig.run(id, 'go', rig.bash('true'));
   assert.equal(clones(), 1);
 });
+
+for (const state of ['asleep', 'deleted'])
+  test(`a set-up that a stop of the server cut short goes on when the sandbox is ${state} since`, async () => {
+    await using server = await ownServer();
+    const { rig, vm } = server;
+    await rig.api('/v1/environments/dev', {}, 'PUT');
+    await rig.api('/v1/environments/dev/variables/STAGE', { value: 'now' }, 'PUT');
+    const { id, workspace, clones } = await withRepository(server, 'dev');
+    vm.boots = false;
+    vm.boot();
+    await rig.run(id, 'go', rig.bash('echo $STAGE'));
+    // As it stands before the set-up is done.
+    holdProvisioning(rig.services().db, workspace.id, 'vm');
+    await rig.restart(async () => {
+      rig.setIntercept(vm.intercept);
+      if (state === 'deleted') vm.boxes.delete(workspace.id);
+      else vm.sleep(workspace.id);
+      // It may have gone back to a save from before it had any variables.
+      await sandboxRun(workspace.id, 'rm -rf .cloud-swe');
+    });
+
+    await rig.run(id, 'go', rig.bash('echo $STAGE'));
+    assert.equal(rig.lastOutput(), 'now\n');
+    assert.equal((await rig.session(id)).workspace.id === workspace.id, state === 'asleep');
+    if (state === 'asleep') assert.equal(clones(), 2, 'its set-up is done again');
+  });
 
 test('a new sandbox that nobody saw running is set up by the next try, which wakes it when it sleeps', async () => {
   await using server = await ownServer({ SANDBOX_LANDING_MS: '50' });

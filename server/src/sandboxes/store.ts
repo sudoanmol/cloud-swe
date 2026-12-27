@@ -105,8 +105,8 @@ export function writeCreation(db: StateDb, creation: SessionCreation, provider: 
 }
 
 /**
- * The first sandboxes a stop of the server cut short: the chat is there, its sandbox has no row, and nothing proved that
- * none was made. A creation without its chat is finished by the client, which got no answer.
+ * The first sandboxes a stop of the server cut short: the chat is there, its sandbox has no row or isn't set up, and
+ * nothing proved that none was made. A creation without its chat is finished by the client, which got no answer.
  */
 export const unfinishedCreations = (db: StateDb): SessionCreation[] =>
   db.records(
@@ -142,7 +142,7 @@ export function writeReplacement(
   holdProvisioning(db, creation.workspaceId, provider);
 }
 
-/** Where a sandbox was asked for that has no row yet, and since when. */
+/** Where a sandbox was asked for that has no row yet, or that is a chat's first and isn't set up yet, and since when. */
 export type Hold = { provider: WorkspaceProvider; since: number };
 
 /** The workspace's hold: its sandbox may be there already. One past its day counts no more. */
@@ -165,7 +165,7 @@ export function holdProvisioning(db: StateDb, workspaceId: string, provider: Wor
   return { provider, since };
 }
 
-/** For a creation that is known to have made nothing, or whose sandbox has its row now. */
+/** For a creation that is known to have made nothing, or whose sandbox can be used now. */
 export function releaseProvisioning(db: StateDb, workspaceId: string) {
   db.sql.query('DELETE FROM provisioning WHERE workspace_id = ?').run(workspaceId);
 }
@@ -212,14 +212,14 @@ export const chatOf = (db: StateDb, sandboxId: string): string | undefined =>
     .get(sandboxId)?.id;
 
 /**
- * A new sandbox's first row, which ends the hold of its creation. One made for a session deleted meanwhile is
- * written as `deleting`, and the next sweep deletes it.
+ * A new sandbox's first row. It ends the hold of its creation, but for one that is still to be `setUp`. One made for a
+ * session deleted meanwhile is written as `deleting`, and the next sweep deletes it.
  */
-export function adoptWorkspace(db: StateDb, workspace: WorkspaceEntry) {
+export function adoptWorkspace(db: StateDb, workspace: WorkspaceEntry, { setUp = false } = {}) {
   db.transaction(() => {
     const deleted = sessionCreation(db, workspace.sessionId) === undefined;
     writeWorkspace(db, deleted ? { ...workspace, state: 'deleting' } : workspace);
-    releaseProvisioning(db, workspace.id);
+    if (!setUp) releaseProvisioning(db, workspace.id);
   });
 }
 
