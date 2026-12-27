@@ -1130,11 +1130,27 @@ test('a key that changes while a tunnel opens is the one it has then', async () 
   const run = rig.run(id, 'again', rig.bash('true'));
   await waitFor(() => asked('') > opens, Boolean);
   const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
-  setNetworkSecret(rig.services().db, 'dev', 'KEY', { value: 'newer-one', ...access });
+  const change = (value: string) => setNetworkSecret(rig.services().db, 'dev', 'KEY', { value, ...access });
+  const headers = () => JSON.stringify(double.tunnels.get(box)?.headers);
+  // The open tunnel is given the newer one, which takes so long that the newest gets there first.
+  const [arrives, acts] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  rig.setIntercept(async (request) => {
+    if (request.path.endsWith('/headers') && double.tunnels.has(box) && request.body.includes('newer-one')) {
+      arrives.resolve();
+      await acts.promise;
+    }
+
+    return double.intercept(request);
+  });
+  change('newer-one');
   await waitFor(() => asked('/headers') > sets, Boolean);
   assert.equal(double.tunnels.has(box), false, 'it still opens');
+  await arrives.promise;
+  change('newest-one');
+  await waitFor(headers, (now) => now.includes('newest-one'));
+  acts.resolve();
   await run;
-  assert.match(JSON.stringify(double.tunnels.get(box)?.headers), /newer-one/);
+  assert.match(headers(), /newest-one/);
 });
 
 test('headers that nobody knows any more go in again with any change to the environments, before a command', async () => {

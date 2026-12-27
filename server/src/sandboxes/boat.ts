@@ -336,18 +336,19 @@ async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | u
   const place = await login(env, sandboxId, signal);
   const wanted = headersOf.get(sandboxId) ?? (await wantedHeaders(sandboxId));
   // Some may have been set meanwhile.
-  const headers = headersOf.get(sandboxId) ?? wanted;
+  let headers = headersOf.get(sandboxId) ?? wanted;
 
   const give = async (route: string, body: object) => {
     const response = await tunnels(env, 'PUT', `/sandboxes/${sandboxId}${route}`, within(signal, TUNNEL_MS), body);
-
     if (!response.ok) throw new WorkspaceError('unavailable', response.status);
   };
 
   await give('', { ...place, chat, headers });
-  const newer = headersOf.get(sandboxId);
-  // Set while it opened, when there was no tunnel yet to set them at.
-  if (newer && newer !== headers) await give('/headers', { headers: newer });
+  // Set while it opened, when there was no tunnel yet to set them at, or while the last ones were on their way.
+  for (let newer = headersOf.get(sandboxId); newer && newer !== headers; newer = headersOf.get(sandboxId)) {
+    headers = newer;
+    await give('/headers', { headers });
+  }
 }
 
 /**
