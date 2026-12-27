@@ -20,6 +20,7 @@ import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   adoptWorkspace,
+  changeWorkspace,
   holdProvisioning,
   heldProvisioning,
   installationId,
@@ -200,14 +201,20 @@ export class Provisioner {
 
     if (!provisioned.ok) return provisioned;
     const { workspace, existed } = provisioned.value;
+
+    if (isGone(workspace)) return success(workspace);
     const state = await waitForWorkspace(this.env, workspace);
 
     if (state instanceof WorkspaceError) return failure(WORKSPACE_API_ERROR[state.reason]);
 
-    // A retry may find its sandbox stopped since; that is a session state, not a failure.
-    return state === 'running' || (existed && (state === 'stopped' || state === 'deleted'))
-      ? success(workspace)
-      : failure('sandbox_not_ready');
+    // A retry may find its sandbox stopped or deleted since; that is a session state, not a failure.
+    if (state !== 'running' && !(existed && (state === 'stopped' || state === 'deleted')))
+      return failure('sandbox_not_ready');
+
+    changeWorkspace(this.db, workspace.id, (entry) => ({ ...entry, state }));
+
+    // The sweep may have claimed it meanwhile.
+    return success(readWorkspace(this.db, workspace.id) ?? { ...workspace, state: 'deleted' });
   }
 
   /** Creates an admitted creation's sandbox, or finds the one it has. `setUp`: it isn't done with that. */

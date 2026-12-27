@@ -4,11 +4,12 @@ import { setTimeout } from 'node:timers/promises';
 
 import { branchSuffix } from '../../src/git/repos.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
+import { changeWorkspace, readWorkspace } from '../../src/sandboxes/store.ts';
 import { baseRepo } from '../support/fakes.ts';
 import { commandStarted, hold, lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { model, waitFor } from '../support/rig.ts';
-import { commandProgress } from '../support/sandbox-reader.ts';
+import { model, refusal, waitFor } from '../support/rig.ts';
+import { commandProgress, sandboxFile } from '../support/sandbox-reader.ts';
 import { DockerTtl } from '../support/sandbox-tools.ts';
 
 const KEEPALIVE = {
@@ -238,6 +239,38 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
   assert.equal(rig.creates().length, 2);
   assert.equal((await rig.history(session.id)).entries.filter((e) => e.kind === 'notice').length, 2);
 });
+
+for (const how of ['was deleted', 'is being deleted'])
+  test(`a replacement that ${how} before the chat got it is replaced as well`, async () => {
+    await using rig = await lifecycleRig();
+    const { db } = rig.services();
+    const { id, workspace } = await rig.create();
+    await rig.expire(workspace.id);
+
+    // The replacement is made and gets its row, and the look before the chat gets it finds it asleep.
+    let isLate = false;
+    rig.setIntercept(({ method, path }) => {
+      const [, , of = ''] = path.split('/');
+
+      if (isLate || method !== 'GET' || of === workspace.id || !readWorkspace(db, of)) return undefined;
+      isLate = true;
+
+      return Response.json({ state: 'stopped' });
+    });
+    assert.equal((await refusal(await rig.send(id, 'go'))).code, 'sandbox_not_ready');
+    assert.equal(rig.creates().length, 2);
+    const lost = rig.creates()[1]?.path.split('/')[2] ?? '';
+    assert.equal(readWorkspace(db, lost)?.state, 'running');
+    if (how === 'was deleted') await rig.sandbox(lost, '', undefined, 'DELETE');
+    // The sweep has claimed it, and the provider still has it.
+    else changeWorkspace(db, lost, (entry) => ({ ...entry, state: 'deleting' }));
+
+    await rig.run(id, 'again', rig.bash('echo here > made'));
+    const { workspace: now } = await rig.session(id);
+    assert.equal(rig.creates().length, 3);
+    assert.notEqual(now.id, lost);
+    assert.equal(await sandboxFile(now.id, 'made'), 'here\n');
+  });
 
 test('an orphaned command is stopped by the reconcile job after a restart, with no client request', async () => {
   await using rig = await lifecycleRig({
