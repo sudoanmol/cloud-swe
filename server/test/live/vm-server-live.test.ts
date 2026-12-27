@@ -360,8 +360,8 @@ test(
 const HELLO = 'https://github.com/octo/hello';
 
 /** A chat with a commit, a package that Git ignores, and changes in no commit, and what its subagents need to be found. */
-async function withRepo() {
-  const it = await chat([], []);
+async function withRepo(bodies: string[] = []) {
+  const it = await chat([], bodies);
   const { api } = it.server;
 
   const sh = async (command: string, to = it.session.id) => {
@@ -396,7 +396,8 @@ test(
   "a subagent with a sandbox of its own works in a copy of its parent's, and its commits come back",
   { skip: !live, timeout: 300_000 },
   async () => {
-    await using it = await withRepo();
+    const bodies: string[] = [];
+    await using it = await withRepo(bodies);
     const child = await it.delegate('Fix it', 'sandbox');
     assert.notEqual(child.workspace.id, it.sandboxId);
     assert.equal(
@@ -409,8 +410,12 @@ test(
     assert.equal(await it.sh('cat untracked'), 'draft');
 
     await it.sh('git commit -q --allow-empty -m fixed', child.id);
-    // It reports again, and its commits come with that.
-    await it.use('thread_send', { session: child.id, message: 'Report again' });
+    // It reports again, and its commits come with that. The report starts a run of its own, maybe before the end of the
+    // one that asked is seen, so that end isn't waited for.
+    it.calls.push([tool('again', 'thread_send', { session: child.id, message: 'Report again' })]);
+    await it.say('Go');
+    await waitFor(() => bodies.some((body) => body.includes('What it committed is on the branch')) || undefined);
+    await settled(it.server.api, it.session.id);
     assert.equal(await it.sh(`git log -1 --format=%s ${branch}`), 'fixed');
 
     // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a worktree.
