@@ -67,16 +67,19 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
 
-| Flag                                  | Real                                                    | Cost        |
-| ------------------------------------- | ------------------------------------------------------- | ----------- |
-| `--vm`                                | Sandboxes on a sandbox server, which must be a test one | Free        |
-| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up        | Free        |
-| `--anthropic`, `--google`, `--openai` | That provider's models                                  | Cents       |
-| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included   | About $0.05 |
+| Flag                                  | Real                                                                    | Cost        |
+| ------------------------------------- | ----------------------------------------------------------------------- | ----------- |
+| `--vm`                                | Sandboxes on a sandbox server, which must be a test one                 | Free        |
+| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up                        | Free        |
+| `--anthropic`, `--google`, `--openai` | That provider's models                                                  | Cents       |
+| `--opencode`                          | OpenAI's models through OpenCode, in the test of the prompt cache alone | Cents       |
+| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included                   | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
+
+**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, with `--opencode` in place of `--openai` for an account there. It prints what each request read and cost. Google promises no cache, so run a failure at Gemini once more before you look for a bug.
 
 ### Benchmark
 

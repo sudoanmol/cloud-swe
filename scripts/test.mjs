@@ -1,7 +1,7 @@
 // Runs the test suite in Docker Compose; each flag swaps one double for the real service (--vm: sandboxes
 // on a server of our own (sandbox-host/), --github: real GitHub on the scratch repository, --anthropic,
-// --google, --openai: that provider's billed real models), and flags compose. Given test files, runs only those.
-// Refuses to start while another checkout's run is up.
+// --google, --openai: that provider's billed real models, --opencode: OpenAI's, billed by OpenCode), and flags
+// compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,6 +17,7 @@ const FLAGS = {
   '--anthropic': { needs: ['ANTHROPIC_API_KEY'] },
   '--google': { needs: ['GEMINI_API_KEY'] },
   '--openai': { needs: ['OPENAI_API_KEY'] },
+  '--opencode': { needs: ['OPENCODE_API_KEY'] },
 };
 
 const args = process.argv.slice(2);
@@ -25,7 +26,7 @@ const flags = new Set(args.filter((arg) => !files.includes(arg)));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
   throw new Error(
-    'Usage: bun run test [--vm] [--github] [--anthropic] [--google] [--openai] [server/test/<folder>/<name>.test.ts …]',
+    'Usage: bun run test [--vm] [--github] [--anthropic] [--google] [--openai] [--opencode] [server/test/<folder>/<name>.test.ts …]',
   );
 }
 

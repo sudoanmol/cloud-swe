@@ -50,7 +50,7 @@ const RETRY_WAIT = { baseDelayMs: 2000, maxAgentDelayMs: 60_000 };
  * only the few tokens behind its last message. Gemini reads its last 2,050 again, and all of it when fewer than 4,096
  * are left.
  */
-const readAgain = (provider: string) => (provider === 'google' ? 2050 + 4096 : 1000);
+export const readAgain = (provider: string) => (provider === 'google' ? 2050 + 4096 : 1000);
 /** How long the prompt was that this answers, as the provider counted it. */
 const promptTokens = ({ usage: { input, cacheRead, cacheWrite } }: AssistantMessage) => input + cacheRead + cacheWrite;
 const answeredBy = (model: Model<Api>, { responseModel }: AssistantMessage) => responseModel ?? model.id;
