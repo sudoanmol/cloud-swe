@@ -101,7 +101,7 @@ test('while a command nobody can account for may still run, nothing new starts o
     { id: 'write', name: 'write', arguments: { path: 'a.txt', content: 'x' } },
     { id: 'edit', name: 'edit', arguments: { path: 'a.txt', edits: [{ oldText: 'x', newText: 'y' }] } },
     { id: 'bash', name: 'bash', arguments: { command: 'true' } },
-    { id: 'bash_background', name: 'bash_background', arguments: { command: 'true' } },
+    { id: 'background', name: 'bash', arguments: { command: 'true', background: true } },
     { id: 'git_clone', name: 'git_clone', arguments: { url: 'https://github.com/owner/repo' } },
   ];
 

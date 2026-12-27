@@ -99,13 +99,18 @@ test("a subagent works in its parent's sandbox, with its tools and its files as 
   assert.match(await rig.use(child, 'read', { path: 'repo/draft' }), /not committed/);
   const own = toolsIn(rig.bodies.at(-1));
   assert.deepEqual(
-    ['read', 'write', 'edit', 'bash', 'git_clone', 'thread_send'].filter((name) => !own.includes(name)),
+    ['read', 'write', 'edit', 'bash', 'git_clone', 'tool_search', 'tool_call'].filter((name) => !own.includes(name)),
     [],
   );
   // One level, and the account the sandbox acts for on GitHub is its parent's to change.
-  assert.ok(!own.includes('delegate_task') && !own.includes('git_set_base_repo'));
+  assert.ok(!own.includes('delegate_task'));
+  assert.match(await rig.use(child, 'thread_list', {}), /made you/);
+
   // A variable would reach every chat with the environment.
-  assert.ok(!own.includes('set_environment_variable'));
+  for (const name of ['git_set_base_repo', 'set_environment_variable', 'task_cancel']) {
+    assert.match(await rig.use(child, name, {}), new RegExp(`Tool ${name} is not available`));
+    assert.doesNotMatch(await rig.use(child, 'tool_search', { query: name }), new RegExp(`"name":"${name}"`));
+  }
 
   await rig.use(child, 'write', { path: 'repo/draft', content: 'changed by the subagent\n' });
   assert.equal(await rig.sh(id, 'cat repo/draft'), 'changed by the subagent\n');
@@ -181,7 +186,7 @@ test('a subagent with a worktree works in a copy of the checkout, and its report
   await rig.sandbox(workspace.id, '/stop', '{}');
   setVariable(rig.services().db, 'dev', 'PLAIN', 'second', { kind: 'client' });
   assert.equal(await rig.sh(child, 'basename $PWD; echo $PLAIN'), `${path}\nsecond\n`);
-  await rig.use(child, 'bash_background', { command: 'pwd > where', wake: true });
+  await rig.use(child, 'bash', { command: 'pwd > where', background: true, wake: true });
   await waitFor(() => sandboxFile(workspace.id, `${path}/where`));
   await rig.sh(child, 'rm where && git add -A && git commit -qm Work');
 

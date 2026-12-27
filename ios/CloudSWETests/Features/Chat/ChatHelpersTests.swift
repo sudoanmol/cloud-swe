@@ -136,7 +136,6 @@ struct ToolSummaryTests {
         ("edit", ["path": "src/a.ts"], "Edited src/a.ts"),
         ("write", ["path": "src/a.ts"], "Wrote src/a.ts"),
         ("bash", ["command": "pnpm test\npnpm lint"], "Ran pnpm test"),
-        ("bash_background", ["command": "pnpm dev\n# watch"], "Started pnpm dev"),
         ("bash_output", [:], "Checked a background command"),
         ("bash_stop", [:], "Stopped a background command"),
         ("grep", ["pattern": "retry"], "Searched for retry"),
@@ -144,9 +143,9 @@ struct ToolSummaryTests {
         ("ls", ["path": "src"], "Listed src"),
         ("web_search", ["query": "github rate limits"], "Searched the web for github rate limits"),
         ("skill", ["name": "review"], "Used the skill review"),
-        ("mcp_search", ["query": "open issues"], "Searched the MCP tools for open issues"),
-        ("mcp_call", ["server": "linear", "tool": "list_issues"], "Used linear list_issues"),
-        ("mcp_call", [:], "Used an MCP tool"),
+        ("tool_search", ["query": "open issues"], "Searched the tools for open issues"),
+        ("tool_call", ["server": "linear", "tool": "list_issues"], "Used linear list_issues"),
+        ("tool_call", [:], "Used a tool"),
         ("delegate_task", ["title": "Time the tests"], "Started subagent Time the tests"),
         ("task_status", [:], "Checked on the subagents"),
         ("thread_send", [:], "Wrote to a chat"),
@@ -160,6 +159,13 @@ struct ToolSummaryTests {
         let call = Sample.toolActivity(tool, arguments: arguments.mapValues(JSONValue.string))
         let summary = try #require(ToolSummary(call))
         #expect([summary.verb, summary.target].compactMap(\.self).joined(separator: " ") == line)
+    }
+
+    @Test func aBackgroundCommandIsStarted() throws {
+        let call = Sample.toolActivity(
+            "bash", arguments: ["command": .string("pnpm dev\n# watch"), "background": .bool(true)])
+        let summary = try #require(ToolSummary(call))
+        #expect([summary.verb, summary.target] == ["Started", "pnpm dev"])
     }
 }
 

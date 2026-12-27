@@ -154,7 +154,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         note = Self.note(tool.outcome, output: output, isDrawn: true)
 
         switch tool.name {
-        case "bash", "bash_background", "bash_output", "bash_stop":
+        case "bash", "bash_output", "bash_stop":
             let command = tool.argument("command") ?? tool.argument("id").map { "\(tool.name) \($0)" } ?? tool.name
             title = "Command"
             headline = Headline(text: command, style: .shell)

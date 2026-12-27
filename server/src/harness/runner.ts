@@ -465,7 +465,10 @@ export class Runner {
     const context = {
       systemPrompt: this.#host.systemPrompt,
       messages: modelMessages(entries),
-      tools: this.#host.tools().map(({ name, description, parameters }) => ({ name, description, parameters })),
+      tools: this.#host
+        .tools()
+        .filter(({ isRare }) => !isRare)
+        .map(({ name, description, parameters }) => ({ name, description, parameters })),
     };
 
     const options = { sessionId: store.id, reasoning: conversation.model.effort, maxRetries: 0 };

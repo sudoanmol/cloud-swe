@@ -15,7 +15,6 @@ import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
-import { mcpTools } from '../mcp/tools.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
@@ -74,7 +73,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const guidance = new Guidance(tools);
   // The same for the whole chat, whatever is added or changed meanwhile: a request begins with them, so one byte of
   // difference would lose the model's cache (server/test/sessions/prompt-cache.test.ts).
-  const all = [...toolsOf(tools, guidance), ...mcpTools(tools)];
+  const all = toolsOf(tools, guidance);
 
   const runner = new Runner({
     store,

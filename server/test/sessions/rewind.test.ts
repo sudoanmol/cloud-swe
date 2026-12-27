@@ -305,7 +305,7 @@ test('a cut background command alone adds the files-kept note', async () => {
   await using rig = await lifecycleRig();
   const { id } = await rig.create();
   await rig.run(id, 'KEEP');
-  await rig.run(id, 'CUT', call('bash_background', { command: 'true' }));
+  await rig.run(id, 'CUT', call('bash', { command: 'true', background: true }));
 
   const cutAt = userMessage((await rig.history(id)).entries, 'CUT').id;
   const { conversationId } = await rig.rewind(id, cutAt);

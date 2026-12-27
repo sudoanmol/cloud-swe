@@ -10,6 +10,7 @@ import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
 import { SessionStore, SUBAGENT, WORKER, type Worktree } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
+import { through } from './tool-call.ts';
 import type { ToolCallContext } from './tools.ts';
 
 // Chats that work together: an agent gives a task to a subagent, which is a chat of its own, and gets a report when it
@@ -383,7 +384,7 @@ function leftRunning(db: StateDb, { id, role }: Thread): string {
     .map((row) => `${row.id}: ${JSON.stringify(cutText(row.command, COMMAND_CHARS))}`);
 
   return commands.length > 0
-    ? `\n\nIt may have left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:\n${quoted(commands.join('\n'))}`
+    ? `\n\nIt may have left these running in your sandbox. Read one with ${through('bash_output', { id: '…' })}, and stop what nobody needs with ${through('bash_stop', { id: '…' })}:\n${quoted(commands.join('\n'))}`
     : '';
 }
 

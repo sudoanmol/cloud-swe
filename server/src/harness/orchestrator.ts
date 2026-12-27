@@ -17,7 +17,6 @@ import {
   allowSubagent,
   firstReport,
   isSent,
-  isSubagent,
   leftBehind,
   sees,
   send,
@@ -28,6 +27,7 @@ import {
   visible,
   writesTo,
 } from './threads.ts';
+import { through } from './tool-call.ts';
 import type { ToolHost } from './tool-host.ts';
 import { defineTool, type Tool } from './tools.ts';
 
@@ -85,7 +85,7 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
   }
 }
 
-const delegateTool = (host: ToolHost) =>
+export const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
     description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
@@ -97,7 +97,7 @@ const delegateTool = (host: ToolHost) =>
 
 One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
 
-It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
+It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
@@ -127,7 +127,10 @@ It works beside you and its report comes to you as a message, also after you end
       const { id, instead, leftOut } = made.value;
       const more = [instead, leftOut].flatMap((said) => (said ? [`\n\n${said}`] : [])).join('');
 
-      if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${more}`);
+      if (!wait)
+        return text(
+          `Subagent ${id} ("${title}") is working on it. Its report will come to you. To look in between, use ${through('task_status', { session: id })}.${more}`,
+        );
 
       return text(`${await awaitReport(host, id, signal)}${more}`);
     },
@@ -162,7 +165,7 @@ function status(host: ToolHost, { id, owesReport }: Thread): string {
   ].join('\n');
 }
 
-const taskTools = (host: ToolHost) => [
+export const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_status',
     description:
@@ -178,7 +181,7 @@ const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_cancel',
     description:
-      'Stop a subagent, and its commands that went on after bash returned. What it started with bash_background goes on. It keeps its session and its work, sends no report, and goes on if you send it a message.',
+      'Stop a subagent, and its commands that went on after bash returned. What it started in the background goes on. It keeps its session and its work, sends no report, and goes on if you send it a message.',
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     execute({ session }) {
@@ -274,10 +277,4 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       return text(`Sent to ${titled(host, session)}.`);
     },
   }),
-];
-
-/** What the agent of a chat gets to work with others. A subagent makes none of its own. */
-export const orchestrationTools = (host: ToolHost): Tool[] => [
-  ...(isSubagent(host.store) ? [] : [delegateTool(host), ...taskTools(host)]),
-  ...threadTools(host),
 ];

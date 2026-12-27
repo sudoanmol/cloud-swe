@@ -15,7 +15,7 @@ const add = async (rig: Rig, url: string) => {
   assert.equal((await rig.api('/v1/mcp/servers/tracker', config, 'PUT')).status, 200);
 };
 
-const use = (tool: string, args = {}) => call('mcp_call', { server: 'tracker', tool, arguments: args });
+const use = (tool: string, args = {}) => call('tool_call', { server: 'tracker', tool, arguments: args });
 // With its description, so that an earlier call in the chat doesn't count.
 const told = (rig: Rig) => rig.bodies.at(-1)?.match(/MCP servers are connected/g)?.length ?? 0;
 
@@ -26,7 +26,7 @@ test('a chat is told of the servers with the first one, also a chat that was ope
   await rig.run(id, 'before');
   assert.equal(told(rig), 0);
   await add(rig, remote.url);
-  await rig.run(id, 'after', call('mcp_search', { query: 'issue' }));
+  await rig.run(id, 'after', call('tool_search', { query: 'issue' }));
   assert.equal(told(rig), 1);
   assert.match(rig.lastOutput(), /"name":"create_issue"/);
 });
@@ -55,7 +55,7 @@ test('a key that a server repeats is in no request to the model, transcript, log
     const { id } = await rig.create();
 
     const logged = await printed(async () => {
-      await rig.run(id, 'echo', [use('echo', { text: 'hello' }), call('mcp_search', { query: 'echo' })]);
+      await rig.run(id, 'echo', [use('echo', { text: 'hello' }), call('tool_search', { query: 'echo' })]);
       remote.refuse(500);
       await rig.run(id, 'again', use('echo', { text: 'hello' }));
     });
@@ -66,7 +66,7 @@ test('a key that a server repeats is in no request to the model, transcript, log
     await stopTelemetry();
     const traced = traces.join('\n');
     assert.match(traced, /"name":"tool\.mcp\.tracker\.echo"/);
-    assert.match(traced, /"name":"tool\.mcp_search"/);
+    assert.match(traced, /"name":"tool\.tool_search"/);
     const everything = [logged, history, traced, ...rig.bodies, await storedText(rig.dataDir)];
     for (const text of everything) assert.ok(!text.includes(KEY));
   } finally {
@@ -84,6 +84,6 @@ test('a call that a restart cut off is not run again, and the agent is told', as
   await waitFor(() => remote.ran.includes('wait'), Boolean);
   await rig.restart();
   assert.equal((await rig.settled(id)).run.kind, 'completed');
-  assert.match(rig.bodies.at(-1) ?? '', /mcp_call was interrupted and may have partially run/);
+  assert.match(rig.bodies.at(-1) ?? '', /tool_call was interrupted and may have partially run/);
   assert.deepEqual(remote.ran, ['wait']);
 });

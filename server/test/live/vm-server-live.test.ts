@@ -274,7 +274,7 @@ test(
   { skip: !live, timeout: 300_000 },
   async () => {
     const ticker = 'echo $$ > /tmp/ticker.pid; i=0; while true; do echo tick-$i; i=$((i+1)); sleep 1; done';
-    const calls = [[tool('start', 'bash_background', { command: ticker })]];
+    const calls = [[tool('start', 'bash', { command: ticker, background: true })]];
     await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '3' });
     const { api } = it.server;
 
@@ -295,7 +295,7 @@ test(
     assert.equal(saved.live, false);
     assert.equal(await stateOf(it.sandboxId), 'stopped', 'reading never woke it');
 
-    calls.push([tool('read', 'bash_output', { id: started.id })]);
+    calls.push([tool('read', 'tool_call', { tool: 'bash_output', arguments: { id: started.id } })]);
     await (
       await it.say('Read the ticker')
     )();

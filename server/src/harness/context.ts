@@ -1,16 +1,7 @@
 import type { Message } from '@earendil-works/pi-ai';
 import { calculateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate';
 
-import {
-  callKey,
-  type Entry,
-  isAssistant,
-  isRepeatable,
-  isResult,
-  modelMessage,
-  resultMessage,
-  toolCalls,
-} from './entries.ts';
+import { callKey, type Entry, isAssistant, isRepeatable, isResult, modelMessage, resultMessage } from './entries.ts';
 
 // A summary keeps the newest messages as they are, up to about this many tokens.
 const KEEP_RECENT_TOKENS = 20_000;
@@ -35,13 +26,17 @@ export function modelMessages(entries: readonly Entry[]): Message[] {
     if (!message) return [];
     if (!isAssistant(entry)) return [message];
 
-    const answers = toolCalls(entry.message).map(({ id, name }) =>
+    // By the names the model wrote, which its provider matches the results with.
+    const calls = entry.message.content.filter((block) => block.type === 'toolCall');
+
+    const answers = calls.map(({ id, name }) =>
       resultMessage(
         results.get(callKey({ entryId: entry.id, callId: id })) ?? {
           call: { entryId: entry.id, callId: id },
           result: { toolName: name, content: [{ type: 'text', text: NO_RESULT }], isError: true, diagnostics: [] },
           createdAt: entry.createdAt,
         },
+        name,
       ),
     );
 

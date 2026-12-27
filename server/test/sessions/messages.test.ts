@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError, titleAnswer } from '../support/model-answer.ts';
 import { model, refusal, storedText, waitFor } from '../support/rig.ts';
-import { TOOL_NAMES } from '../support/tool-names.ts';
+import { LISTED_TOOLS } from '../support/tool-names.ts';
 
 const secret = 'test-model-key-never-persist';
 
@@ -105,7 +105,7 @@ test('durable HTTP message admission, retries, run state and sanitized provider 
       ToolList.parse(JSON.parse(rig.bodies[0] ?? '{}')).tools.flatMap((tool) =>
         tool.defer_loading ? [] : [tool.name],
       ),
-      TOOL_NAMES,
+      LISTED_TOOLS,
     );
 
     assert.equal((await rig.update(session.id, { title: '  Greeting  ' })).title, 'Greeting');

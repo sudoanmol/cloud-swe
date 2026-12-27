@@ -255,7 +255,7 @@ test('nine parallel starts leave eight running and one refusal; bash_output list
   const { entries } = await rig.history(other.id);
   const cards = entries.flatMap((entry) => (entry.kind === 'tool' ? [entry] : []));
 
-  for (const name of ['bash_background', 'bash_output']) {
+  for (const name of ['bash', 'bash_output']) {
     const { log } = z.object({ log: z.string() }).parse(cards.findLast((card) => card.name === name)?.details);
     assert.equal(await sandboxFile(other.workspace.id, log), 'abcdef');
   }
@@ -289,7 +289,7 @@ test('nine parallel starts leave eight running and one refusal; bash_output list
   assert.match(rig.lastOutput(), /of 23893\.\n3011\n[\d\n]*\n5000\n\nNext offset: 23893$/, 'the newest');
 
   // A timeout ends a command as timed out.
-  await run(rig, other, [call('bash_background', { command: 'sleep 30', timeout: 0.3 })]);
+  await run(rig, other, [call('bash', { command: 'sleep 30', timeout: 0.3, background: true })]);
   const [timed] = await commands(rig, other.id);
   assert.ok(timed);
 

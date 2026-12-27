@@ -77,7 +77,7 @@ test('a run that ends for a fault of the server says so, in our words', async ()
     rig.setAnswer(() => {
       sql.exec(change);
 
-      return modelAnswer(model.id, [call('mcp_search', { query: 'tests' })]);
+      return modelAnswer(model.id, [call('tool_search', { query: 'tests' })]);
     });
 
     const { runId } = await rig.accepted(await rig.send(id, 'Go on'));

@@ -26,6 +26,7 @@ import {
 } from '../harness/entries.ts';
 import type { Live, LiveCall } from '../harness/live.ts';
 import type { Transcript } from '../harness/store.ts';
+import { innerCall } from '../harness/tool-call.ts';
 import { toolImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import type { SessionHost } from './session-host.ts';
@@ -66,8 +67,11 @@ function shownBlock(block: AssistantMessage['content'][number]) {
       return { kind: 'text', text: block.text };
     case 'thinking':
       return { kind: 'reasoning', text: block.thinking.replaceAll(REDACTED_REASONING, '') };
-    case 'toolCall':
-      return { kind: 'tool_call', toolCallId: block.id, name: block.name, arguments: block.arguments };
+    case 'toolCall': {
+      const { id, name, arguments: args } = innerCall(block);
+
+      return { kind: 'tool_call', toolCallId: id, name, arguments: args };
+    }
   }
 }
 

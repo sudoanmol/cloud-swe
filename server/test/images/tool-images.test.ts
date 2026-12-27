@@ -84,7 +84,7 @@ test('a result brings 20 images at most, of a type the model takes, and a chat h
 
     const odd = [{ ...image, mimeType: 'x'.repeat(1_000_000) }];
     assert.deepEqual(
-      (await keepImages(store)({ toolName: 'mcp_call', content: odd, isError: false, diagnostics: [] })).content,
+      (await keepImages(store)({ toolName: 'tool_call', content: odd, isError: false, diagnostics: [] })).content,
       [{ type: 'text', text: 'An image was dropped: the model takes PNG, JPEG, GIF and WebP.' }],
     );
 

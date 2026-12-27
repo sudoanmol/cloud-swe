@@ -8,7 +8,6 @@ import { otherAccountNote } from '../environments/sync.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import { keepLines } from '../harness/output.ts';
-import { isSubagent } from '../harness/threads.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
@@ -41,8 +40,8 @@ function cloneTarget(args: z.output<typeof cloneSchema>): { url: string; branch?
 const hasSucceeded = (progress: ShellProgress | undefined) =>
   progress?.kind === 'exited' && progress.termination === 'exit' && progress.exitCode === 0;
 
-export function repoTools(host: ToolHost): Tool[] {
-  const clone = defineTool({
+export const cloneTool = (host: ToolHost): Tool =>
+  defineTool({
     name: 'git_clone',
     description:
       'Clone a public or private GitHub repository, or any public https repository, into the sandbox and register it for this session. ' +
@@ -120,7 +119,9 @@ export function repoTools(host: ToolHost): Tool[] {
     },
   });
 
-  const setBase = defineTool({
+/** The base goes for the whole sandbox, and is what the parent works on, so a subagent has no such tool. */
+export const baseRepoTool = (host: ToolHost): Tool =>
+  defineTool({
     name: 'git_set_base_repo',
     description:
       "Choose which registered repository is the session's base: the default one for context, and the one whose owner git and gh act for, so private repositories of another owner stop being reachable.",
@@ -140,7 +141,3 @@ export function repoTools(host: ToolHost): Tool[] {
       return text(`Base repository is now ${url.data}`);
     },
   });
-
-  // The base goes for the whole sandbox, and is what the parent works on.
-  return isSubagent(host.store) ? [clone] : [clone, setBase];
-}

@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
+import { startInBackground } from '../commands/background-tools.ts';
 import { logOf } from '../commands/records.ts';
 import { type CommandEnd, runCommand } from '../commands/run.ts';
 import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from '../commands/shell-input.ts';
 import type { ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
+import { through } from '../harness/tool-call.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
 import { toolDescriptions } from '../prompts/index.ts';
@@ -20,6 +22,11 @@ const bashParameters = commandParameters.extend({
     .max(MAX_WAIT_SECONDS)
     .default(WAIT_SECONDS)
     .describe('Seconds to wait before the command goes on in the background, for one you know is slow'),
+  background: z.boolean().default(false).describe('Return at once and let it run, for what keeps running'),
+  wake: z
+    .boolean()
+    .default(false)
+    .describe('With `background`: wake you when it ends. Not for a dev server, which never does'),
 });
 
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
@@ -53,7 +60,7 @@ const error = (message: string, code?: string): Diagnostic => ({ severity: 'erro
 const goesOn = (id: string): Diagnostic => ({
   severity: 'info',
   code: 'still_running',
-  message: `The command is still running, and goes on as background command ${id}. Don't start it again. You are woken when it ends, so go on with something else, or end your turn if there is nothing else to do.`,
+  message: `The command is still running, and goes on as background command ${id}. Don't start it again. You are woken when it ends, so go on with something else, or end your turn if there is nothing else to do. To look in between, use ${through('bash_output', { id })}.`,
 });
 
 /** Why the result is an error, or undefined for a command that did what it was asked. */
@@ -78,11 +85,12 @@ export const bashTool = (host: ToolHost) =>
     parameters: bashParameters,
     // The call that runs again finds the job it started; it never sends the command a second time.
     replay: 'safe',
-    async execute(args, call) {
+    async execute({ background, wake, wait, ...args }, call) {
+      if (background) return startInBackground(host, { ...args, wake }, call);
       const warnings: Diagnostic[] = [];
 
       const end = await runCommand(host, () => shellPlan(host, args, call), call, {
-        waitMs: args.wait * 1000,
+        waitMs: wait * 1000,
         warn: (diagnostic) => warnings.push(diagnostic),
         onProgress: (seen) =>
           call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(host, seen) }),

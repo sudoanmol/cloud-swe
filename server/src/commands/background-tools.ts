@@ -4,8 +4,9 @@ import { z } from 'zod';
 import type { Diagnostic } from '../harness/entries.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
-import { defineTool } from '../harness/tools.ts';
+import { defineTool, type Tool, type ToolCallContext, type ToolOutput } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { backgroundCommandView, describe, isOpenRow, listBackground, readBackground } from './background-store.ts';
 import {
@@ -18,14 +19,13 @@ import {
 } from './background.ts';
 import { outputSlice, type SliceLimit } from './output-slice.ts';
 import { logOf } from './records.ts';
-import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from './shell-input.ts';
+import { type commandParameters, MAX_WAIT_SECONDS, shellPlan } from './shell-input.ts';
 import { UNRESOLVED } from './state.ts';
 import { heard, readBy } from './wakes.ts';
 
 // The model gets the first 51,200 bytes and 2,000 lines of a tool's answer, whole lines only. One bash_output read stays under
 // both with room for its first line and its last, so the text arrives whole and the next offset is never cut off.
 const READ: SliceLimit = { bytes: 50_000, lines: 1_990 };
-const START = `Start a bash command in the background, in the current working directory, and return at once with its ID. Use it for anything that keeps running, such as a dev server or a watcher, instead of \`&\`, \`nohup\` or \`setsid\` in bash: those escape stop and are not tracked. The command keeps running after your turn ends; read it with bash_output and stop it with bash_stop. The sandbox pauses soon after your turn and freezes it, and continues it when it resumes. With \`wake\`, for a command that ends, the sandbox stays awake and you are woken when it does. At most ${BACKGROUND_LIMITS.running} run at once. Optionally provide a timeout in seconds.`;
 const OUTPUT = `Read a background command's state and output. Give \`offset\` (a byte position in all its output) to read only what came after an earlier read; each answer ends with the next offset. Without \`offset\` it returns the newest output. With \`wait\` it returns when the command ends or that time is up. Wait for what should end within a few minutes. For what takes longer, end your turn: you are woken for a command that went on after bash returned, and for one you started with \`wake\`. Don't look again and again. Without \`id\` it lists the session's background commands, newest first.`;
 
 const stop = (ms: number) =>
@@ -34,7 +34,7 @@ const stop = (ms: number) =>
 const line = (command: ReturnType<typeof backgroundCommandView>) =>
   `${command.id} — ${describe(command)} — started ${command.startedAt} — ${command.command}`;
 
-const idParameter = z.string().describe('The background command ID bash_background returned');
+const idParameter = z.string().describe('The ID of the background command');
 
 /** The chat that a command belongs to, this one or a subagent that works in its sandbox, and its ID. */
 function ownerOf(host: ToolHost, asked: string) {
@@ -50,42 +50,43 @@ function ownerOf(host: ToolHost, asked: string) {
   return { id, isOwn, owner: isOwn ? host : { ...host, store: new SessionStore(db, chat) } };
 }
 
-export function backgroundTools(host: ToolHost) {
-  const start = defineTool({
-    name: 'bash_background',
-    description: START,
-    parameters: commandParameters.extend({
-      wake: z.boolean().default(false).describe('Wake you when it ends. Not for a dev server, which never does'),
-    }),
-    // The command's ID derives from this call, so a replay finds it and never starts it again.
-    replay: 'safe',
-    async execute(args, call) {
-      const diagnostics: Diagnostic[] = [];
-      const started = await startBackground(host, () => shellPlan(host, args, call), call, {
-        wakes: args.wake,
-        warn: (warning) => diagnostics.push(warning),
-      });
-
-      if (started === 'limit')
-        return text(
-          `${BACKGROUND_LIMITS.running} background commands are already running in this session. Stop one with bash_stop first.`,
-          true,
-        );
-
-      if (started === 'blocked') return text(UNRESOLVED, true);
-
-      heard(host, started);
-      const command = backgroundCommandView(started);
-      const { output } = started.record;
-
-      return {
-        output: `Background command ${command.id}: ${describe(command)}.${output ? `\nOutput so far:\n${output}` : ''}\nRead it with bash_output and stop it with bash_stop.${args.wake && isOpenRow(started) ? '\nYou are woken when it ends.' : ''}`,
-        details: { log: logOf(host, started.record) },
-        diagnostics,
-      };
-    },
+/** Starts a command that goes on without its call. Its ID derives from the call, so a call that runs again finds it. */
+export async function startInBackground(
+  host: ToolHost,
+  { wake, ...args }: z.output<typeof commandParameters> & { wake: boolean },
+  call: ToolCallContext,
+): Promise<ToolOutput> {
+  const diagnostics: Diagnostic[] = [];
+  const started = await startBackground(host, () => shellPlan(host, args, call), call, {
+    wakes: wake,
+    warn: (warning) => diagnostics.push(warning),
   });
 
+  if (started === 'limit')
+    return text(
+      `${BACKGROUND_LIMITS.running} background commands are already running in this session. ${through('bash_output', {})} lists them. Stop one first with ${through('bash_stop', { id: '…' })}.`,
+      true,
+    );
+
+  if (started === 'blocked') return text(UNRESOLVED, true);
+
+  heard(host, started);
+  const { id } = started;
+  const { output } = started.record;
+
+  return {
+    output: [
+      `Background command ${id}: ${describe(backgroundCommandView(started))}.`,
+      ...(output ? [`Output so far:\n${output}`] : []),
+      `Read it with ${through('bash_output', { id })}. Stop it with ${through('bash_stop', { id })}.`,
+      ...(wake && isOpenRow(started) ? ['You are woken when it ends.'] : []),
+    ].join('\n'),
+    details: { log: logOf(host, started.record) },
+    diagnostics,
+  };
+}
+
+export function backgroundTools(host: ToolHost): Tool[] {
   const output = defineTool({
     name: 'bash_output',
     description: OUTPUT,
@@ -155,5 +156,5 @@ export function backgroundTools(host: ToolHost) {
     },
   });
 
-  return [start, output, stopTool];
+  return [output, stopTool];
 }

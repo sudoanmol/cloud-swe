@@ -281,7 +281,7 @@ test(
 );
 
 test(
-  'the real model starts a long-running server with bash_background, not with & in bash',
+  'the real model starts a long-running server in the background, not with &',
   { skip: !live, timeout: 300_000 },
   async () => {
     await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: key });
@@ -309,7 +309,10 @@ test(
     const command = (entry: (typeof tools)[number]) => String(entry.arguments?.command ?? '');
 
     assert.ok(
-      tools.some((entry) => entry.name === 'bash_background' && command(entry).includes('server.js')),
+      tools.some(
+        (entry) =>
+          entry.name === 'bash' && entry.arguments?.background === true && command(entry).includes('server.js'),
+      ),
       JSON.stringify(tools.map((entry) => [entry.name, entry.arguments])),
     );
     assert.equal(

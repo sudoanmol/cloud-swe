@@ -8,6 +8,7 @@ import type { Input } from '../harness/inputs.ts';
 import { asRead, isPersons } from '../harness/said.ts';
 import { CancelOperation } from '../harness/session-store.ts';
 import { closeTask, isTaskedSince, subagents, takeFrom, taskEnded, worktreeOf } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
@@ -115,6 +116,9 @@ export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'thre
   });
 }
 
+/** The ID that a text gives as an example of how to look at one of several. */
+const oneOf = ([first = '…', ...others]: readonly string[]) => (others.length > 0 ? '…' : first);
+
 /**
  * Ends what would start the session again after a stop: its subagents, and the commands it is to be woken for. Those a
  * call handed over are to stop, which `carryOutStops` does. The agent is told, or it would wait for them. So is
@@ -128,11 +132,13 @@ export function dismissWork(host: Dismissing) {
   const lost = [
     ...(stopped.length > 0
       ? [
-          `No report comes from the subagents ${stopped.join(', ')}: \`thread_read\` shows how far they got.${stopped.map((id) => takeFrom(worktreeOf(store.db, id))).join('')}`,
+          `No report comes from the subagents ${stopped.join(', ')}: ${through('thread_read', { session: oneOf(stopped) })} shows how far they got.${stopped.map((id) => takeFrom(worktreeOf(store.db, id))).join('')}`,
         ]
       : []),
     ...(commands.length > 0
-      ? [`You are not woken for the background commands ${commands.join(', ')}: \`bash_output\` shows how they stand.`]
+      ? [
+          `You are not woken for the background commands ${commands.join(', ')}: ${through('bash_output', { id: oneOf(commands) })} shows how they stand.`,
+        ]
       : []),
   ];
 

@@ -151,7 +151,7 @@ export class Guidance {
     return [{ source: 'repository', text }];
   }
 
-  /** The MCP servers there are. One added later is found by `mcp_search`, whose tool says so. */
+  /** The MCP servers there are. One added later is found by `tool_search`, whose tool says so. */
   #serversDue(context: readonly Entry[]): Notice[] {
     if (context.some((entry) => entry.kind === 'notice' && entry.notice.source === 'mcp')) return [];
     const text = this.#host.mcp.catalog();

@@ -155,13 +155,13 @@ for (const provider of PROVIDERS)
     assert.equal((await servers('PUT', '', { url: remote.url })).status, 200);
     await run(
       'an MCP server is added',
-      [call('mcp_search', { query: 'create issue' })],
-      [call('mcp_call', { server: 'tracker', tool: 'echo', arguments: { text: 'a' } })],
+      [call('tool_search', { query: 'create issue' })],
+      [call('tool_call', { server: 'tracker', tool: 'echo', arguments: { text: 'a' } })],
     );
     await remote[Symbol.asyncDispose]();
     await servers('POST', '/test');
     await run('an MCP server is offline', [
-      call('mcp_call', { server: 'tracker', tool: 'echo', arguments: { text: 'b' } }),
+      call('tool_call', { server: 'tracker', tool: 'echo', arguments: { text: 'b' } }),
     ]);
     await servers('DELETE');
     await run('the MCP server is removed', [bash('true')]);
@@ -169,6 +169,12 @@ for (const provider of PROVIDERS)
     await servers('PUT', '', { url: firecrawl.url });
     await servers('POST', '/test');
     await run("Firecrawl's own MCP server is added", [bash('true')]);
+
+    await run(
+      'a rare tool is found and called',
+      [call('tool_search', { query: 'other sessions' })],
+      [call('thread_list')],
+    );
 
     await run('the agent sets a variable', [call('set_environment_variable', { name: 'PLACE', value: 'here' })]);
     await rig.api('/v1/environments/dev/variables/OTHER', { value: 'there' }, 'PUT');

@@ -87,7 +87,7 @@ test('unknown servers and tools are named as such', async () => {
   await using remote = mcpServer();
   await using rig = mcpRig();
   rig.put('tracker', { url: remote.url });
-  assert.match(said(await rig.use('nope', 'echo')), /No MCP server is called nope\. There are: tracker$/);
+  assert.match(said(await rig.use('nope', 'echo')), /No MCP server is called nope\. There are: tracker\./);
   assert.match(said(await rig.use('tracker', 'nope')), /tracker has no tool called nope/);
 });
 
@@ -114,14 +114,14 @@ test('a long answer comes as its start and end, and the rest can be read by its 
   const answer = said(first);
   assert.ok(Buffer.byteLength(answer) < 15 * 1024);
   assert.ok(answer.startsWith('line 0 of') && answer.endsWith('line 5999 of the répört'));
-  const next = /read: \{"id": (\d+), "offset": (\d+)\}/.exec(answer);
+  const next = /\{"read":\{"id":(\d+),"offset":(\d+)\}\}/.exec(answer);
   assert.ok(next);
   const id = Number(next[1]);
   let offset = Number(next[2]);
   let whole = report.slice(0, offset);
 
   const read = (from: number, chat = rig.store) =>
-    rig.run(call('mcp_call', { read: { id, offset: from } }), undefined, chat);
+    rig.run(call('tool_call', { read: { id, offset: from } }), undefined, chat);
 
   for (let parts = 0; offset < report.length; parts++) {
     assert.ok(parts < 50);
@@ -134,7 +134,7 @@ test('a long answer comes as its start and end, and the rest can be read by its 
 
   assert.equal(whole, report);
   assert.deepEqual(remote.ran, ['report'], 'reading on runs nothing');
-  assert.match(said(await rig.run(call('mcp_call', { server: 'tracker' }))), /Give `server` and `tool`/);
+  assert.match(said(await rig.run(call('tool_call', { server: 'tracker' }))), /Give `tool`, and `server`/);
   const other = storedSession(fakeSession(), rig.db);
   assert.match(said(await read(0, other)), /This chat has no stored answer/);
 
@@ -160,7 +160,7 @@ test('one long line and one that starts with an empty line can be read to the en
 
     while (offset < text.length) {
       const read = { id: Number(lastInsertRowid), offset };
-      const part = said(await rig.run(call('mcp_call', { server: '', tool: '', read })));
+      const part = said(await rig.run(call('tool_call', { server: '', tool: '', read })));
       const end = Number(/\[Characters \d+ to (\d+) of/.exec(part)?.[1]);
       assert.ok(end > offset, 'it goes on');
       assert.ok(part.startsWith(text.slice(offset, end).replace(/\n$/, '')));

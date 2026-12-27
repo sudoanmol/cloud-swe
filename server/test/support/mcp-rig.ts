@@ -7,7 +7,7 @@ import { readEnv } from '../../src/env.ts';
 import type { ToolResult } from '../../src/harness/entries.ts';
 import { runCall } from '../../src/harness/tools.ts';
 import { Mcp } from '../../src/mcp/index.ts';
-import { mcpTools } from '../../src/mcp/tools.ts';
+import { pairedTools } from '../../src/tools/pair.ts';
 import { memoryDb, storedSession } from './fakes.ts';
 import { call, type Call } from './rig.ts';
 import { settings } from './server.ts';
@@ -27,7 +27,7 @@ export function mcpRig(overrides: Record<string, string> = {}) {
 
   const run = (asked: Call, signal = new AbortController().signal, chat = store) =>
     runCall(
-      mcpTools({ mcp, store: chat }).find(({ name }) => name === asked.name),
+      pairedTools({ mcp, store: chat }, []).find(({ name }) => name === asked.name),
       { type: 'toolCall', ...asked },
       {
         ref: { entryId: 1, callId: asked.id },
@@ -54,10 +54,10 @@ export function mcpRig(overrides: Record<string, string> = {}) {
 
       return tested.value;
     },
-    search: async (args: Call['arguments']) => said(await run(call('mcp_search', args))),
+    search: async (args: Call['arguments']) => said(await run(call('tool_search', args))),
     /** Calls a tool of an MCP server. */
     use: (server: string, tool: string, args: Call['arguments'] = {}, signal?: AbortSignal) =>
-      run(call('mcp_call', { server, tool, arguments: args }), signal),
+      run(call('tool_call', { server, tool, arguments: args }), signal),
     async [Symbol.asyncDispose]() {
       await mcp.close();
       db.close();
