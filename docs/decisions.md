@@ -135,6 +135,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Effect wherever it makes code shorter or safer** (2026-12-23), as whoever writes it judges best. That is waiting, stopping work that is going on, work side by side, streams, caches and locks. Database code stays plain and synchronous, because a transaction must not wait, and the protocol stays zod.
 - **Agent rules live beside the code they are about** (2026-12-21), and the root file holds only what applies everywhere. The Boundaries stay in the root file, because a rule that loads only sometimes protects nothing.
 - **No blank lines inside a list of one-line statements** (2026-12-22). A lint rule enforces it, not the agents. The rule fixes itself at commit (`scripts/lint-lists.mjs`). Other spacing is left to the writer.
+- **The server's own code is also run with random steps** (2026-12-26), a minute for each pull request (`bun run random`). The models in `specs/` check the design, and tests the orders that somebody thought of. The cost: it can fail a pull request that has nothing to do with what it found.
 - **No backward compatibility** until the owner turns it back on (2026-12-01). The database is the exception: a deployed migration is never edited.
 - **The switch to our own agent loop starts with an empty database** (2026-12-24), and all chats made before it are given up. Nothing carries old chats over. The old data folder is moved aside, not deleted, so there is a way back until the new server has proved itself.
 

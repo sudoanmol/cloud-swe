@@ -62,6 +62,7 @@ Never cross these.
 | `bun run typecheck`                                  | `protocol`, `server` and `ios/web`                                                                                   |
 | `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's |
 | `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                  |
+| `bun run random`                                     | The server's own code, a minute of random steps ([how](server/AGENTS.md#random-test))                                |
 | `bun run verify`                                     | The models in `specs/`                                                                                               |
 | `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                  |
 

@@ -3,8 +3,11 @@ import { z } from 'zod';
 
 import type { Call } from './rig.ts';
 
-/** What a scripted model answers, whichever provider it is of, or the HTTP status its provider fails with instead. */
-export type Said = { thinking?: string; text?: string; calls?: Call[]; status?: number };
+/**
+ * What a scripted model answers, whichever provider it is of, or the HTTP status its provider fails with instead.
+ * `tokens` is how large it says that the request was, when that isn't to follow from its length.
+ */
+export type Said = { thinking?: string; text?: string; calls?: Call[]; status?: number; tokens?: number };
 
 /** One request as a provider got it: the results it holds, in order, and how large it is. */
 type Asked = {
@@ -351,7 +354,7 @@ export function answering(choose: (body: string) => Said | undefined | Promise<S
     const { status } = said;
     if (status) return Response.json({ error: { message: status === 529 ? 'Overloaded' : 'Refused' } }, { status });
 
-    return ANSWERS[provider](said, model, tokens);
+    return ANSWERS[provider](said, model, said.tokens ?? tokens);
   };
 
   return { asked, refused, outbound };

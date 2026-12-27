@@ -54,6 +54,15 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **Give a spawned command an end of its own.** The `timeout` of `spawnSync` ends only the shell it started.
 - **A refusal by `Content-Length`** is tested with the headers and no body, or the client fails with `EPIPE` on some runs.
 
+### Random test
+
+`bun run random` (`server/test/random/`) runs the server's own code on a made-up clock, against a scripted model and sandboxes in memory. A person, the sandboxes, the models and the server's process do random things in a random order: messages, stops, crashes at the nth write, lost answers, lost sandboxes, missing keys. After each step, and once all is quiet, it checks what must always hold: no message or answer is lost, no command runs twice, no chat hangs. It says nothing of variables, keys and a sandbox's set-up: its sandboxes take them and don't look. CI runs it for a minute, with new steps each time. `MINUTES=30 bun run random` looks for longer.
+
+- **A failure is a bug in the server or in the test, never a flake.** It prints the shortest steps it found, all that happened in them, and a number. `RUN=<number> bun run random` plays the same again, as long as neither the server nor the test has changed.
+- **A bug it finds** is fixed with a small test of its own.
+- **Something new that can happen in a chat** gets a step in `steps.ts`, and what must hold of it a check in `world.ts`.
+- **After you change its steps or checks,** put an old bug back and see that it is found within a few minutes: a test that finds nothing looks the same as one that can't.
+
 ### Test flags
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
