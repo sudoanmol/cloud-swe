@@ -151,3 +151,31 @@ test('an edit refuses a file in another encoding, which writing it back would da
   assert.match(edited?.output ?? '', /not UTF-8 text/);
   assert.match(after?.output ?? '', /351\s+o\s+n\s+e/);
 });
+
+test('what an answer asks for after an edit sees it, while calls that change no file run side by side', async () => {
+  await using rig = await lifecycleRig();
+  const session = await rig.create();
+  await rig.run(session.id, 'Begin', rig.bash('echo old > a; echo old > b'));
+
+  // The edits take longer than a command.
+  rig.setIntercept(async ({ method, path }) => {
+    if (method === 'POST' && path.endsWith('/file')) await new Promise((resolve) => setTimeout(resolve, 700));
+
+    return undefined;
+  });
+  await rig.run(session.id, 'Use the files', [
+    call('bash', { command: 'cat a' }),
+    call('write', { path: 'a', content: 'new' }),
+    call('edit', { path: 'b', edits: [{ oldText: 'old', newText: 'new' }] }),
+    call('bash', { command: 'cat a b' }),
+    call('read', { path: 'b' }),
+  ]);
+  assert.deepEqual(
+    rig
+      .results()
+      .slice(-5)
+      .map(({ output }) => output.trim())
+      .filter((output) => /^(old|new)/.test(output)),
+    ['old', 'newnew', 'new'],
+  );
+});

@@ -41,6 +41,8 @@ export type Tool = {
   parameters: JsonObject;
   /** Left out of the list that each request holds: the agent finds it with `tool_search` and runs it with `tool_call`. */
   isRare?: true;
+  /** Set when it changes a file: a later call of the same answer that isn't such a one starts after it has. */
+  changesFiles?: true;
   /** Whether a call that a restart cut off may run again. Without it the model is told that it was cut off. */
   replay?: 'safe';
   /** For a call that may not: ends what is left of it after a restart, and says how far it came. Never throws. */
@@ -93,7 +95,7 @@ export function defineTool<S extends z.ZodType>({
   prepare = (args) => args,
   execute,
   ...tool
-}: Pick<Tool, 'name' | 'description' | 'replay' | 'cutOff'> & {
+}: Pick<Tool, 'name' | 'description' | 'changesFiles' | 'replay' | 'cutOff'> & {
   parameters: S;
   prepare?: (args: JsonObject) => JsonObject;
   execute: (args: z.output<S>, call: ToolCallContext) => ToolOutput | Promise<ToolOutput>;

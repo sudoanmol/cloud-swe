@@ -61,6 +61,7 @@ export const editTool = (host: ToolHost) =>
     description: toolDescriptions.edit,
     parameters,
     prepare: mended,
+    changesFiles: true,
     async execute({ path: given, edits }, { signal }) {
       assertCommandsResolved(host);
       const sandbox = await toolWorkspace(host, signal);

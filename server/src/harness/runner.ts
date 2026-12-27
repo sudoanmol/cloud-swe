@@ -274,18 +274,39 @@ export class Runner {
       .map((asked) => ({ ref: { entryId: answer.id, callId: asked.id }, asked }));
   }
 
-  /** Runs the calls side by side. Each result is saved as soon as its call ends. */
+  /**
+   * Runs the calls side by side. Each result is saved as soon as its call ends. What the agent asks for after an edit
+   * counts on it, a command most of all, so it waits for the edits before it. Those of one file keep their order by
+   * themselves (`inFileTurn`).
+   */
   #runCalls(conversation: Conversation, first: Input, calls: readonly OpenCall[]): Effect.Effect<void> {
     const { live, changed } = this.#host;
     const { id } = conversation;
     const tools = this.#host.tools();
+
+    const edits: Promise<void>[] = [];
 
     const work = calls.map(({ ref, asked }) => {
       const tool = tools.find(({ name }) => name === asked.name);
       const isCutOff = !this.#received.has(ref.entryId) && tool?.replay !== 'safe';
       live.setCall({ ref, name: asked.name, arguments: asked.arguments });
 
-      return settled((signal) => this.#runCall(id, first, { ref, asked, tool, isCutOff }, signal));
+      const call = { ref, asked, tool, isCutOff };
+
+      if (tool?.changesFiles) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        edits.push(promise);
+
+        return settled((signal) => this.#runCall(id, first, call, signal).finally(resolve));
+      }
+
+      const before = [...edits];
+
+      return settled(async (signal) => {
+        await Promise.all(before);
+        // Stopped meanwhile, so it never begins.
+        if (!signal.aborted) await this.#runCall(id, first, call, signal);
+      });
     });
 
     changed();
