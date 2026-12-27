@@ -79,8 +79,9 @@ export class Runner {
   #closed = false;
   // The answers this process received. A call of any other was cut off by a restart.
   readonly #received = new Set<number>();
-  // The last request that the provider answered, for as long as its prompt cache can be kept.
-  #lastRequest: SentRequest | undefined;
+  // The last request that the provider answered, for as long as its prompt cache can be kept, and the conversation it was
+  // for: once the person went back, the next one begins another way.
+  #lastRequest: (SentRequest & { conversation: number }) | undefined;
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
   constructor(host: RunnerHost, fork: (work: Effect.Effect<void>) => Fiber.Fiber<void> = Effect.runFork) {
@@ -335,7 +336,7 @@ export class Runner {
     const { models, transcript } = this.#host;
     const request = this.#lastRequest;
 
-    if (!request) return Effect.void;
+    if (request?.conversation !== id) return Effect.void;
 
     return keepWarm(request, {
       send: async ({ model, context }, options) => {
@@ -519,7 +520,15 @@ export class Runner {
         live.setMessage(undefined);
         // A provider that refused the request may never have read it.
         if (message.stopReason !== 'error')
-          this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
+          this.#lastRequest = {
+            conversation: conversation.id,
+            model,
+            context,
+            options,
+            sentAt: now,
+            usedAt: now,
+            promptTokens,
+          };
         const shortening = isContextOverflow(message) ? this.#shortening(conversation.id) : undefined;
 
         if (!shortening) return Effect.sync(() => this.#keepAnswer(conversation, first, message, answeredAt));

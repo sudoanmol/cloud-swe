@@ -191,3 +191,17 @@ test('a summary ends it, because the next request begins another way', async () 
   await rig.wait(5 * MINUTE);
   assert.equal(rig.sent().length, length);
 });
+
+test('going back ends it, because the next request leaves out what came after', async () => {
+  await using rig = await building();
+  rig.owesWake(true);
+  await rig.finish();
+  const { model } = rig.transcript.requireConversation(rig.conversationId);
+  const conversationId = rig.transcript.createConversation(model);
+  rig.store.saveSession({ ...rig.store.requireSession(), conversationId });
+  rig.wake();
+  await rig.idle();
+  const { length } = rig.sent();
+  await rig.wait(5 * MINUTE);
+  assert.equal(rig.sent().length, length);
+});
