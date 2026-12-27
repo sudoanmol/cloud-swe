@@ -15,23 +15,34 @@ export function passedOn(args: unknown): JsonObject | undefined {
   }
 }
 
-const Own = z.object({
-  tool: z.string().min(1),
-  server: z.literal('').optional(),
-  arguments: z.unknown().optional(),
-  read: z.undefined().optional(),
-});
+/**
+ * The arguments of `tool_call` as they were meant. Some models write `null` or an empty name for what they leave out, and
+ * some write a tool's arguments beside `arguments`: dropped, a variable that lost its `value` would be removed.
+ */
+export function mended({ tool, server, arguments: args, read, ...beside }: JsonObject): JsonObject {
+  const passed = passedOn(args ?? {});
+
+  return {
+    ...(tool && { tool }),
+    ...(server && { server }),
+    ...(read && { read }),
+    // What can't be read stays as it is, to be refused.
+    arguments: passed ? { ...beside, ...passed } : (args ?? {}),
+  };
+}
+
+const Own = z.strictObject({ tool: z.string(), arguments: Arguments });
 
 /**
  * The call that a call of `tool_call` stands for: one of the agent's own tools, with that tool's arguments. Any other
  * call is its own, also one of an MCP server's tool. Whatever asks which tool a call is for asks here.
  */
 export function innerCall(asked: ToolCall): ToolCall {
-  const own = asked.name === TOOL_CALL ? Own.safeParse(asked.arguments) : undefined;
+  const own = asked.name === TOOL_CALL ? Own.safeParse(mended(asked.arguments)) : undefined;
 
   if (!own?.success) return asked;
 
-  return innerCall({ ...asked, name: own.data.tool, arguments: passedOn(own.data.arguments) ?? {} });
+  return innerCall({ ...asked, name: own.data.tool, arguments: own.data.arguments });
 }
 
 /** How the model calls a tool that isn't in its list, for a text that names the next step. */

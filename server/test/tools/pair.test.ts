@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { modelMessages } from '../../src/harness/context.ts';
 import { toolCalls } from '../../src/harness/entries.ts';
+import { innerCall } from '../../src/harness/tool-call.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { mcpServer } from '../support/mcp-server.ts';
 import { modelAnswer } from '../support/model-answer.ts';
@@ -65,6 +66,13 @@ test('what a model gets nearly right still works, and what is wrong is answered 
   assert.equal(await it.use(through({ tool: 'bash_output', server: '', arguments: '{}' })), 'No background commands.');
   assert.match(await it.use(through({ tool: 'bash', arguments: { command: 'echo listed' } })), /^listed/);
   assert.match(await it.use(through({ tool: 'tool_call', arguments: { tool: 'task_status' } })), /no subagents/);
+
+  assert.equal(await it.use(through({ tool: 'bash_output', server: null, read: null })), 'No background commands.');
+  // Without its value, the call would remove the variable.
+  const beside = through({ tool: 'set_environment_variable', arguments: { name: 'PORT' }, value: '3000' });
+  assert.deepEqual(innerCall({ type: 'toolCall', ...beside }).arguments, { name: 'PORT', value: '3000' });
+  const cut = await it.use(through({ tool: 'bash_output', arguments: '{"id": "abc", ' }));
+  assert.match(cut, /arguments: expected object, got string/);
 
   const wrong = await it.use(through({ tool: 'bash_stop', arguments: { command: 'x' } }));
   assert.match(wrong, /What bash_stop takes, as a JSON schema: \{"type":"object","properties":\{"id":/);

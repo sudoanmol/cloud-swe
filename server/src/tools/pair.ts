@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { passedOn, TOOL_CALL } from '../harness/tool-call.ts';
+import { mended, passedOn, TOOL_CALL } from '../harness/tool-call.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
@@ -66,10 +66,7 @@ export function pairedTools(host: Pick<ToolHost, 'mcp' | 'store'>, groups: reado
         .optional()
         .describe('Read on in an earlier long answer instead. Nothing is run then, and nothing else is needed'),
     }),
-    prepare: (args) => ({
-      ...args,
-      ...(typeof args.arguments === 'string' && { arguments: passedOn(args.arguments) ?? args.arguments }),
-    }),
+    prepare: mended,
     async execute({ server, tool, arguments: args = {}, read }, asking) {
       if (read) return readAnswer(host, read);
       if (server === undefined || tool === undefined)
