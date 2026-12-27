@@ -72,19 +72,12 @@ export const questions = followUps({
   notFound: 'question_not_found',
 });
 
-const DESCRIPTION = `Ask the user one or more structured questions. Use when you need to:
-1. Gather user preferences or requirements
-2. Clarify ambiguous instructions
-3. Get decisions on implementation choices as you work
-4. Offer choices to the user about what direction to take
+const DESCRIPTION = `Ask the user when the work depends on something only they can say: a preference, what an unclear request means, or which way to go. This returns at once, and the answer arrives later as a message; it may take a long time. Go on with what doesn't depend on it, and don't guess at what does. Once you can't go further without it, end your turn.
 
-Usage notes:
-- This returns at once, and the answer arrives later as a user message; it may take a long time. Keep working on anything that doesn't depend on the answer, and don't guess at what does. Once you can't go further without it, end your turn.
-- Group your clarifying questions into one call, rather than asking several times in a row.
-- The user can always type their own answer or decline, so do not author "Other", "Type something." or "Next" as an option.
-- Use multiSelect: true when several answers are valid.
-- Add a markdown preview to an option of a single-select question to compare real artifacts: a mockup, code or config.
-- If you recommend an option, make it the first and add "(Recommended)" at the end of its label.`;
+- Put all your questions in one call.
+- The user can always type their own answer or decline, so don't offer "Other".
+- If you recommend an option, make it the first and add "(Recommended)" at the end of its label.
+- To compare real artifacts, such as mockups, code or config, give the options of a single-select question a preview.`;
 
 const Option = z.object({
   label: z.string().max(QUESTION_LIMITS.label).describe('1-5 words'),
@@ -96,7 +89,7 @@ const Asked = z.object({
   question: z.string().max(QUESTION_LIMITS.question).describe('The complete question, ending with a question mark'),
   header: z.string().max(QUESTION_LIMITS.header).describe('A very short label for the question'),
   options: z.array(Option).min(QUESTION_LIMITS.minOptions).max(QUESTION_LIMITS.options),
-  multiSelect: z.boolean().optional(),
+  multiSelect: z.boolean().optional().describe('Set when several answers are valid'),
 });
 
 const parameters = z.object({ questions: z.array(Asked).min(1).max(QUESTION_LIMITS.questions) });

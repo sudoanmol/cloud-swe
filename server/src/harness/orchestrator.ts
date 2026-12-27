@@ -103,16 +103,16 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
 export const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, with your tools and a session of its own. Use one for work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation. It knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 \`isolation\` says where it works:
-- \`shared\`: on your own files as they are, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
-- \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. It can't push: what it committed comes into your clone as a branch with each of its reports. If no sandbox can be started now, it works in a worktree, and you are told so.
-- \`worktree\`: in your sandbox, in a Git worktree of your base repository, with a copy of the files Git ignores. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
+- \`shared\`: in your sandbox, on your files as they are. For one that changes nothing, as in a search or a review: say so in the task.
+- \`sandbox\`: in a copy of your sandbox, in which nothing runs yet. For one that changes files. It can't push: its commits come into your clone as a branch, with its report. If no sandbox can be started, it works in a worktree.
+- \`worktree\`: in your sandbox, in a Git worktree of your base repository. For a small, quick change, or for work that needs something that runs in yours, such as a dev server. Its report says how to take its commits. Pushing stays with you, unless the task says otherwise.
 
-One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
+One that changes files begins at your last commit, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
 
-It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead, unless the user writes first.`,
+Its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns it instead, unless the user writes first.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
