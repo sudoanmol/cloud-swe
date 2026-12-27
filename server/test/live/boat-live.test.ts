@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 
+import { ListSessionsResponse } from '@cloud-swe/protocol';
+
 import { commandPrefix, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { ask } from '../../src/sandboxes/boat.ts';
 import {
@@ -17,7 +19,9 @@ import {
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
-import { model } from '../support/rig.ts';
+import { createSession, getSession, gitServer, send, settled } from '../support/git-env.ts';
+import { toolResults } from '../support/provider-request.ts';
+import { type Call, call, model, waitFor } from '../support/rig.ts';
 import {
   checkDeleteGone,
   checkSandboxAdapter,
@@ -25,10 +29,11 @@ import {
   provisionWorkspace,
   run,
 } from '../support/sandbox-live.ts';
+import { realFetch } from '../support/server.ts';
 
 // Runs beside the service that holds the tunnels, whose machine Boat must see at the same address:
 //   BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts
-// It takes four starts.
+// It takes six starts.
 const {
   BOAT_API_KEY = '',
   BOAT_SNAPSHOT = 'cloud-swe',
@@ -121,6 +126,7 @@ test(
     const sandbox = openSandbox(env, { id: creation.workspaceId, ...place });
     assert.equal(await sh(sandbox, 'id -un'), 'user');
     took('first command');
+    assert.match(await sh(sandbox, 'bun --version; uv --version'), /^\d[\d.]+\nuv \d/);
     assert.equal(
       (await run(provisionWorkspace(env, 'boat', creation, installationId))).sandboxId,
       sandboxId,
@@ -253,5 +259,83 @@ test(
 
     await run(deleteCopy(env, { provider: 'boat', id: to }));
     assert.equal(await run(inspectWorkspace(env, { provider: 'boat', sandboxId: copied })), 'deleted');
+  },
+);
+
+const HELLO = 'https://github.com/octo/hello';
+
+test(
+  "a subagent's commits go from its sandbox at Boat to its parent's, before its report",
+  { skip: !BOAT_API_KEY },
+  async () => {
+    const calls: Call[][] = [];
+    const bodies: string[] = [];
+    // GitHub answers that the App is installed nowhere.
+    const noGitHub = { appSettings: {}, handle: async () => Response.json([]) };
+    const settings = {
+      WORKSPACE_BACKEND: 'boat',
+      BOAT_API_KEY,
+      BOAT_SNAPSHOT,
+      BOAT_IDLE_MINUTES: '15',
+      TUNNELS_SOCKET,
+    };
+    await using server = await gitServer(noGitHub, calls, bodies, settings);
+    const { api } = server;
+
+    // The service that holds the tunnels is behind a socket, which a `Request` can't say.
+    const answered = globalThis.fetch;
+    const past = (input: string | URL | Request, init?: BunFetchRequestInit) =>
+      (init?.unix ? realFetch : answered)(input, init);
+    globalThis.fetch = Object.assign(past, { preconnect: answered.preconnect });
+
+    /** Runs one call in a chat, and returns what the agent got back. */
+    const use = async (to: string, name: string, args: Call['arguments']) => {
+      const asked = { ...call(name, args), id: crypto.randomUUID() };
+      calls.push([asked]);
+      await send(api, to, 'Go');
+      await settled(api, to, 240_000);
+      const result = bodies.flatMap((body) => toolResults(body)).find(({ callId }) => callId === asked.id);
+      assert.ok(result && !result.isError, result?.output);
+
+      return result.output.trim();
+    };
+
+    const parent = await createSession(api);
+    copies.push(parent.workspace.id);
+    await use(parent.id, 'bash', {
+      command: `git init -q -b main hello && cd hello && git config user.name A && git config user.email a@example.test
+        echo one > file && git add . && git commit -qm first && echo draft > untracked`,
+    });
+    server.store(parent.id).saveRepos({ baseUrl: HELLO, repos: [{ url: HELLO, path: 'hello' }] });
+
+    const said = await use(parent.id, 'delegate_task', {
+      title: 'Fix it',
+      task: 'Work',
+      isolation: 'sandbox',
+      wait: true,
+    });
+    assert.match(said, /It committed nothing new/);
+    const { sessions } = ListSessionsResponse.parse(await (await api('/v1/sessions')).json());
+    const child = sessions.find(({ title }) => title === 'Fix it');
+    assert.ok(child);
+    copies.push((await getSession(api, child.id)).workspace.id);
+
+    await use(child.id, 'bash', {
+      command: 'cd hello && echo two > file && git commit -qam fixed && echo more > loose',
+    });
+    const since = performance.now();
+    await use(parent.id, 'thread_send', { session: child.id, message: 'Report again' });
+    const report = await waitFor(
+      () => bodies.join('\n').match(/What it committed is on the branch `(subagent\/[\w-]+)`/) ?? undefined,
+      undefined,
+      120_000,
+    );
+    console.log(`brought in ${Math.round(performance.now() - since)} ms`);
+    await settled(api, parent.id, 60_000);
+    assert.match(bodies.at(-1) ?? '', /did not commit[^]*loose/);
+    assert.equal(
+      await use(parent.id, 'bash', { command: `cd hello && git log -1 --format=%s ${report[1]} && cat file && ls` }),
+      'fixed\none\nfile\nuntracked',
+    );
   },
 );
