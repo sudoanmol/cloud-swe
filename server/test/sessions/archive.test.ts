@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
+import type { Credentials } from '../../src/account/credentials.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { model, refusal, waitFor } from '../support/rig.ts';
+import { call, model, option, refusal, waitFor } from '../support/rig.ts';
 
 const ids = async (rig: Rig, query = '') => (await rig.list(query)).sessions.map(({ id }) => id);
 
@@ -103,4 +105,49 @@ test('a chat that works is archived only once it is done', { timeout: 60_000 }, 
   } finally {
     answer.resolve(modelAnswer(model.id));
   }
+});
+
+test('an answer the chat still owes its agent waits until the chat is out of the archive', async () => {
+  await using rig = await lifecycleRig({ DELIVERY_INTERVAL_MS: '50' });
+  const { id } = await rig.create();
+  const items = [{ question: 'Which cache?', header: 'Cache', options: [option('Redis'), option('LRU')] }];
+  const ask = () => rig.run(id, 'Add caching', call('ask_user_question', { questions: items }));
+  const decline = (question = '') => rig.api(`/v1/sessions/${id}/questions/${question}`, { decline: true });
+  const key = (setting: Parameters<Credentials['saveModel']>[1]) =>
+    rig.services().credentials.saveModel('anthropic', setting);
+  const [first] = (await ask()).questions;
+
+  // The model has no key, so the chat can't take the answer.
+  key({ kind: 'disabled' });
+  assert.equal((await decline(first?.id)).status, 200);
+  assert.ok((await rig.archive(id)).archivedAt);
+  const { length } = rig.bodies;
+  key({ kind: 'api_key', key: 'fake-key-fake-key' });
+  await setTimeout(300);
+  await rig.restart();
+  await setTimeout(300);
+  assert.ok((await rig.session(id)).archivedAt, 'it stays in the archive');
+  assert.equal(rig.bodies.length, length, 'and asks no model');
+
+  await rig.archive(id, 'unarchive');
+  assert.match(await waitFor(() => rig.bodies[length]), /User declined to answer/);
+  await rig.settled(id);
+
+  // Answering in the archive takes the chat out of it, as a message does.
+  const second = (await ask()).questions.at(-1);
+  await rig.archive(id);
+  await decline(second?.id);
+  assert.equal((await rig.session(id)).archivedAt, null);
+  await rig.settled(id);
+
+  // A message brings what waits, too.
+  const third = (await ask()).questions.at(-1);
+  key({ kind: 'disabled' });
+  await decline(third?.id);
+  await rig.archive(id);
+  key({ kind: 'api_key', key: 'fake-key-fake-key' });
+  const declined = () => rig.bodies.at(-1)?.match(/User declined to answer/g)?.length;
+  assert.equal(declined(), 2);
+  await rig.run(id, 'Go on');
+  await waitFor(declined, (count) => count === 3);
 });

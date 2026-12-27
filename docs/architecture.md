@@ -137,7 +137,7 @@ The repositories are read again while a summary is made and before a subagent st
 - A steer joins the run at its next step. A follow-up starts a run of its own after the last one ends, one at a time.
 - Taking a message in is one write: it is saved whole or refused, and from then on the harness sees to it.
 - A cancel names one message. If it still waits, only it is withdrawn. If it runs, the run and everything waiting stop, and the texts go back to the client.
-- Answers to the agent's questions and secret requests are saved first, then sent as a message. One that can't be sent is tried again every 15 seconds. If a cancel withdraws it, the agent reads it with the next message instead.
+- Answers to the agent's questions and secret requests are saved first, then sent as a message. One that can't be sent is tried again every 15 seconds, and in the archive not before the chat is out of it. An answer given there takes it out. If a cancel withdraws it, the agent reads it with the next message instead.
 - `specs/Inputs.tla` checks these steps.
 
 ## Chats that work together

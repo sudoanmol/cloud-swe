@@ -49,11 +49,24 @@ export function repeatedMessage(
   return isSame ? success(receiptOf(host, input)) : failure('operation_conflict');
 }
 
+/**
+ * Only a message of the person's takes a chat out of the archive. Whatever else is on its way to the chat waits until it
+ * is out.
+ */
+export const isShut = ({ store }: Pick<Host, 'store'>, sender: Sender): boolean =>
+  !isPersons(sender) && !!store.session()?.archivedAt;
+
 /** Why the conversation can't take a new message now, if it can't. */
-function refusal(host: SessionHost, conversation: number, { mode }: SubmitMessageRequest): ApiFailure | undefined {
+function refusal(
+  host: SessionHost,
+  conversation: number,
+  { mode }: SubmitMessageRequest,
+  sender: Sender,
+): ApiFailure | undefined {
   const { store, inputs } = host;
 
   if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
+  if (isShut(host, sender)) return failure('session_not_idle');
   const running = inputs.running(conversation);
 
   if (running.length + inputs.queued(conversation).length >= PENDING_INPUTS_LIMIT) return failure('input_queue_full');
@@ -81,7 +94,7 @@ export function admitMessage(
     const repeated = repeatedMessage(host, conversation, request);
 
     if (repeated) return repeated.ok ? success({ receipt: repeated.value, replay: true }) : repeated;
-    const refused = refusal(host, conversation, request);
+    const refused = refusal(host, conversation, request, sender);
 
     if (refused) return refused;
     // It writes nothing when one of them is missing, so nothing has been written yet when this refuses.

@@ -53,7 +53,7 @@ import { admitCancellation, dismissWork, executeCancellation } from './cancellat
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
-import { admitMessage, repeatedMessage } from './messages.ts';
+import { admitMessage, isShut, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
@@ -98,7 +98,7 @@ export class SessionController {
     this.followUps = {
       store,
       deliver: (request, sender) => this.deliverFollowUp(request, sender),
-      armDelivery: () => this.delivery.watch(),
+      armDelivery: () => this.takeWaiting(),
       changed,
     };
 
@@ -120,6 +120,7 @@ export class SessionController {
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
+        if (store.session()?.archivedAt) return false;
         const owed = [await questions.deliverAll(this.followUps), await secretRequests.deliverAll(this.followUps)];
 
         return owed.some(Boolean);
@@ -148,11 +149,16 @@ export class SessionController {
     this.host.runner.wake();
     this.keepAlive.watch();
     this.host.reconciler.watch();
-    this.delivery.watch();
-    this.arrivals.watch();
+    this.takeWaiting();
     this.handover.watch();
     void this.carryOutStops();
     this.publish();
+  }
+
+  /** Goes on with what is on its way to the session. In the archive nothing is taken in, so it is looked for again after that. */
+  private takeWaiting() {
+    this.delivery.watch();
+    this.arrivals.watch();
   }
 
   /** Gives the session's sandbox the keys that changed. Returns whether to try again. */
@@ -293,6 +299,7 @@ export class SessionController {
 
     if (repeated) return repeated;
     if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
+    if (isShut(host, sender)) return failure('session_not_idle');
     const provider = await readyProvider(host.models, model);
 
     if (!provider.ok) return provider;
@@ -314,6 +321,7 @@ export class SessionController {
       if (replay) return success(receipt);
       admitted = true;
       host.runner.wake();
+      if (isPersons(sender)) this.takeWaiting();
       // Each new user message tries once while the title is provisional, beside the run and never in its way.
       if (isPersons(sender)) void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
 
@@ -428,6 +436,7 @@ export class SessionController {
   private async takeArrivals(): Promise<boolean> {
     const { store, transcript } = this.host;
     let isLeft = false;
+    if (store.requireSession().archivedAt) return false;
 
     for (const delivery of arriving(store.db, store.id)) {
       if (delivery.isAwaited) {
@@ -509,6 +518,7 @@ export class SessionController {
       });
 
       if (!isChanged) return failure('session_not_idle');
+      if (archived === false) this.takeWaiting();
       this.publish();
 
       return success(await this.view());

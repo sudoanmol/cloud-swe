@@ -115,7 +115,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 
 - **Going back is a rewind, final for the app, and never touches files** (2026-11-17). The transcript only grows, so the server forks above the cut. The old part stays stored but no route lists it, because the owner won't undo a rewind.
 - **Archiving is the only way to remove a chat** (2026-11-28), and an archived one is deleted 30 days later, or once the subagents in its sandbox weren't used for that long. One that is archived itself doesn't count. A new message of the person's brings it back, and another agent's doesn't.
-- **A chat that works can't be archived** (2026-12-24), also while it only waits for a command or a subagent. Whoever wants to archive it stops the run first. An archived chat then never does anything.
+- **A chat that works can't be archived** (2026-12-26), also while it only waits for a command or a subagent. Whoever wants to archive it stops the run first. An archived chat then asks no model: an answer that it still owes its agent, because the model's key is missing for instance, waits until the chat is out of the archive. It doesn't stop the archiving, or nobody could put such a chat away.
 - **A stop hands queued text back to the person** (2026-10-29). Nothing is silently dropped.
 - **A user message says how it reached the agent, `sent`** (2026-12-12), so the app matches a waiting bubble by ID, never by text.
 - **Once nothing runs, the run shown is that of the message placed last** (2026-12-12), and a failed run with messages queued behind it reads `failed` (2026-12-14).
