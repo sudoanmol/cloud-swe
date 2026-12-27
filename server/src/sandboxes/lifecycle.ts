@@ -1,4 +1,4 @@
-import type { ApiErrorCode, WorkspaceWait } from '@cloud-swe/protocol';
+import type { WorkspaceWait } from '@cloud-swe/protocol';
 
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
@@ -8,8 +8,9 @@ import { tracedWake } from '../telemetry.ts';
 import {
   isOwnTrouble,
   isShortage,
-  madeNothing,
-  type Shortage,
+  type Refusal,
+  refusalOf,
+  refusedBy,
   shortageOf,
   WORKSPACE_API_ERROR,
   WorkspaceError,
@@ -17,7 +18,7 @@ import {
 import {
   canCopy,
   copyWorkspace,
-  deleteWorkspace,
+  deleteCopy,
   hasSpareStart,
   inspectWorkspace,
   openSandbox,
@@ -48,10 +49,6 @@ import {
   writeWorkspace,
 } from './store.ts';
 
-/** Why a sandbox can't run: the cap is full, the provider has no room, it is gone for good, the provider won't start it,
- * nobody answered, or it has its start and can't be used yet. */
-export type Refusal = 'limit' | Shortage | 'expired' | 'refused' | 'unavailable' | 'not_ready';
-
 const RESUME_REFUSED = {
   limit: 'The session workspace is stopped and the sandbox limit is reached; stop another session to resume it',
   expired: 'The session workspace was deleted or its saved disk expired',
@@ -67,14 +64,8 @@ function resumeRefused(refused: Refusal): string {
   return RESUME_REFUSED[refused];
 }
 
-/** Why one that could not be made can't run. */
-function refusalOf(code: ApiErrorCode): Refusal {
-  if (code === 'sandbox_limit_reached') return 'limit';
-  if (code === 'sandbox_refused') return 'refused';
-  if (code === 'sandbox_not_ready') return 'not_ready';
-
-  return shortageOf(code) ?? 'unavailable';
-}
+type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
+type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal };
 
 /** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
 function notWoken(refused: Refusal | undefined) {
@@ -89,13 +80,6 @@ function notMade(made: Result<WorkspaceEntry>) {
   if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain';
 
   return made.code === 'sandbox_unreachable' ? 'unavailable' : shortageOf(made.code);
-}
-
-/** What a failed call to the provider means for a sandbox that was to run. */
-function refusedBy({ reason }: WorkspaceError): Refusal {
-  if (reason === 'expired' || reason === 'unavailable' || isShortage(reason)) return reason;
-
-  return reason === 'invalid_response' ? 'unavailable' : 'refused';
 }
 
 /** An unanswered look says nothing about the sandbox. */
@@ -118,6 +102,7 @@ export class Workspaces {
   // Being put to sleep by this server. Our own server calls such a sandbox running until it sleeps, and refuses its calls.
   private readonly sleeping = new Map<string, Promise<void>>();
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
+  private readonly copying = singleFlight<WorkspaceEntry | Refusal | 'unknown'>();
   // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
   private readonly flights = new Map<string, { open: number; moves: number }>();
   // A line for each provider: one that is out of order must not hold up the chats at another.
@@ -207,9 +192,9 @@ export class Workspaces {
     for (const creation of unfinishedCreations(this.db)) void this.provisioner.make(creation);
   }
 
-  /** Once no chat's first sandbox is being made. */
-  idle(): Promise<void> {
-    return this.provisioner.idle();
+  /** Once no chat's first sandbox is being made, and no copy of one. */
+  async idle(): Promise<void> {
+    await Promise.all([this.provisioner.idle(), this.copying.settled()]);
   }
 
   /**
@@ -635,46 +620,69 @@ export class Workspaces {
   /**
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
-   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal there is certainly
-   * no copy; `unknown` says that there may be one.
+   * would never get any. The caller writes the row, or gives it back with `discard`. After any refusal this made certainly
+   * no copy; `unknown` says that there may be one. A stop throws at once, and what was made by then is given back later.
    */
-  async copy(
+  async copy(from: Place, to: NewPlace, options: CopyOptions): Promise<WorkspaceEntry | Refusal | 'unknown'> {
+    const { signal } = options;
+    const made = this.copying.run(to.workspaceId, () => this.makeCopy(from, to, options));
+
+    try {
+      return await untilAborted(made, signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
+
+      const givenBack = async () => {
+        const copy = await made.catch(() => 'unknown' as const);
+
+        return typeof copy === 'string' || (await this.discard(copy)) ? 'unavailable' : 'unknown';
+      };
+
+      void this.copying.run(`${to.workspaceId} given back`, givenBack);
+      throw signal.reason;
+    }
+  }
+
+  private async makeCopy(
     from: Place,
-    { sessionId, workspaceId }: Pick<SessionCreation, 'sessionId' | 'workspaceId'>,
-    { prepare, signal }: { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal },
+    { sessionId, workspaceId }: NewPlace,
+    { prepare, signal }: CopyOptions,
   ): Promise<WorkspaceEntry | Refusal | 'unknown'> {
     const { entry } = this.owned(from.sessionId, from.workspaceId);
 
     if (!entry || isGone(entry)) return 'expired';
     const { provider } = entry;
+    const place = { id: workspaceId, sessionId, provider };
     const blocked = this.blocked({ id: workspaceId, provider }, true);
 
-    if (blocked) return blocked;
-    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db) };
+    if (blocked) {
+      // A try before a restart may have made one, in which nothing runs. If it can't be deleted now, the sweep does it.
+      await this.discard(place);
+
+      return blocked;
+    }
+
+    const heard = (failed?: WorkspaceError) => this.rooms[provider].heard(workspaceId, failed);
+    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db), heard };
+    const without = async (why: Refusal) => ((await this.discard(place)) ? why : 'unknown');
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
-    const copy = {
-      id: workspaceId,
-      sessionId,
-      provider,
-      sandboxId: workspaceId,
-      state: 'running',
-      lastActiveAt,
-    } as const;
-    // The provider remembers the ID of one it deleted, so a late copy doesn't come after this.
-    const givenBack = async () => ((await this.discard(copy)) ? 'unavailable' : 'unknown');
 
-    const failed = await tracedWake(
+    const made = await tracedWake(
       from.sessionId,
       'copy',
       () => copyWorkspace(this.env, entry, request, signal),
-      (error) => error?.reason,
+      (result) => (result instanceof WorkspaceError ? result.reason : undefined),
     );
 
-    this.rooms[provider].heard(workspaceId, failed ?? undefined);
+    if (made instanceof WorkspaceError) {
+      const why = await without(isShortage(made.reason) ? made.reason : 'unavailable');
 
-    if (failed && isShortage(failed.reason)) return failed.reason;
-    if (failed) return madeNothing(failed) ? 'unavailable' : givenBack();
+      // One may still appear.
+      return made.reason === 'uncertain' ? 'unknown' : why;
+    }
+
+    const copy = { ...place, sandboxId: made, state: 'running', lastActiveAt } as const;
 
     try {
       await untilAborted(prepare(openSandbox(this.env, copy)), signal);
@@ -682,7 +690,7 @@ export class Workspaces {
       if (!signal.aborted)
         logFault('A copied sandbox could not be set up', error, { chat: sessionId, sandbox: workspaceId });
 
-      return givenBack();
+      return without('unavailable');
     }
 
     logEvent('Sandbox made', {
@@ -697,8 +705,8 @@ export class Workspaces {
   }
 
   /** Deletes a copy that got no row, and returns whether it is gone. The sweep deletes one this can't reach. */
-  async discard(copy: WorkspaceEntry): Promise<boolean> {
-    return !((await deleteWorkspace(this.env, copy)) instanceof WorkspaceError);
+  async discard(copy: Pick<WorkspaceEntry, 'id' | 'sessionId' | 'provider'>): Promise<boolean> {
+    return !((await deleteCopy(this.env, copy)) instanceof WorkspaceError);
   }
 
   /** Puts a running sandbox to sleep that nobody needs now. If that fails, its deadline does it later. */
