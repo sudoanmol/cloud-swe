@@ -21,7 +21,7 @@ import { mcpServer } from '../support/mcp-server.ts';
 import { breaksAt, FAKE_KEYS, LABS } from '../support/prompt-cache.ts';
 import { isSubagents } from '../support/provider-request.ts';
 import { answering, type Asked, type Said } from '../support/providers.ts';
-import { type Call, call, waitFor } from '../support/rig.ts';
+import { type Call, call, printed, waitFor } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
 
@@ -226,17 +226,22 @@ for (const provider of ModelProvider.options)
     assert.deepEqual(chat.check(steps), provider === 'google' ? [change, change] : []);
   });
 
+const LostCache = z.object({ model: z.string(), expected: z.number(), cached: z.number() });
+
 /**
  * A chat with no server or sandbox around it, and a tool that says a lot. `run` sends a message and waits for the end.
+ * Each answer also is what `more` has at that time.
+ * `warned` holds what the server said of a lost cache, by step.
  */
-async function shortChat(model: RunModel) {
+async function shortChat(model: RunModel, more: Said = {}) {
   const chat = chatLog();
+  const warned: { step: string; model: string; expected: number; cached: number }[] = [];
   let step = '';
   let calls: Call[] = [];
 
   const world = answering((asked): Said => {
     chat.log.push({ step, ...asked });
-    const said = { thinking: `Thought ${chat.log.length}`, text: 'Done', calls };
+    const said = { thinking: `Thought ${chat.log.length}`, text: 'Done', calls, ...more };
     calls = [];
 
     return said;
@@ -261,12 +266,19 @@ async function shortChat(model: RunModel) {
     ...rig,
     ...chat,
     refused: world.refused,
+    warned,
     run: async (name: string, asked: Call[] = []) => {
       step = name;
       calls = asked;
 
-      rig.send(`Now: ${name} ${words(3500)}`);
-      await rig.idle();
+      const logs = await printed(async () => {
+        rig.send(`Now: ${name} ${words(3500)}`);
+        await rig.idle();
+      });
+
+      const lost = logs.split('\n').find((line) => line.includes('"Prompt cache lost"'));
+      // It is printed in quotes.
+      if (lost) warned.push({ step: name, ...LostCache.parse(JSON.parse(lost.slice(1, -1))) });
     },
     async [Symbol.asyncDispose]() {
       await rig[Symbol.asyncDispose]();
@@ -276,9 +288,10 @@ async function shortChat(model: RunModel) {
 }
 
 for (const provider of ModelProvider.options)
-  test(`only the steps that may start a new prompt at ${provider} do so`, async () => {
+  test(`only the steps that may start a new prompt at ${provider} do so, and only at the others is a lost cache logged`, async () => {
     const { model, other, keepsMs } = LABS[provider];
-    await using chat = await shortChat(model);
+    // It never has anything in its cache.
+    await using chat = await shortChat(model, { cached: 0 });
     await chat.run(
       'the first message',
       Array.from({ length: 8 }, (_, at) => call('web_search', { at })),
@@ -288,6 +301,8 @@ for (const provider of ModelProvider.options)
     await chat.pass(keepsMs + 60_000);
     await chat.run('old output is shortened');
     await chat.run('the one after that');
+    await chat.pass(keepsMs + 60_000);
+    await chat.run('a long pause, with nothing left to shorten');
 
     chat.shrink(40_000);
     await chat.run('a summary');
@@ -303,7 +318,64 @@ for (const provider of ModelProvider.options)
     const anew = ['old output is shortened', 'a summary', 'another model'];
     assert.deepEqual(chat.refused, []);
     assert.deepEqual(chat.check(anew), anew);
+    assert.deepEqual(
+      chat.warned.map(({ step }) => step),
+      [
+        'the first message',
+        'the next one, just in time',
+        'the one after that',
+        // Asked over the chat itself, and elsewhere over a text.
+        ...(provider === 'google' ? [] : ['a summary']),
+        'the one after the summary',
+        'the last one',
+      ],
+    );
+    assert.deepEqual(chat.warned[0], {
+      step: 'the first message',
+      model: model.id,
+      expected: chat.log[0]?.tokens,
+      cached: 0,
+    });
   });
+
+test('a cache that is lost on purpose is not logged', async () => {
+  const { model } = LABS.anthropic;
+  await using chat = await shortChat(model, { cached: 0 });
+  await chat.run(
+    'the first message',
+    Array.from({ length: 8 }, (_, at) => call('web_search', { at })),
+  );
+  const { transcript, store, conversationId } = chat;
+  const upto = transcript.entries(conversationId).at(-1)?.id ?? 0;
+  await chat.run('the next one');
+  chat.shrink(100_000);
+  await chat.run('old output is shortened, which spares the chat a summary');
+  chat.shrink(Infinity);
+  await chat.run('the one after that');
+
+  const fork = transcript.createConversation(model, { conversation: conversationId, upto });
+  store.saveSession({ ...store.requireSession(), conversationId: fork });
+  await chat.run('the person went back');
+  assert.deepEqual(
+    chat.warned.map(({ step }) => step),
+    ['the first message', 'the next one', 'the one after that'],
+  );
+});
+
+test('the cache of a model that Claude Fable falls back to is one of its own', async () => {
+  const more: Said = { cached: 0 };
+  await using chat = await shortChat({ ...LABS.anthropic.model, id: 'claude-fable-5-2' }, more);
+  await chat.run('the first message');
+  more.by = 'claude-opus-5';
+  await chat.run('it falls back');
+  await chat.run('it falls back again');
+  more.by = undefined;
+  await chat.run('it answers itself');
+  assert.deepEqual(
+    chat.warned.map(({ step, model }) => [step, model]),
+    [['it falls back again', 'claude-opus-5']],
+  );
+});
 
 // What a model can do in the middle of a chat is in pi-ai's catalog, and one of a lab doesn't stand for the others.
 for (const provider of ModelProvider.options)
@@ -322,6 +394,7 @@ for (const provider of ModelProvider.options)
 
       assert.deepEqual(chat.refused, []);
       assert.deepEqual(chat.check(['a call', change, 'a restart']), provider === 'google' ? [change, change] : []);
+      assert.deepEqual(chat.warned, []);
     });
 
 /**

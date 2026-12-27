@@ -1,4 +1,12 @@
-import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, ToolCall } from '@earendil-works/pi-ai';
+import type {
+  Api,
+  AssistantMessage,
+  Context,
+  Message,
+  Model,
+  SimpleStreamOptions,
+  ToolCall,
+} from '@earendil-works/pi-ai';
 import type { Models } from '@earendil-works/pi-ai/models';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError, retryDelayMs } from '@earendil-works/pi-ai/utils/retry';
@@ -37,6 +45,15 @@ import { keepWarm, type SentRequest } from './warming.ts';
 const MAX_RETRIES = 30;
 const RETRY_WAIT = { baseDelayMs: 2000, maxAgentDelayMs: 60_000 };
 
+/**
+ * How much of the request before a provider may have to read again though nothing is wrong. Claude and GPT read again
+ * only the few tokens behind its last message. Gemini reads its last 2,050 again, and all of it when fewer than 4,096
+ * are left.
+ */
+const readAgain = (provider: string) => (provider === 'google' ? 2050 + 4096 : 1000);
+/** How long the prompt was that this answers, as the provider counted it. */
+const promptTokens = ({ usage: { input, cacheRead, cacheWrite } }: AssistantMessage) => input + cacheRead + cacheWrite;
+const answeredBy = (model: Model<Api>, { responseModel }: AssistantMessage) => responseModel ?? model.id;
 const FAULT: Failure = { code: 'internal', message: 'The run ended because of an internal fault' };
 const NO_MODEL: Failure = { code: 'internal', message: 'The configured model is not available' };
 
@@ -54,6 +71,8 @@ export type RunnerHost = {
   learnAgain: () => Promise<void>;
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
+  /** How many of the oldest images a request with these messages leaves out. */
+  imagesLeftOut: (messages: readonly Message[], model: Model<Api>) => number;
   trace: SessionTrace;
   /** Called in the write that ends a run. */
   runEnded: () => void;
@@ -61,6 +80,8 @@ export type RunnerHost = {
   changed: () => void;
 };
 
+/** A request to the model, the conversation it was for, and the model that answered, which can be one it fell back to. */
+type Sent = SentRequest & { conversation: number; answeredBy: string };
 type OpenCall = { ref: CallRef; asked: ToolCall };
 
 /** The run's conversation as the model has it, and the place in it of the first entry that a summary keeps. */
@@ -81,7 +102,7 @@ export class Runner {
   readonly #received = new Set<number>();
   // The last request that the provider answered, for as long as its prompt cache can be kept, and the conversation it was
   // for: once the person went back, the next one begins another way.
-  #lastRequest: (SentRequest & { conversation: number }) | undefined;
+  #lastRequest: Sent | undefined;
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
   constructor(host: RunnerHost, fork: (work: Effect.Effect<void>) => Fiber.Fiber<void> = Effect.runFork) {
@@ -341,6 +362,7 @@ export class Runner {
     return keepWarm(request, {
       send: async ({ model, context }, options) => {
         const answer = await models.streamSimple(model, context, options).result();
+        this.#checkCache(request, answer);
         // It is no part of the conversation, but it is paid for.
         transcript.addUsage(answer.usage);
 
@@ -458,7 +480,11 @@ export class Runner {
       const cut = isStillTooLong && !isShortened ? selectCut(entries) : undefined;
 
       if (cut !== undefined) return { entries, cut, reason: 'threshold' };
-      if (folds.length > 0) transcript.fold(conversation, folds);
+      if (folds.length > 0) {
+        transcript.fold(conversation, folds);
+        // The next request begins another way.
+        this.#lastRequest = undefined;
+      }
 
       return folded;
     });
@@ -515,20 +541,20 @@ export class Runner {
 
     return Effect.zip(answer, Clock.currentTimeMillis).pipe(
       Effect.flatMap(([message, answeredAt]) => {
-        const { input, cacheRead, cacheWrite } = message.usage;
-        const promptTokens = input + cacheRead + cacheWrite;
         live.setMessage(undefined);
+
         // A provider that refused the request may never have read it.
-        if (message.stopReason !== 'error')
+        if (message.stopReason !== 'error') {
+          const request = { conversation: conversation.id, model, context, options, sentAt: now };
+          this.#checkCache(request, message, first.runId);
           this.#lastRequest = {
-            conversation: conversation.id,
-            model,
-            context,
-            options,
-            sentAt: now,
+            ...request,
             usedAt: now,
-            promptTokens,
+            promptTokens: promptTokens(message),
+            answeredBy: answeredBy(model, message),
           };
+        }
+
         const shortening = isContextOverflow(message) ? this.#shortening(conversation.id) : undefined;
 
         if (!shortening) return Effect.sync(() => this.#keepAnswer(conversation, first, message, answeredAt));
@@ -613,20 +639,51 @@ export class Runner {
     return cut === undefined ? undefined : { entries, cut, reason: 'overflow' };
   }
 
-  /** The request for a summary that the provider reads from its cache, if it still has the chat there. */
-  #cachedSummary(model: Model<Api>, { entries, reason }: Shortening, now: number): Context | undefined {
+  /** The last request, if the provider should still have it in its cache for one to this model with this effort. */
+  #cached(model: Model<Api>, effort: SimpleStreamOptions['reasoning'], now: number) {
     const last = this.#lastRequest;
 
-    if (!last || last.promptTokens === 0 || reason === 'overflow') return undefined;
+    if (!last || last.promptTokens === 0) return undefined;
     if (last.model.provider !== model.provider || last.model.id !== model.id) return undefined;
     if (now - last.usedAt > cacheLifetime(model.provider)) return undefined;
 
-    // Elsewhere a summary's low effort would change how the request begins, and the cache would be lost.
+    // Elsewhere another effort changes how the request begins.
     const keepsCache =
-      last.options.reasoning === 'low' ||
+      last.options.reasoning === effort ||
       (model.compat && 'supportsMidConvoEffort' in model.compat && model.compat.supportsMidConvoEffort);
 
-    return keepsCache ? cachedSummaryRequest(last.context, entries) : undefined;
+    return keepsCache ? last : undefined;
+  }
+
+  /** Logs that the provider read less from its cache than it should have, unless this request had to begin another way. */
+  #checkCache(
+    { conversation, model, context, options, sentAt }: Omit<Sent, 'usedAt' | 'promptTokens' | 'answeredBy'>,
+    answer: AssistantMessage,
+    run?: string,
+  ) {
+    const { store, imagesLeftOut } = this.#host;
+    const last = this.#cached(model, options.reasoning, sentAt);
+    const cached = answer.usage.cacheRead;
+
+    // One that was stopped or failed may come without a count.
+    if (!last || answer.stopReason === 'error' || promptTokens(answer) === 0) return;
+    // Once the person went back, the chat goes on from an earlier place.
+    if (last.conversation !== conversation || last.answeredBy !== answeredBy(model, answer)) return;
+    if (last.promptTokens - cached <= readAgain(model.provider)) return;
+    if (imagesLeftOut(last.context.messages, model) !== imagesLeftOut(context.messages, model)) return;
+
+    logEvent(
+      'Prompt cache lost',
+      { chat: store.id, run, model: last.answeredBy, expected: last.promptTokens, cached },
+      'warn',
+    );
+  }
+
+  /** The request for a summary that the provider reads from its cache, if it still has the chat there. */
+  #cachedSummary(model: Model<Api>, { entries, reason }: Shortening, now: number): Context | undefined {
+    const last = reason === 'overflow' ? undefined : this.#cached(model, 'low', now);
+
+    return last && cachedSummaryRequest(last.context, entries);
   }
 
   /**
@@ -663,6 +720,7 @@ export class Runner {
 
         if (cached) {
           const message = await send(cached, { maxTokens: SUMMARY_TOKENS });
+          this.#checkCache({ conversation, model, context: cached, options, sentAt: now }, message, first.runId);
 
           if (signal.aborted || isSummary(message) || isRetryableAssistantError(message)) return message;
           // It went on with the work, wrote too much or nothing, or was refused as too long, which costs nothing.

@@ -98,7 +98,7 @@ type ModelRequest = Pick<Asked, 'provider' | 'model' | 'body'>;
  * What a provider can keep of a request, from its first byte on: the model, whose cache is its own, the settings, the
  * tools, the prompt, each message.
  */
-const cacheable = ({ provider, model, body }: ModelRequest): string[] =>
+export const cacheable = ({ provider, model, body }: ModelRequest): string[] =>
   [model, ...PIECES[provider](JSON.parse(body))].map((piece) => JSON.stringify(piece));
 
 /** Where a request stops being the one before it, or undefined when it begins with all of it. */

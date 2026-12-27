@@ -41,7 +41,10 @@ export const refuses = (code: Parameters<typeof failureMessage>[0]) =>
  * A runner over a database in memory, with a clock that only the test moves. Its model is a scripted one, unless `models`
  * has others.
  */
-export async function runnerRig(tools: Tool[] = [], { models }: { models?: RunnerHost['models'] } = {}) {
+export async function runnerRig(
+  tools: Tool[] = [],
+  { models, imagesLeftOut = () => 0 }: Partial<Pick<RunnerHost, 'models' | 'imagesLeftOut'>> = {},
+) {
   const scope = Effect.runSync(Scope.make());
   const clock = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)));
   const store = storedSession();
@@ -78,6 +81,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
         notices: () => [],
         learnAgain: () => Promise.resolve(),
         keepImages: async (result) => result,
+        imagesLeftOut,
         trace: new SessionTrace(store.id, () => []),
         runEnded: () => {},
         changed: () => {},
@@ -87,8 +91,11 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
 
   let runner = start();
 
+  // Another one than the first once the person went back.
+  const current = () => store.requireSession().conversationId;
+
   const add = (mode: 'steer' | 'followUp', text: string, sender: Sender = PERSON) =>
-    inputs.add(conversationId, {
+    inputs.add(current(), {
       operationId: OperationId.parse(crypto.randomUUID()),
       runId: RunId.parse(crypto.randomUUID()),
       mode,
@@ -118,7 +125,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     send: (text = 'Go', sender: Sender = PERSON) => {
       const input = add('followUp', text, sender);
 
-      if (inputs.running(conversationId).length === 0) inputs.placeNext(conversationId);
+      if (inputs.running(current()).length === 0) inputs.placeNext(current());
       runner.wake();
 
       return input;

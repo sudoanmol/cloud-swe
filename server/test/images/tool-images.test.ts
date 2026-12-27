@@ -14,9 +14,9 @@ import { defineTool } from '../../src/harness/tools.ts';
 import { Attachments } from '../../src/images/attachments.ts';
 import type { ModelImage } from '../../src/images/attachments.ts';
 import { keepImages } from '../../src/images/capture.ts';
-import { toolImages, withImages } from '../../src/images/image-refs.ts';
+import { imagesLeftOut, toolImages, withImages } from '../../src/images/image-refs.ts';
 import { withheldNote } from '../../src/images/image-size.ts';
-import { sessionModels } from '../../src/sessions/pi-models.ts';
+import { imageRoom, sessionModels } from '../../src/sessions/pi-models.ts';
 import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
@@ -191,15 +191,20 @@ for (const provider of ModelProvider.options)
       streamSimple: (...asked) => all.streamSimple(...asked),
     };
 
-    await using rig = await runnerRig([look], { models });
+    await using rig = await runnerRig([look], {
+      models,
+      imagesLeftOut: (messages, model) => imagesLeftOut(messages, images, imageRoom(model)),
+    });
     rig.transcript.setModel(rig.conversationId, LABS[provider].model);
 
-    try {
-      rig.send();
-      await rig.idle();
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+    const logs = await printed(async () => {
+      try {
+        rig.send();
+        await rig.idle();
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    });
 
     const anew = world.asked.filter((asked, at) => {
       assert.ok(asked.images <= 20 && asked.images >= Math.min(at, 10), `${asked.images} images`);
@@ -211,6 +216,8 @@ for (const provider of ModelProvider.options)
     assert.equal(world.asked.length, 46);
     // Twenty fit, and ten more come between two cuts.
     assert.equal(anew.length, 3);
+    assert.match(logs, /Run ended/);
+    assert.doesNotMatch(logs, /Prompt cache lost/, 'it is meant to be');
   });
 
 const RequestBlock = z.looseObject({ type: z.string() });

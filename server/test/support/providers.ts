@@ -1,11 +1,13 @@
 import type { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { cacheable } from './prompt-cache.ts';
 import type { Call } from './rig.ts';
 
 /**
  * What a scripted model answers, whichever provider it is of, or the HTTP status its provider fails with instead.
- * `tokens` is how large it says that the request was, when that isn't to follow from its length.
+ * `tokens` is how large it says that the request was, when that isn't to follow from its length, and `cached` how much of
+ * it was in its cache, when that isn't to follow from the requests before. `by` is the model that Claude fell back to.
  */
 export type Said = {
   thinking?: string;
@@ -13,6 +15,8 @@ export type Said = {
   calls?: Call[];
   status?: number;
   tokens?: number;
+  cached?: number;
+  by?: string;
 };
 
 /** One request as a provider got it: the results it holds, in order, and how large it is. */
@@ -30,6 +34,10 @@ const CHARS_PER_TOKEN = 2.5;
 
 // The most a request may hold, as each provider documents it for the models a session offers.
 const WINDOW: Record<ModelProvider, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000 };
+
+// The shortest prompt that each provider caches, as it documents it. Gemini also reads the last 2,050 tokens again.
+const SHORTEST_CACHED: Record<ModelProvider, number> = { anthropic: 512, google: 4096, openai: 1024 };
+const GEMINI_READS_AGAIN = 2050;
 
 const TOO_LONG: Record<ModelProvider, string> = {
   anthropic: 'prompt is too long',
@@ -209,9 +217,9 @@ const stream = (
     },
   );
 
-type Answer = (said: Said, model: string, tokens: number) => Response;
+type Answer = (said: Said, model: string, tokens: number, cached: number) => Response;
 
-const anthropicAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => {
+const anthropicAnswer: Answer = ({ thinking, text, calls = [], by }, model, tokens, cached) => {
   const blocks = [
     ...(thinking === undefined ? [] : [{ type: 'thinking', thinking, signature: signature(model) }]),
     ...(text === undefined ? [] : [{ type: 'text', text }]),
@@ -225,10 +233,13 @@ const anthropicAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) 
   ];
 
   const empty = { text: '', thinking: '', input: {} };
-  const usage = { input_tokens: tokens, output_tokens: 5 };
+  const usage = { input_tokens: tokens - cached, cache_read_input_tokens: cached, output_tokens: 5 };
 
   return stream([
-    { type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model, content: [], usage } },
+    {
+      type: 'message_start',
+      message: { id: 'msg', type: 'message', role: 'assistant', model: by ?? model, content: [], usage },
+    },
     ...blocks.flatMap((block, index) => [
       {
         type: 'content_block_start',
@@ -248,7 +259,7 @@ const anthropicAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) 
   ]);
 };
 
-const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) =>
+const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cached) =>
   stream([
     {
       candidates: [
@@ -270,13 +281,14 @@ const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) =>
       ],
       usageMetadata: {
         promptTokenCount: tokens,
+        cachedContentTokenCount: cached,
         candidatesTokenCount: 5,
         totalTokenCount: tokens + 5,
       },
     },
   ]);
 
-const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => {
+const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cached) => {
   const id = crypto.randomUUID();
 
   const items = [
@@ -305,6 +317,7 @@ const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens) => 
 
   const usage = {
     input_tokens: tokens,
+    input_tokens_details: { cached_tokens: cached },
     output_tokens: 5,
     total_tokens: tokens + 5,
   };
@@ -340,6 +353,30 @@ export const providers = (...script: Said[]) => answering(() => script.shift());
 export function answering(choose: (asked: Asked) => Said | undefined | Promise<Said | undefined>) {
   const asked: Asked[] = [];
   const refused: string[] = [];
+  // How every request so far begins, up to the end of each of its pieces.
+  const beginnings = new Set<string>();
+
+  /** Keeps the request, and says how many tokens of it were there already. Nothing is ever forgotten. */
+  const cachedTokens = (request: Asked) => {
+    // Claude keeps only what is marked.
+    if (request.provider === 'anthropic' && !request.body.includes('"cache_control"')) return 0;
+    let beginning = '';
+    let chars = 0;
+    let found = 0;
+
+    for (const piece of cacheable(request)) {
+      beginning = String(Bun.hash(beginning + piece));
+      chars += piece.length;
+      if (beginnings.has(beginning)) found = chars;
+      beginnings.add(beginning);
+    }
+
+    const most = request.tokens - (request.provider === 'google' ? GEMINI_READS_AGAIN : 0);
+    const cached = Math.min(Math.floor(found / CHARS_PER_TOKEN), most);
+
+    return cached < SHORTEST_CACHED[request.provider] ? 0 : cached;
+  };
+
   const outbound = async (request: Request) => {
     const { pathname } = new URL(request.url);
     const provider = providerOf(request.url);
@@ -363,13 +400,14 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
       return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
     }
 
+    const cached = cachedTokens(taken);
     const said = await choose(taken);
 
     if (!said) throw new Error('The script has no answer left');
     const { status } = said;
     if (status) return Response.json({ error: { message: status === 529 ? 'Overloaded' : 'Refused' } }, { status });
 
-    return ANSWERS[provider](said, model, said.tokens ?? tokens);
+    return ANSWERS[provider](said, model, said.tokens ?? tokens, said.cached ?? cached);
   };
 
   /** The same for a rig, which has read the request already. */

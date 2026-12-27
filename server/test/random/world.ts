@@ -43,6 +43,8 @@ const ITS_OWN_FAULT = /^(A run failed|A broken run could not be ended|Unhandled 
 
 /** More than a summary leaves as it is, so all before it goes. */
 const MUCH = ' much'.repeat(18_000);
+/** As many tokens as no chat has room for. */
+const FULL = 390_000;
 const real = { fetch: globalThis.fetch, uuid: crypto.randomUUID.bind(crypto), random: Math.random };
 
 /** The same numbers in the same order for the same seed (mulberry32). */
@@ -120,7 +122,14 @@ export class World {
     // A request that is still at work as the server closes finds its database closed.
     if (this.#isDead || (this.#isClosing && line.includes('"error":"RangeError"'))) return;
     if (!line.startsWith('{')) return void this.#wrong.push(`printed: ${line}`);
-    const { level, event, reason } = JSON.parse(line) as { level: string; event: string; reason?: string };
+    const { level, event, reason, expected } = JSON.parse(line) as {
+      level: string;
+      event: string;
+      reason?: string;
+      expected?: number;
+    };
+    // `#compare` finds every loss itself, so this one was to be expected. A full answer lies about its request.
+    if (event === 'Prompt cache lost' && expected !== FULL) this.#wrong.push(`logged for nothing: ${line}`);
     const isOwnFault = this.boxes.isHealthy() || ITS_OWN_FAULT.test(event);
     const isWrong = level === 'error' && event !== 'Request failed' && isOwnFault;
     // What a provider's error says is mostly `internal` as well.
@@ -295,7 +304,7 @@ export class World {
 
     const text = `Answer ${number}.`;
 
-    return next?.isFull ? { text: text + MUCH, calls, tokens: 390_000 } : { text, calls };
+    return next?.isFull ? { text: text + MUCH, calls, tokens: FULL } : { text, calls };
   }
 
   /** Every request begins with the one before it, or the provider's cache is lost. */
