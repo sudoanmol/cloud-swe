@@ -9,10 +9,19 @@ import { logEvent, logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
-import { type CallRef, type Entry, isAssistant, isResult, type Notice, toolCalls, type ToolResult } from './entries.ts';
+import {
+  type CallRef,
+  type CompactionReason,
+  type Entry,
+  isAssistant,
+  isResult,
+  type Notice,
+  toolCalls,
+  type ToolResult,
+} from './entries.ts';
 import { failureFromDetail } from './failures.ts';
 import { cacheLifetime, foldsDue } from './fold.ts';
-import type { Compaction, Failure, Input, Inputs, RetryOwner } from './inputs.ts';
+import type { Failure, Input, Inputs } from './inputs.ts';
 import type { Live } from './live.ts';
 import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
@@ -25,9 +34,6 @@ import { keepWarm, type SentRequest } from './warming.ts';
 // A provider that is overloaded is asked again for about 26 minutes: after 2 seconds, then twice as long each time, up to
 // a minute. An answer starts the count again.
 const MAX_RETRIES = 30;
-
-// A summary the person asked for says sooner that it failed: nothing depends on it, and only a new run can be stopped.
-const MANUAL_RETRIES = 3;
 const RETRY_WAIT = { baseDelayMs: 2000, maxAgentDelayMs: 60_000 };
 
 const FAULT: Failure = { code: 'internal', message: 'The run ended because of an internal fault' };
@@ -53,6 +59,9 @@ export type RunnerHost = {
 };
 
 type OpenCall = { ref: CallRef; asked: ToolCall };
+
+/** The run's conversation as the model has it, and the place in it of the first entry that a summary keeps. */
+type Shortening = { entries: Entry[]; cut: number; reason: CompactionReason };
 
 /**
  * Carries a session's active conversation on until nothing is left to do. What to do next is read from the database at
@@ -144,14 +153,13 @@ export class Runner {
 
   /** Something here is broken, or the disk is. The run ends, rather than failing the same way for ever. */
   #broke(cause: Cause.Cause<unknown>) {
-    const { store, inputs } = this.#host;
+    const { store } = this.#host;
     if (Cause.hasInterruptsOnly(cause) || !store.session()) return;
     logFault('A run failed', Cause.squash(cause), { chat: store.id });
     this.#loop = undefined;
 
     try {
-      const { conversationId } = store.requireSession();
-      this.#fail(conversationId, FAULT, inputs.compaction(conversationId));
+      this.#fail(store.requireSession().conversationId, FAULT);
     } catch (error) {
       logFault('A broken run could not be ended', error, { chat: store.id });
     }
@@ -164,13 +172,6 @@ export class Runner {
     // A restart may have come between the cancellation and the end of its run.
     this.#endIfCancelled(conversation.id);
     const [first] = inputs.running(conversation.id);
-    // Also before a summary, which would cut between a call and its result.
-    const calls = first ? this.#openCalls(conversation.id, first) : [];
-
-    if (first && calls.length > 0) return this.#runCalls(conversation, first, calls);
-    const compaction = inputs.compaction(conversation.id);
-
-    if (compaction) return this.#compact(conversation, compaction);
 
     if (!first) {
       this.#host.live.clear();
@@ -179,7 +180,9 @@ export class Runner {
       return undefined;
     }
 
-    return this.#ask(conversation, first);
+    const calls = this.#openCalls(conversation.id, first);
+
+    return calls.length > 0 ? this.#runCalls(conversation, first, calls) : this.#ask(conversation, first);
   }
 
   /** Ends the run if the person stopped it, keeping what it had written and what its calls had shown. */
@@ -191,7 +194,6 @@ export class Runner {
     const [first] = running;
 
     if (!first || !running.some(({ operationId }) => covered.includes(operationId))) return;
-    const compaction = inputs.compaction(conversation);
 
     store.transaction(() => {
       for (const { ref, asked } of this.#openCalls(conversation, first))
@@ -208,7 +210,6 @@ export class Runner {
         transcript.append(conversation, { kind: 'assistant', message }, new Date(message.timestamp).toISOString());
       }
 
-      if (compaction) inputs.endCompaction(compaction, 'cancelled');
       inputs.settle(running, 'cancelled');
       this.#host.runEnded();
     });
@@ -235,8 +236,8 @@ export class Runner {
     this.#host.changed();
   }
 
-  /** The run ends without an answer, and so does `compaction`. Messages behind it stay, until the next one starts a run. */
-  #fail(conversation: number, failure: Failure, compaction?: Compaction) {
+  /** The run ends without an answer. Messages behind it stay, until the next one starts a run. */
+  #fail(conversation: number, failure: Failure) {
     const { store, inputs, transcript, live } = this.#host;
     const running = inputs.running(conversation);
     const [first] = running;
@@ -245,7 +246,6 @@ export class Runner {
       // Only a fault leaves calls behind, and one without a result would wait for ever.
       for (const { ref, asked } of first ? this.#openCalls(conversation, first) : [])
         transcript.append(conversation, { kind: 'tool_result', call: ref, result: interruptedResult(asked.name) });
-      if (compaction) inputs.endCompaction(compaction, 'failed', failure);
       inputs.settle(running, 'failed', failure);
       this.#host.runEnded();
     });
@@ -374,8 +374,8 @@ export class Runner {
   }
 
   /** Waits until a failed request is due again, and then lets the loop go on. Undefined when there is nothing to wait for. */
-  #retryWait(owner: RetryOwner, { retry }: Input | Compaction): Effect.Effect<void> | undefined {
-    const { at, count } = retry;
+  #retryWait(first: Input): Effect.Effect<void> | undefined {
+    const { at, count } = first.retry;
 
     if (at === null) return undefined;
 
@@ -383,7 +383,7 @@ export class Runner {
       Effect.flatMap((now) => Effect.sleep(Math.max(0, Date.parse(at) - now))),
       Effect.andThen(
         Effect.sync(() => {
-          this.#host.inputs.setRetry(owner, count);
+          this.#host.inputs.setRetry(first, count);
           this.#host.changed();
         }),
       ),
@@ -391,19 +391,13 @@ export class Runner {
   }
 
   /** Plans another try of a request that failed for now, if it may have one. */
-  #retryLater(
-    owner: RetryOwner,
-    { retry }: Input | Compaction,
-    message: AssistantMessage,
-    now: number,
-    most = MAX_RETRIES,
-  ): boolean {
-    if (!isRetryableAssistantError(message) || retry.count >= most) return false;
-    const count = retry.count + 1;
+  #retryLater(first: Input, message: AssistantMessage, now: number): boolean {
+    if (!isRetryableAssistantError(message) || first.retry.count >= MAX_RETRIES) return false;
+    const count = first.retry.count + 1;
     // Up to a tenth less, so that chats that failed together don't come back together.
     const wait = retryDelayMs(RETRY_WAIT, count) * (1 - Math.random() / 10);
 
-    this.#host.inputs.setRetry(owner, count, {
+    this.#host.inputs.setRetry(first, count, {
       at: new Date(now + wait).toISOString(),
       error: failureFromDetail(message.errorMessage),
     });
@@ -413,10 +407,11 @@ export class Runner {
   }
 
   /**
-   * What the next answer is asked over, with the steers and the notices that are due, and old output folded. Undefined
-   * when a summary has to come first. Then nothing is folded: the summary reads the chat as the provider has it cached.
+   * What the next answer is asked over, with the steers and the notices that are due, and old output folded. Or, when a
+   * summary has to come first, what it is made of. Then nothing is folded: the summary reads the chat as the provider has
+   * it cached.
    */
-  #context(conversation: number, model: Model<Api>, now: number): Entry[] | undefined {
+  #context(conversation: number, model: Model<Api>, now: number): Entry[] | Shortening {
     const { store, inputs, transcript, notices } = this.#host;
     const most = model.contextWindow - RESERVE_TOKENS;
 
@@ -447,7 +442,9 @@ export class Runner {
       // The provider counted the chat before it was folded. What is left is estimated, and as much too low as before.
       const isStillTooLong = folds.length > 0 ? contextTokens(folded, Infinity) * density(entries) > most : isTooLong;
 
-      if (isStillTooLong && !isShortened && selectCut(entries) !== undefined) return undefined;
+      const cut = isStillTooLong && !isShortened ? selectCut(entries) : undefined;
+
+      if (cut !== undefined) return { entries, cut, reason: 'threshold' };
       if (folds.length > 0) transcript.fold(conversation, folds);
 
       return folded;
@@ -456,7 +453,7 @@ export class Runner {
 
   /** Asks the model for the run's next answer, once a failed request is due again. */
   #ask(conversation: Conversation, first: Input): Effect.Effect<void> | undefined {
-    const waiting = this.#retryWait({ table: 'inputs', id: first.id }, first);
+    const waiting = this.#retryWait(first);
 
     if (waiting) return waiting;
     const model = this.#host.models.getModel(conversation.model.provider, conversation.model.id);
@@ -472,14 +469,10 @@ export class Runner {
 
   /** Sends the request, unless the conversation needs a summary first. */
   #request(conversation: Conversation, first: Input, model: Model<Api>, now: number): Effect.Effect<void> {
-    const { store, inputs, transcript, models, trace, live } = this.#host;
+    const { store, transcript, models, trace, live } = this.#host;
     const entries = this.#context(conversation.id, model, now);
 
-    if (!entries) {
-      inputs.startCompaction(conversation.id, 'threshold');
-
-      return Effect.void;
-    }
+    if (!Array.isArray(entries)) return this.#summarize(conversation, first, model, entries);
 
     trace.beginRun(conversation.model, asRead(first));
 
@@ -507,28 +500,32 @@ export class Runner {
       return message;
     });
 
-    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, answeredAt) => {
-      const { input, cacheRead, cacheWrite } = message.usage;
-      const promptTokens = input + cacheRead + cacheWrite;
-      // A provider that refused the request may never have read it.
-      if (message.stopReason !== 'error')
-        this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
-      this.#keepAnswer(conversation, first, message, answeredAt);
-    });
+    return Effect.zip(answer, Clock.currentTimeMillis).pipe(
+      Effect.flatMap(([message, answeredAt]) => {
+        const { input, cacheRead, cacheWrite } = message.usage;
+        const promptTokens = input + cacheRead + cacheWrite;
+        live.setMessage(undefined);
+        // A provider that refused the request may never have read it.
+        if (message.stopReason !== 'error')
+          this.#lastRequest = { model, context, options, sentAt: now, usedAt: now, promptTokens };
+        const shortening = isContextOverflow(message) ? this.#shortening(conversation.id) : undefined;
+
+        if (!shortening) return Effect.sync(() => this.#keepAnswer(conversation, first, message, answeredAt));
+        transcript.addUsage(message.usage);
+
+        return this.#summarize(conversation, first, model, shortening);
+      }),
+    );
   }
 
   /** Saves an answer, and ends the run when it calls no tool, unless the model has to be asked to go on. */
   #keepAnswer({ id: conversation }: Conversation, first: Input, message: AssistantMessage, now: number) {
-    const { store, inputs, transcript, live, changed } = this.#host;
-    const owner = { table: 'inputs', id: first.id } as const;
-    live.setMessage(undefined);
+    const { store, inputs, transcript, changed } = this.#host;
 
     if (message.stopReason === 'error' || message.stopReason === 'aborted') {
-      const isOverflow = isContextOverflow(message);
       transcript.addUsage(message.usage);
 
-      if (isOverflow && this.#mayShorten(conversation)) return inputs.startCompaction(conversation, 'overflow');
-      if (!isOverflow && this.#retryLater(owner, first, message, now)) return undefined;
+      if (!isContextOverflow(message) && this.#retryLater(first, message, now)) return undefined;
 
       return this.#fail(conversation, failureFromDetail(message.errorMessage));
     }
@@ -543,7 +540,7 @@ export class Runner {
     const isFinal = next === 'give up' || (isLast && next === undefined);
 
     store.transaction(() => {
-      if (first.retry.count > 0) inputs.setRetry(owner, 0);
+      if (first.retry.count > 0) inputs.setRetry(first, 0);
 
       if (message.content.length > 0) {
         const startedAt = new Date(message.timestamp).toISOString();
@@ -581,24 +578,22 @@ export class Runner {
   }
 
   /**
-   * Whether a summary can still help a request the model refused as too long: not when the last one was for the same, and
-   * nothing came after it.
+   * What a summary can still take out for a request the model refused as too long. Nothing when the last one was for the
+   * same, and nothing came after it.
    */
-  #mayShorten(conversation: number): boolean {
+  #shortening(conversation: number): Shortening | undefined {
     const { transcript } = this.#host;
     const last = transcript.newest(conversation, 'user', 'assistant', 'compaction');
-    const isRepeat = last?.kind === 'compaction' && last.compaction.reason === 'overflow';
 
-    return !isRepeat && selectCut(transcript.context(conversation)) !== undefined;
+    if (last?.kind === 'compaction' && last.compaction.reason === 'overflow') return undefined;
+    const entries = transcript.context(conversation);
+    const cut = selectCut(entries);
+
+    return cut === undefined ? undefined : { entries, cut, reason: 'overflow' };
   }
 
   /** The request for a summary that the provider reads from its cache, if it still has the chat there. */
-  #cachedSummary(
-    model: Model<Api>,
-    entries: readonly Entry[],
-    { reason, instructions }: Compaction,
-    now: number,
-  ): Context | undefined {
+  #cachedSummary(model: Model<Api>, { entries, reason }: Shortening, now: number): Context | undefined {
     const last = this.#lastRequest;
 
     if (!last || last.promptTokens === 0 || reason === 'overflow') return undefined;
@@ -610,34 +605,24 @@ export class Runner {
       last.options.reasoning === 'low' ||
       (model.compat && 'supportsMidConvoEffort' in model.compat && model.compat.supportsMidConvoEffort);
 
-    return keepsCache ? cachedSummaryRequest(last.context, entries, instructions) : undefined;
+    return keepsCache ? cachedSummaryRequest(last.context, entries) : undefined;
   }
 
-  /** Puts a summary in place of the older part of the conversation. A run that needs it waits, and fails with it. */
-  #compact(conversation: Conversation, compaction: Compaction): Effect.Effect<void> | undefined {
-    const owner = { table: 'compactions', id: compaction.id } as const;
-    const waiting = this.#retryWait(owner, compaction);
+  /**
+   * Puts a summary in place of the older part of the conversation, as a step of the run: only a run asks for one, and it
+   * takes no other step meanwhile. One that a restart cuts off is asked for again by the step after it.
+   */
+  #summarize(
+    { id: conversation }: Conversation,
+    first: Input,
+    model: Model<Api>,
+    shortening: Shortening,
+  ): Effect.Effect<void> {
+    const { inputs, transcript, models, store, live, changed } = this.#host;
+    const { entries, cut, reason } = shortening;
+    const firstKept = entries[cut]?.id;
 
-    if (waiting) return waiting;
-    const { inputs, transcript, models, store, changed } = this.#host;
-    const entries = transcript.context(conversation.id);
-    const cut = selectCut(entries);
-    const firstKept = cut === undefined ? undefined : entries[cut]?.id;
-    const model = models.getModel(conversation.model.provider, conversation.model.id);
-
-    const fail = (failure: Failure) => {
-      if (compaction.reason !== 'manual') return this.#fail(conversation.id, failure, compaction);
-      inputs.endCompaction(compaction, 'failed', failure);
-      changed();
-    };
-
-    if (firstKept === undefined || !model) {
-      if (model) inputs.endCompaction(compaction, 'done');
-      else fail(NO_MODEL);
-
-      return this.#next();
-    }
-
+    if (firstKept === undefined) throw new Error('A summary has to keep something');
     const room = (model.contextWindow - RESERVE_TOKENS) / density(entries);
 
     // Thinking counts towards the output limit, and a summary needs little of it.
@@ -652,7 +637,7 @@ export class Runner {
           return message;
         };
 
-        const cached = this.#cachedSummary(model, entries, compaction, now);
+        const cached = this.#cachedSummary(model, shortening, now);
 
         if (cached) {
           const message = await send(cached, { maxTokens: SUMMARY_TOKENS });
@@ -662,33 +647,32 @@ export class Runner {
           transcript.addUsage(message.usage);
         }
 
-        return send(summaryRequest(entries.slice(0, cut), compaction.instructions, room), { cacheRetention: 'none' });
+        return send(summaryRequest(entries.slice(0, cut), room), { cacheRetention: 'none' });
       });
 
+    live.isSummarizing = true;
+    changed();
     const answer = Clock.currentTimeMillis.pipe(Effect.flatMap(ask));
 
     return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) => {
       const summary = summaryOf(message);
+      live.isSummarizing = false;
 
       if (summary === undefined) {
         transcript.addUsage(message.usage);
+        if (!this.#retryLater(first, message, now)) this.#fail(conversation, failureFromDetail(message.errorMessage));
 
-        const most = compaction.reason === 'manual' ? MANUAL_RETRIES : MAX_RETRIES;
-
-        return this.#retryLater(owner, compaction, message, now, most) || fail(failureFromDetail(message.errorMessage));
+        return;
       }
 
-      const { reason } = compaction;
-
       store.transaction(() => {
-        const content = { summary, firstKept, reason };
-        transcript.append(conversation.id, { kind: 'compaction', compaction: content, usage: message.usage });
-        inputs.endCompaction(compaction, 'done');
+        const compaction = { summary, firstKept, reason };
+        transcript.append(conversation, { kind: 'compaction', compaction, usage: message.usage });
+        if (first.retry.count > 0) inputs.setRetry(first, 0);
       });
       // The next request begins with the summary, so nothing needs the last one's cache.
       this.#lastRequest = undefined;
-
-      return changed();
+      changed();
     });
   }
 }

@@ -165,10 +165,6 @@ struct ChatMenu: View {
             Button("Stop the run", systemImage: "stop.fill", role: .destructive) { chat.composer.stop(in: context) }
         }
         Button("Rename", systemImage: "pencil") { chat.renaming = ChatRename(session.id, title: session.title) }
-        Button("Compact context", systemImage: "rectangle.compress.vertical") {
-            Task { await actions.compact(chat) }
-        }
-        .disabled(chat.isCompacting)
         if session.archivedAt == nil {
             Button("Archive", systemImage: "archivebox") {
                 navigator.leave(chat: session.id)

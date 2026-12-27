@@ -62,12 +62,6 @@ nonisolated struct SessionModel: Hashable, Sendable, Decodable {
     let effort: Open<ThinkingEffort>
 }
 
-/// The compaction running now. The app says only that there is one, so it reads none of its fields.
-nonisolated struct CompactionState: Hashable, Sendable, Decodable {}
-
-/// The newest compaction failure. The app says it in its own words, so it reads none of its fields.
-nonisolated struct CompactionFailure: Hashable, Sendable, Decodable {}
-
 /// A message the session holds for the model, so every client can show it before it enters the transcript.
 nonisolated struct PendingInput: Hashable, Sendable, Decodable, Identifiable {
     enum Status: String, Hashable, Sendable, Decodable {
@@ -113,7 +107,7 @@ nonisolated struct SessionUsage: Hashable, Sendable, Decodable {
     let cost: Cost
 }
 
-/// A session. `run`, `compaction`, `compactionFailure` and `pending` describe the active conversation.
+/// A session. `run`, `compacting` and `pending` describe the active conversation.
 nonisolated struct Session: Hashable, Sendable, Decodable, Identifiable {
     let id: SessionID
     /// Null until the first user message is admitted.
@@ -125,8 +119,8 @@ nonisolated struct Session: Hashable, Sendable, Decodable, Identifiable {
     /// The account environment whose secrets the sandbox gets; null is the empty default.
     let environment: String?
     var run: RunState
-    var compaction: CompactionState?
-    let compactionFailure: CompactionFailure?
+    /// The run is having the older part of the chat summarized.
+    var compacting: Bool
     var pending: [PendingInput]
     let repos: [Repo]
     /// Open questions plus the most recent answered ones.

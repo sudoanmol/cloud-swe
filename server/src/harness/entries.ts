@@ -1,4 +1,4 @@
-import { AttachmentId, CompactionReason, OperationId } from '@cloud-swe/protocol';
+import { AttachmentId, OperationId } from '@cloud-swe/protocol';
 import { ImageMediaType } from '@cloud-swe/protocol/attachments';
 import type {
   AssistantMessage,
@@ -67,6 +67,11 @@ const ToolResult = z.object({
 });
 
 export type ToolResult = z.infer<typeof ToolResult>;
+
+// Why a summary was made: the next request was near the model's limit, or the model refused one as too long.
+const CompactionReason = z.enum(['threshold', 'overflow']);
+
+export type CompactionReason = z.infer<typeof CompactionReason>;
 
 // The entries from `firstKept` on stay as they are for the model; the summary stands for those before it.
 const CompactionContent = z.object({ summary: z.string(), firstKept: z.int(), reason: CompactionReason });

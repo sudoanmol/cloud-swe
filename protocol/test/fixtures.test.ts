@@ -190,8 +190,7 @@ const session = Session.parse({
   workspace: { id: workspaceId, state: 'running' },
   environment: 'dev',
   run: runStates.running,
-  compaction: null,
-  compactionFailure: null,
+  compacting: false,
   pending: [
     {
       operationId,

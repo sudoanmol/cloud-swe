@@ -89,7 +89,6 @@ nonisolated protocol CloudService: ConversationFeed {
     // One conversation
     func submitMessage(_ request: SubmitMessageRequest, to conversation: ConversationRef) async throws -> OperationReceipt
     func cancelRun(_ request: CancelRunRequest, in conversation: ConversationRef) async throws -> CancelRunResponse
-    func compact(_ conversation: ConversationRef) async throws
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt
 
     // Requests from the agent

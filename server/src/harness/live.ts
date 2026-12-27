@@ -13,11 +13,12 @@ export type LiveCall = {
 };
 
 /**
- * What is going on in a session and not in its transcript: the answer being written and the calls being made. It is only
- * in memory: a restart asks the model again, and runs a call again or says that it was cut off.
+ * What is going on in a session and not in its transcript: the answer or the summary being written and the calls being
+ * made. It is only in memory: a restart asks the model again, and runs a call again or says that it was cut off.
  */
 export class Live {
   message: AssistantMessage | undefined;
+  isSummarizing = false;
   readonly #calls = new Map<string, LiveCall>();
   readonly #listeners = new Set<() => void>();
 
@@ -45,6 +46,7 @@ export class Live {
 
   clear() {
     this.message = undefined;
+    this.isSummarizing = false;
     this.#calls.clear();
   }
 

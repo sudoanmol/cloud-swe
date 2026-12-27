@@ -80,24 +80,6 @@ struct ChatActionsTests {
         #expect(store.chats.rows.contains { $0.id == chat.id })
         #expect(!store.archived.rows.contains { $0.id == chat.id })
     }
-
-    // MARK: Compact
-
-    @Test func compactionSwallowsAlreadyRunningAndReportsOtherRefusals() async {
-        let (actions, _) = await load()
-        let model = AppModel.sample(service).chat(chat.id)
-        await model.open()
-
-        service.onNext(.compact, .fail(.refusal(.compactionRunning)))
-        await actions.compact(model)
-        #expect(navigator.refusal == nil)
-        #expect(!model.isCompacting)
-
-        service.onNext(.compact, .fail(.refusal(.sandboxUnreachable)))
-        await actions.compact(model)
-        #expect(navigator.refusal != nil)
-        #expect(!model.isCompacting)
-    }
 }
 
 @Suite(.timeLimit(.minutes(1)))

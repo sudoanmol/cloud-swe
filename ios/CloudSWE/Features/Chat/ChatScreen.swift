@@ -385,11 +385,9 @@ struct ChatScreen: View {
 
     /// A row keeps the closures of the pass that drew it (`TranscriptRowView`), so each must do the same on every pass.
     private var actions: TranscriptActions {
-        // Not while the chat is being summarised either.
-        let canEdit = startsTurn && store.session?.compaction == nil
-        return TranscriptActions(
+        TranscriptActions(
             openTool: { app.navigator.open(.commandOutput(chat.id, $0)) },
-            edit: canEdit ? { chat.composer.beginEditing($0, text: $1, in: store) } : nil,
+            edit: startsTurn ? { chat.composer.beginEditing($0, text: $1, in: store) } : nil,
             quote: chat.composer.quote,
             retry: retry,
             updateKey: {

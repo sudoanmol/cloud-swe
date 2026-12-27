@@ -59,11 +59,6 @@ export const SentMessage = z.strictObject({ operationId: OperationId, steered: z
 
 export type SentMessage = z.infer<typeof SentMessage>;
 
-// Why a conversation was summarised: asked for by hand, near the model's limit, or refused by the model as too long.
-export const CompactionReason = z.enum(['manual', 'threshold', 'overflow']);
-
-export type CompactionReason = z.infer<typeof CompactionReason>;
-
 const entryFields = { id: EntryId, createdAt: Timestamp };
 
 // A committed transcript entry. Its ID is stable, but its projection is not: a tool entry's outcome can change (an

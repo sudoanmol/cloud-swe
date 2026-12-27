@@ -96,7 +96,7 @@ nonisolated final class TranscriptRows {
             // still gets it.
             let line = TranscriptLayout.statusLine(session: session, live: live)
             let isWaiting = if case .waiting = line { true } else { false }
-            if isActive || isWaiting || session.compaction != nil, line != .thinking || rows.last?.isLive != true {
+            if isActive || isWaiting, line != .thinking || rows.last?.isLive != true {
                 rows.append(TranscriptRow(id: "status", content: .status(line), entry: nil))
             }
             if case .failed(let failure) = session.run {
@@ -196,7 +196,7 @@ nonisolated enum TranscriptLayout {
     }
 
     static func statusLine(session: Session, live: LiveState) -> TranscriptRow.StatusLine {
-        if session.compaction != nil { return .compacting }
+        if session.compacting { return .compacting }
         switch session.run {
         case .retrying(let retrying): return .retrying(retrying.code, at: retrying.nextAttemptAt)
         case .uncertain: return .checking

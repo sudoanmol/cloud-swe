@@ -30,10 +30,6 @@ struct ChatActions {
     func unarchive(_ id: SessionID) async {
         await navigator.attempt("Couldn't unarchive the chat") { try await store.unarchive(id) }
     }
-
-    func compact(_ chat: ChatModel) async {
-        await navigator.attempt("Couldn't compact the context") { try await chat.compact() }
-    }
 }
 
 /// A chat being renamed, and the title typed for it.

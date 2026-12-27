@@ -155,7 +155,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     summarize: (firstKept: number) =>
       transcript.append(conversationId, {
         kind: 'compaction',
-        compaction: { summary: 'Earlier work.', firstKept, reason: 'manual' },
+        compaction: { summary: 'Earlier work.', firstKept, reason: 'threshold' },
         usage: {
           input: 0,
           output: 0,

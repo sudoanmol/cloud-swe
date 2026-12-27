@@ -93,12 +93,6 @@ nonisolated private let routeCases: [RouteCase] = [
             == fixture("CancelRunResponse.json")
     },
     RouteCase(
-        name: "compact", method: "POST", target: "\(conv)/compact", body: .json("{}"), reply: .empty(status: 202)
-    ) {
-        try await $0.compact(conversation)
-        return true
-    },
-    RouteCase(
         name: "rewind", method: "POST", target: "\(conv)/rewind",
         body: .json(#"{ "operationId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a", "before": "e9" }"#),
         reply: .fixture("RewindReceipt.json")

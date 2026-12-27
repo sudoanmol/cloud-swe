@@ -21,16 +21,6 @@ struct ChatDock: View {
             if case .refused(let message) = store.connection, !store.isBlank {
                 DockFailureBanner(message: message, retry: store.reopen)
             }
-            if let session = store.session, session.compactionFailure != nil, session.compaction == nil,
-                chat.composer.edit == nil
-            {
-                DockFailureBanner(
-                    message: "Couldn't summarise this chat. It may stop when it runs out of room.",
-                    isRetrying: chat.isCompacting
-                ) {
-                    Task { await ChatActions(store: app.sessions, navigator: app.navigator).compact(chat) }
-                }
-            }
             if !isTypingInCard {
                 ComposerView(
                     model: chat.composer, context: store.composerContext, modelName: chat.modelName,
@@ -50,11 +40,9 @@ struct DockTypingKey: PreferenceKey {
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
-/// Something the chat can't do, docked above the composer, with a way to ask again: the newest compaction failed,
-/// or the stream was refused after the transcript was on screen.
+/// The stream was refused after the transcript was on screen: says so above the composer, with a way to ask again.
 private struct DockFailureBanner: View {
     let message: String
-    var isRetrying = false
     let retry: () -> Void
 
     var body: some View {
@@ -75,7 +63,6 @@ private struct DockFailureBanner: View {
                         .padding(.vertical, -DSSpacing.sm)
                 }
                 .buttonStyle(.plain)
-                .disabled(isRetrying)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

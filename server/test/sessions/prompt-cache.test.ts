@@ -282,14 +282,11 @@ test('only the steps that may start a new prompt do so', async () => {
     await run('old output is shortened');
     await run('the one after that');
 
-    step = 'a summary';
-    const { length } = chat.log;
-    rig.inputs.startCompaction(rig.conversationId, 'manual');
-    rig.wake();
-    await rig.idle();
-    // The request for the summary itself is no part of the chat.
-    chat.log.length = length;
+    rig.shrink(40_000);
     await run('a summary');
+    // The request for the summary itself is no part of the chat.
+    chat.log.splice(-2, 1);
+    rig.shrink(Infinity);
     await run('the one after the summary');
 
     rig.transcript.setModel(rig.conversationId, { ...MODELS.anthropic, id: 'claude-haiku-5-5' });

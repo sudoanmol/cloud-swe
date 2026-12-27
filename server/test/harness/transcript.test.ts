@@ -62,7 +62,7 @@ test('the model reads the newest summary and what came after the part it stands 
   const summarize = (summary: string, firstKept: number) =>
     transcript.append(conversationId, {
       kind: 'compaction',
-      compaction: { summary, firstKept, reason: 'manual' },
+      compaction: { summary, firstKept, reason: 'threshold' },
       usage,
     });
 

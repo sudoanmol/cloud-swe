@@ -15,8 +15,6 @@ final class ChatModel {
     let composer: ComposerModel
     /// The rename alert's chat and title, while it is up.
     var renaming: ChatRename?
-    /// A request to compact the context is on its way.
-    private(set) var isCompacting = false
     /// Where the person was in the transcript when they left, and the rows they had opened. The screen reads it
     /// once, when it opens, so nothing watches it.
     @ObservationIgnored var place = TranscriptPlace()
@@ -105,15 +103,5 @@ final class ChatModel {
                 composer.notice = ServiceError(thrown: error).sentence
             }
         }
-    }
-
-    /// Asks for the context to be compacted now. `compaction_running` means it already is, so nothing went wrong.
-    func compact() async throws {
-        guard let store, !isCompacting else { return }
-        isCompacting = true
-        defer { isCompacting = false }
-        do {
-            try await service.compact(store.conversation)
-        } catch let error as ServiceError where error.code == .compactionRunning {}
     }
 }

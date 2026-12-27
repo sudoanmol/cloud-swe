@@ -19,7 +19,7 @@ import {
   WorkspaceId,
 } from './primitives.ts';
 import { MessageFrom } from './senders.ts';
-import { CompactionReason, Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
+import { Entry, HISTORY_PAGE_LIMIT, HistoryResponse, LiveState } from './transcript.ts';
 
 export * from './models.ts';
 
@@ -55,7 +55,7 @@ export const ApiErrorCode = z.enum([
   'question_not_found',
   'secret_request_not_found',
   'conversation_not_found',
-  // A message, cancel or compaction sent to a conversation the session has moved off.
+  // A message or cancel sent to a conversation the session has moved off.
   'conversation_not_active',
   // A rewind's `before` names an entry that isn't in the conversation.
   'entry_not_found',
@@ -84,11 +84,8 @@ export const ApiErrorCode = z.enum([
   'operation_conflict',
   'run_not_active',
   'session_busy',
-  'compaction_running',
-  // A manual compaction of a conversation whose context is under twice what a summary keeps: it would cut too little.
-  'nothing_to_compact',
   'session_settling',
-  // A rewind while the active conversation has a run, a queued message, a cancellation in flight or a compaction.
+  // A rewind while the active conversation has a run, a queued message or a cancellation in flight.
   'session_not_idle',
   'input_queue_full',
   // The sandbox could not start now, also not for as long as the server waits. Nothing was started. Our own sandbox server
@@ -189,20 +186,6 @@ export const RunState = z.discriminatedUnion('kind', [
   }),
 ]);
 
-// A compaction as clients see it: running now, or (below) the newest failure. Messages are fixed text.
-const CompactionState = z.strictObject({
-  reason: CompactionReason,
-  blocking: z.boolean(),
-  attempt: z.number().int().positive(),
-  nextAttemptAt: Timestamp.optional(),
-});
-
-const CompactionFailure = z.strictObject({
-  reason: CompactionReason,
-  code: RunFailureCode,
-  message: z.string().min(1),
-});
-
 export const MessageMode = z.enum(['reject', 'steer', 'followUp']);
 const MessageText = z.string().min(1).max(64_000);
 
@@ -241,7 +224,7 @@ export const SessionUsage = z.strictObject({
 
 export type SessionUsage = z.infer<typeof SessionUsage>;
 
-// `run`, `compaction`, `compactionFailure` and `pending` describe the active conversation.
+// `run`, `compacting` and `pending` describe the active conversation.
 export const Session = z.strictObject({
   id: SessionId,
   // Null until the first user message, then its first line until a model's title or a rename (which wins) replaces it.
@@ -259,8 +242,8 @@ export const Session = z.strictObject({
   // The account environment whose secrets the sandbox gets; null is the empty default.
   environment: EnvironmentName.nullable(),
   run: RunState,
-  compaction: CompactionState.nullable(),
-  compactionFailure: CompactionFailure.nullable(),
+  // The run is having the older part of the conversation summarized, and goes on once that is done.
+  compacting: z.boolean(),
   pending: z
     .array(
       z.strictObject({
@@ -314,7 +297,7 @@ export const UpdateSessionRequest = z
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
 
-// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,events,history}.
+// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,rewind,events,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
 export const PageQuery = z.strictObject({
@@ -363,9 +346,6 @@ export const SubmitMessageRequest = z.strictObject({
 });
 
 export const CancelRunRequest = z.strictObject({ operationId: OperationId, runId: RunId });
-
-// Optional instructions steer what the summary keeps.
-export const CompactRequest = z.strictObject({ instructions: z.string().min(1).max(10_000).optional() });
 
 export const OperationReceipt = z.strictObject({
   operationId: OperationId,
@@ -443,7 +423,6 @@ export type CreateSessionRequest = z.infer<typeof CreateSessionRequest>;
 export type UpdateSessionRequest = z.infer<typeof UpdateSessionRequest>;
 export type SubmitMessageRequest = z.infer<typeof SubmitMessageRequest>;
 export type CancelRunRequest = z.infer<typeof CancelRunRequest>;
-export type CompactRequest = z.infer<typeof CompactRequest>;
 export type OperationReceipt = z.infer<typeof OperationReceipt>;
 export type CancelRunResponse = z.infer<typeof CancelRunResponse>;
 export type RewindRequest = z.infer<typeof RewindRequest>;

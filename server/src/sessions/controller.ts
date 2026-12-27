@@ -1,7 +1,6 @@
 import {
   type CancelRunRequest,
   type CancelRunResponse,
-  type CompactRequest,
   OperationId,
   type OperationReceipt,
   type PageQuery,
@@ -25,7 +24,6 @@ import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { bringCommits, leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
-import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { Worktree } from '../harness/session-store.ts';
@@ -73,7 +71,7 @@ const RECONCILE_BEFORE_ADMISSION_MS = 10_000;
 const CLOSE_WITHIN_MS = 10_000;
 
 /**
- * One application session. Only its active conversation takes messages, cancellations and compactions; any can be read.
+ * One application session. Only its active conversation takes messages and cancellations; any can be read.
  * Whatever a request waits for comes before the one synchronous write that decides it, so no two requests can disagree
  * about the session.
  */
@@ -368,27 +366,6 @@ export class SessionController {
       };
 
       return success(events(source, after, this.host.env.SSE_HEARTBEAT_MS));
-    });
-  }
-
-  /** Starts a summary, which waits for the run's current step; clients follow it in `Session.compaction`. */
-  compact(conversationId: string, { instructions }: CompactRequest): Promise<Result<null>> {
-    return this.useConversation(conversationId, (conversation) => {
-      const { store, inputs, transcript, runner } = this.host;
-
-      if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
-      if (inputs.compaction(conversation)) return failure('compaction_running');
-      if (!worthCompacting(transcript.context(conversation))) return failure('nothing_to_compact');
-
-      store.transaction(() => {
-        inputs.startCompaction(conversation, 'manual', instructions);
-        store.setAwake(true);
-      });
-
-      runner.wake();
-      this.publish();
-
-      return success(null);
     });
   }
 

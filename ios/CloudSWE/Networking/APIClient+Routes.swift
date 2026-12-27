@@ -55,10 +55,6 @@ nonisolated extension APIClient {
         try await send(Call(.post, Self.conversationPath(conversation, "cancel"), json: request))
     }
 
-    func compact(_ conversation: ConversationRef) async throws {
-        _ = try await answer(Call(.post, Self.conversationPath(conversation, "compact"), json: [String: String]()))
-    }
-
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt {
         try await send(Call(.post, Self.conversationPath(conversation, "rewind"), json: request))
     }

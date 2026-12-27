@@ -149,22 +149,6 @@ export const MIGRATIONS = [
   -- The deletion of an entry looks for the input that names it.
   CREATE INDEX inputs_entry ON inputs (placed_entry_id) WHERE placed_entry_id IS NOT NULL;
 
-  -- One asked for by hand has no input, so it needs a row of its own to survive a restart.
-  CREATE TABLE compactions (
-    id INTEGER PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
-    conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
-    reason TEXT NOT NULL CHECK (reason IN ('manual', 'threshold', 'overflow')),
-    instructions TEXT,
-    status TEXT NOT NULL CHECK (status IN ('running', 'done', 'cancelled', 'failed')),
-    retry_count INTEGER NOT NULL DEFAULT 0,
-    retry_at TEXT,
-    error_json TEXT,
-    created_at TEXT NOT NULL
-  ) STRICT;
-
-  CREATE UNIQUE INDEX compactions_running ON compactions (conversation_id) WHERE status = 'running';
-
   -- What a client asked of a session besides a message, each once. The highest seq of a kind in a conversation is its
   -- current one. An operation ID is new in both this table and inputs.
   CREATE TABLE operations (

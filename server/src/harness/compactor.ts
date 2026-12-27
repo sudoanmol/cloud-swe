@@ -56,8 +56,7 @@ const HEADINGS = ['## Goal', '## Next Steps'];
 const OVER_CHAT =
   'Stop here for now: the conversation above is about to be replaced by a summary of it. Do NOT go on with the work, do NOT answer anything in it and do NOT call a tool. ONLY output the structured summary.';
 
-const asked = (before: string, instructions: string | null) =>
-  `${before}\n\n${PROMPT}${instructions === null ? '' : `\n\nAdditional focus: ${instructions}`}`;
+const asked = (before: string) => `${before}\n\n${PROMPT}`;
 
 const textOf = (content: Message['content']) =>
   typeof content === 'string'
@@ -111,7 +110,7 @@ function fitted(earlier: readonly string[], parts: readonly string[], most: numb
  * They go in as plain text, so the model reads the conversation instead of going on with it. Thinking is left out: what
  * was said and done tells the story. So are the notices the model gets again.
  */
-export function summaryRequest(entries: readonly Entry[], instructions: string | null, most: number): Context {
+export function summaryRequest(entries: readonly Entry[], most: number): Context {
   const told = entries.filter((entry) => !isRepeatable(entry));
   const isEarlier = (entry: Entry) => entry.kind === 'compaction';
   const said = (some: readonly Entry[]) => modelMessages(some).flatMap(spoken);
@@ -122,7 +121,7 @@ export function summaryRequest(entries: readonly Entry[], instructions: string |
     messages: [
       {
         role: 'user',
-        content: asked(`<conversation>\n${conversation}\n</conversation>`, instructions),
+        content: asked(`<conversation>\n${conversation}\n</conversation>`),
         timestamp: Date.now(),
       },
     ],
@@ -133,16 +132,12 @@ export function summaryRequest(entries: readonly Entry[], instructions: string |
  * The same asked over the chat itself, as `sent` last had it: the provider reads that from its cache, for a tenth of the
  * price or less. Undefined when the chat no longer begins that way.
  */
-export function cachedSummaryRequest(
-  sent: Context,
-  entries: readonly Entry[],
-  instructions: string | null,
-): Context | undefined {
+export function cachedSummaryRequest(sent: Context, entries: readonly Entry[]): Context | undefined {
   const messages = modelMessages(entries);
 
   if (!isDeepStrictEqual(messages.slice(0, sent.messages.length), sent.messages)) return undefined;
 
-  return { ...sent, messages: [...messages, { role: 'user', content: asked(OVER_CHAT, instructions), timestamp: 0 }] };
+  return { ...sent, messages: [...messages, { role: 'user', content: asked(OVER_CHAT), timestamp: 0 }] };
 }
 
 /** Whether an answer is a whole summary in the format above, and not a chat that went on in words. */

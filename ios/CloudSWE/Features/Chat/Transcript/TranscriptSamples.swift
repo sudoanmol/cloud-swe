@@ -11,11 +11,11 @@ nonisolated enum TranscriptSamples {
 
     static func retrySession(
         run: RunState = .running("run-retry"), workspace: Workspace.State = .running, wait: Workspace.Wait? = nil,
-        compaction: CompactionState? = nil, pending: [PendingInput] = []
+        compacting: Bool = false, pending: [PendingInput] = []
     ) -> Session {
         Sample.session(
             id: "retry-proxy", title: "Retry Git proxy pushes", workspace: workspace, wait: wait, run: run,
-            compaction: compaction, pending: pending, repos: [retryRepo], updatedAt: Sample.now)
+            compacting: compacting, pending: pending, repos: [retryRepo], updatedAt: Sample.now)
     }
 
     /// A message steered into the retry run, waiting for the model.
@@ -101,12 +101,10 @@ nonisolated enum TranscriptSamples {
     static let bubblesRepo = Sample.repo(url: "https://github.com/sudoanmol/bubbles")
     static let darkStart = Sample.ago(hours: 2)
 
-    static func darkSession(
-        run: RunState = .completed("run-dark"), compactionFailure: CompactionFailure? = nil
-    ) -> Session {
+    static func darkSession(run: RunState = .completed("run-dark")) -> Session {
         Sample.session(
             id: "dark-mode", title: "Dark mode for the scoreboard", workspace: .stopped, run: run,
-            compactionFailure: compactionFailure, repos: [bubblesRepo], updatedAt: darkStart.addingTimeInterval(372))
+            repos: [bubblesRepo], updatedAt: darkStart.addingTimeInterval(372))
     }
 
     static let darkReply = """

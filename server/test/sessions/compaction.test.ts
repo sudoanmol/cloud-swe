@@ -3,8 +3,7 @@ import test from 'node:test';
 
 import type { Session } from '@cloud-swe/protocol';
 
-import { failureMessage } from '../../src/harness/failures.ts';
-import { atRest, lifecycleRig } from '../support/lifecycle-rig.ts';
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
 import { model, refusal, storedText, userMessage, waitFor } from '../support/rig.ts';
 
@@ -45,7 +44,6 @@ test(
     });
 
     const create = async () => (await rig.create()).id;
-    const compact = (id: string, body: { instructions?: string }) => rig.api(`${rig.conversation(id)}/compact`, body);
     const until = (id: string, done: (session: Session) => boolean) => waitFor(() => rig.session(id), done);
 
     const settled = (id: string) =>
@@ -75,17 +73,8 @@ test(
     let releaseSummary = () => {};
 
     try {
-      // (a) Threshold: a blocking compaction runs before the next request, refuses rewind while active, and carries the summary.
+      // (a) Threshold: a compaction runs before the next request, refuses rewind while active, and carries the summary.
       const threshold = await create();
-
-      // While the chat is too short for a summary to cut much, compacting by hand is refused and reaches no model.
-      await send(threshold, 'A short chat.');
-      assert.equal((await settled(threshold)).run.kind, 'completed');
-      const tooShort = await compact(threshold, {});
-      assert.deepEqual(await refusal(tooShort), { status: 409, code: 'nothing_to_compact' });
-      assert.equal((await rig.session(threshold)).compaction, null);
-      assert.equal(summaries, 0, 'a refused compaction never reaches the model');
-
       await fill(threshold, true);
       reset();
 
@@ -101,18 +90,9 @@ test(
       };
 
       await send(threshold, 'after the threshold');
-      const during = await until(threshold, (s) => s.compaction !== null);
-      assert.deepEqual(
-        {
-          reason: during.compaction?.reason,
-          blocking: during.compaction?.blocking,
-          attempt: during.compaction?.attempt,
-        },
-        { reason: 'threshold', blocking: true, attempt: 1 },
-      );
-
-      const snapshot = await rig.snapshot(threshold);
-      assert.equal(snapshot.session.compaction?.reason, 'threshold');
+      const during = await until(threshold, (s) => s.compacting);
+      assert.equal(during.run.kind, 'running');
+      assert.equal((await rig.snapshot(threshold)).session.compacting, true);
 
       // Rewind is refused while a compaction runs.
       const bulkTwo = userMessage((await rig.history(threshold)).entries, 'BULK-TWO');
@@ -123,8 +103,7 @@ test(
       releaseSummary();
       const done = await settled(threshold);
       assert.equal(done.run.kind, 'completed');
-      assert.equal(done.compaction, null);
-      assert.equal(done.compactionFailure, null);
+      assert.equal(done.compacting, false);
       assert.equal(summaries, 1);
       assert.equal(turns.length, 1, 'the turn is requested once, after the summary');
       assert.match(turns[0] ?? '', new RegExp(SUMMARY));
@@ -147,20 +126,14 @@ test(
         'no message carries the summary',
       );
 
-      // (e) A failing summary fails the run with a safe code and records the failure, without provider text.
+      // (e) A failing summary fails the run with a safe code, without provider text.
       await fill(threshold, true);
       reset();
       respond = (kind) => (kind === 'summary' ? providerError(401, 'authentication_error', rawDetail) : turn());
       await send(threshold, 'again after the threshold');
       const failed = await settled(threshold);
       assert.equal(failed.run.kind === 'failed' && failed.run.code, 'auth');
-      assert.deepEqual(failed.compactionFailure, {
-        reason: 'threshold',
-        code: 'auth',
-        message: failureMessage('auth'),
-      });
-
-      assert.equal(failed.compaction, null);
+      assert.equal(failed.compacting, false);
       assert.equal(turns.length, 0);
 
       // (b) Overflow with a cut compacts and retries once, then succeeds.
@@ -183,7 +156,6 @@ test(
       assert.equal(summaries, 1);
       assert.equal(turns.length, 2);
       assert.match(turns[1] ?? '', new RegExp(SUMMARY));
-      assert.equal(recovered.compactionFailure, null);
 
       // (c) Overflow with nothing to cut fails as a context overflow and never summarizes.
       const empty = await create();
@@ -203,7 +175,7 @@ test(
       assert.equal(summaries, 0);
       assert.equal(turns.length, 1);
 
-      // (d) A restart during a blocking compaction recovers, and a queued follow-up still runs.
+      // (d) A restart during a compaction recovers, and a queued follow-up still runs.
       const restart = await create();
       await fill(restart, true);
       reset();
@@ -212,7 +184,7 @@ test(
       respond = (kind) => (kind === 'summary' ? hung : turn());
 
       await send(restart, bulk('MARK-A'));
-      await until(restart, (s) => s.compaction !== null);
+      await until(restart, (s) => s.compacting);
       await send(restart, 'MARK-B', 'followUp');
       assert.equal((await rig.session(restart)).pending.length, 2);
 
@@ -224,30 +196,12 @@ test(
 
       const resumed = await settled(restart);
       assert.equal(resumed.run.kind, 'completed');
-      assert.equal(resumed.compaction, null);
-      assert.equal(resumed.compactionFailure, null);
+      assert.equal(resumed.compacting, false);
       assert.match(turns.join('\n'), /MARK-B/);
       assert.match(turns.at(-1) ?? '', new RegExp(SUMMARY));
 
-      // The client can compact by hand, with instructions.
-      summaries = 0;
-      const summaryBodies: string[] = [];
-      respond = (kind, body) => {
-        if (kind === 'summary') summaryBodies.push(body);
-
-        return normal(kind);
-      };
-
-      assert.equal((await compact(threshold, { instructions: '' })).status, 400);
-      assert.equal((await compact(threshold, { instructions: 'Keep MARK-MANUAL' })).status, 202);
-
-      await waitFor(() => summaries, Boolean);
-      assert.equal(summaries, 1, 'the manual compaction reached the model');
-      assert.match(summaryBodies.at(-1) ?? '', /Keep MARK-MANUAL/);
-
-      // The manual summary is now the conversation's newest record; the list row never previews the summary.
-      await until(threshold, (s) => s.compaction === null);
-      const row = await rig.row(threshold);
+      // The summary is not what the list shows of a chat.
+      const row = await rig.row(restart);
       assert.ok(row, 'the session is listed');
       assert.equal((row.preview ?? '').includes(SUMMARY), false, 'the list row never previews the summary');
 
@@ -271,42 +225,3 @@ test(
     }
   },
 );
-
-test('one manual summary runs at a time, and one cut off by a restart goes on with no request', async () => {
-  await using rig = await lifecycleRig({ KEEPALIVE_INTERVAL_SECONDS: '1' });
-  const held = Promise.withResolvers<Response>();
-  let summaries = 0;
-
-  rig.setAnswer((body) => {
-    if (!body.includes('structured context checkpoint summary')) return modelAnswer(model.id);
-    summaries++;
-
-    return summaries === 1 ? held.promise : summarized();
-  });
-
-  try {
-    const { id } = await rig.create();
-
-    for (const label of ['ONE', 'TWO', 'THREE']) {
-      await rig.run(id, bulk(label));
-    }
-
-    // Nothing but the summary makes the restarted server open the chat.
-    await atRest(rig, id);
-    const compact = () => rig.api(`${rig.conversation(id)}/compact`, {});
-    assert.equal((await compact()).status, 202);
-    await waitFor(() => summaries === 1, Boolean);
-    const again = await compact();
-    assert.deepEqual(await refusal(again), { status: 409, code: 'compaction_running' });
-
-    await rig.restart();
-    await waitFor(() => summaries === 2, Boolean);
-    await waitFor(
-      () => rig.snapshot(id),
-      ({ session, history }) =>
-        session.compaction === null && history.entries.some(({ kind }) => kind === 'compaction'),
-    );
-  } finally {
-    held.resolve(new Response('stopped', { status: 503 }));
-  }
-});
