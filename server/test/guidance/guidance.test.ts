@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -118,17 +118,22 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
       return { source: notice.source, text: String(modelMessage(entry)?.content) };
     });
 
+  const clone = () =>
+    void execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
+
   return {
     root,
     store,
     transcript,
     conversationId,
     used: () => used,
+    clone,
     learn: () => {
-      execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
+      clone();
 
       return learnRepo(store, sandbox, 'app');
     },
+    learnAgain: () => learnRepo(store, sandbox, 'app'),
     /** What the runner does before each request: adds the notices that are due. Gives the texts of all but the repository's. */
     due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
     /** The same, and gives the repository's. */
@@ -373,6 +378,7 @@ test('the other files of a skill are put in the sandbox, outside the repositorie
   }
 
   // Asked for before anyone looked at the repository.
+  rig.clone();
   const { text } = await rig.skill('local');
   assert.match(text, /folder="app\/\.agents\/skills\/local"/);
   assert.match(text, /How to local/);
@@ -411,8 +417,18 @@ test('a repository with far too many skills gets the first hundred listed', asyn
 
 test('a repository nobody could look at is looked at by the next tool, whatever it touches', async () => {
   await using rig = await guidanceRig({ 'app/AGENTS.md': 'Be brief.' });
+  rig.clone();
   await rig.runs('ls');
   await waitFor(rig.due, (told) => told.some((text) => text.includes('Be brief.')));
+});
+
+test('a look at a repository that fails leaves what is known of it', async () => {
+  await using rig = await guidanceRig({ 'app/lib/AGENTS.md': 'Be brief.' });
+  await rig.learn();
+  const known = rig.store.guidance();
+  await rename(join(rig.root, 'app/.git'), join(rig.root, 'away'));
+  await assert.rejects(rig.learnAgain());
+  assert.deepEqual(rig.store.guidance(), known);
 });
 
 test('a list that is too long keeps every name and says that it was cut', async () => {

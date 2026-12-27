@@ -5,6 +5,7 @@ import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';
 import { Guidance } from '../guidance/guidance.ts';
+import { learnAgain } from '../guidance/repo-files.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { Live } from '../harness/live.ts';
 import { Runner } from '../harness/runner.ts';
@@ -94,6 +95,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
         ...stillRunningDue(store, context),
       ];
     },
+    learnAgain: () => learnAgain(tools),
     keepImages: keepImages(attachments),
     trace,
     runEnded: () => {

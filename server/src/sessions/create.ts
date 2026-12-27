@@ -15,9 +15,11 @@ import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
 import { startInCopy } from '../git/handover.ts';
 import { subagentBranch } from '../git/repos.ts';
+import { guidanceOf, learnAgain } from '../guidance/repo-files.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { taskFrom } from '../harness/said.ts';
 import {
+  type RepoGuidance,
   SessionStore,
   type StoredRepo,
   type StoredRepos,
@@ -137,8 +139,8 @@ export function setUpSession(
   });
 }
 
-/** The sandbox of its own that a subagent got, and the commit its base repository is at there. */
-type Copied = { copy: WorkspaceEntry; commit: string };
+/** The sandbox of its own that a subagent got, the commit its base repository is at there, and what its checkouts say. */
+type Copied = { copy: WorkspaceEntry; commit: string; guidance: Record<string, RepoGuidance> };
 
 /** What was made for a new subagent. Nothing when it works in its parent's sandbox as it is. */
 type Ground = { worktree?: Worktree; copied?: Copied };
@@ -199,6 +201,7 @@ async function copyFor(
   const others = cloned.flatMap((repo) => (repo.path === path ? [] : [repo.path]));
   const branch = subagentBranch(title, ids.sessionId);
   let commit: string | undefined;
+  let guidance: Record<string, RepoGuidance> = {};
   let why = 'a copy of yours could not be made';
 
   // It must be awake to be copied.
@@ -210,11 +213,12 @@ async function copyFor(
         if (error instanceof Error) why = error.message;
         throw error;
       });
+      guidance = await guidanceOf(sandbox, [path, ...others]);
     },
     signal,
   });
 
-  if (typeof copy !== 'string' && commit) return { copy, commit };
+  if (typeof copy !== 'string' && commit) return { copy, commit, guidance };
   signal.throwIfAborted();
 
   if (copy === 'unknown')
@@ -278,9 +282,10 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
   const repos = copied ? copiedRepos(above, title, copied) : initialRepos(undefined);
   setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, { title, repos, worktree });
 
-  if (copy) {
-    for (const [path, known] of Object.entries(above.guidance())) store.saveGuidance(path, known);
-    adoptWorkspace(db, copy);
+  if (copied) {
+    for (const [path, known] of Object.entries({ ...above.guidance(), ...copied.guidance }))
+      store.saveGuidance(path, known);
+    adoptWorkspace(db, copied.copy);
   }
 
   adopt(db, id, parent, copy ? WORKER : SUBAGENT);
@@ -362,6 +367,8 @@ export async function createSubagent(
       why = error.message;
     }
   }
+
+  await learnAgain({ store: above, workspaces: services.workspaces });
 
   if (!task.hasOwnSandbox && !task.hasWorktree) return begin(services, above, task, {}, prepare);
   const beside = { ...task, hasOwnSandbox: false, hasWorktree: true };

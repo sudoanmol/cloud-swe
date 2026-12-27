@@ -50,6 +50,8 @@ export type RunnerHost = {
   systemPrompt: string;
   /** What the model should know before its next answer and isn't told yet, given what it has. */
   notices: (conversation: number, context: readonly Entry[]) => Notice[];
+  /** Reads again what the checkouts tell the agent, if that can be had soon. */
+  learnAgain: () => Promise<void>;
   /** Moves the images in a result out of it, leaving a reference to each. */
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   trace: SessionTrace;
@@ -619,7 +621,7 @@ export class Runner {
     model: Model<Api>,
     shortening: Shortening,
   ): Effect.Effect<void> {
-    const { inputs, transcript, models, store, live, changed } = this.#host;
+    const { inputs, transcript, models, store, live, learnAgain, changed } = this.#host;
     const { entries, cut, reason } = shortening;
     const firstKept = entries[cut]?.id;
 
@@ -654,9 +656,13 @@ export class Runner {
 
     live.isSummarizing = true;
     changed();
-    const answer = Clock.currentTimeMillis.pipe(Effect.flatMap(ask));
+    const answer = Clock.currentTimeMillis.pipe(
+      Effect.flatMap(ask),
+      // The request after the summary tells the agent all of it anew.
+      Effect.zip(Effect.promise(learnAgain), { concurrent: true }),
+    );
 
-    return Effect.zipWith(answer, Clock.currentTimeMillis, (message, now) => {
+    return Effect.zipWith(answer, Clock.currentTimeMillis, ([message], now) => {
       const summary = summaryOf(message);
       live.isSummarizing = false;
 

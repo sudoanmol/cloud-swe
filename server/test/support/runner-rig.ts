@@ -76,6 +76,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
         tools: () => tools,
         systemPrompt: 'Be brief.',
         notices: () => [],
+        learnAgain: () => Promise.resolve(),
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),
         runEnded: () => {},

@@ -130,6 +130,8 @@ The system prompt is the same all through a chat, so the model's cache holds. Wh
 
 What the agent has already is read from the transcript, so after a summary or a rewind it is given again what it lost.
 
+The repositories are read again while a summary is made and before a subagent starts, because a pull, an edit or another branch may have changed their `AGENTS.md` and skills (`learnAgain` in `guidance/repo-files.ts`). This never wakes a sandbox and takes 5 seconds at most; then what is known stands. A subagent with a sandbox of its own gets what its copy says.
+
 ## Messages
 
 - A steer joins the run at its next step. A follow-up starts a run of its own after the last one ends, one at a time.
