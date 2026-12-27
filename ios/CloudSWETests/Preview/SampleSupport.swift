@@ -36,9 +36,9 @@ func serviceError(_ body: () async throws -> Void) async -> ServiceError? {
 enum Board {
     static let chats = [
         "Retry Git proxy pushes on 429", "Fix the flaky keep-alive test", "Dark mode for the scoreboard",
-        "Bump Pi and rerun codemode tests", "Try E2B desktop sandboxes", "Audit the sandbox_not_ready path",
+        "Bump Pi and rerun codemode tests", "Try the desktop in a sandbox", "Audit the sandbox_not_ready path",
     ]
     static let archived = [
-        "Move sign-in to PKCE", "Trim the Docker test image", "Rename the scoreboard tabs", "Spike E2B snapshot restore",
+        "Move sign-in to PKCE", "Trim the Docker test image", "Rename the scoreboard tabs", "Spike sandbox snapshots",
     ]
 }

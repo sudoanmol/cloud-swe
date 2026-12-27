@@ -126,6 +126,9 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 	dialing, cancel := context.WithTimeout(t.ctx, limit)
 	defer cancel()
 	conn, err := s.proxy.connect(dialing, "tcp4", t.address)
+	if errors.Is(err, errRefused) {
+		return false, errRefused
+	}
 	if err != nil {
 		return false, errNoAnswer
 	}

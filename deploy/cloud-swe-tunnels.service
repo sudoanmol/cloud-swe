@@ -41,7 +41,8 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RemoveIPC=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# Netlink is how it learns this server's own addresses, which no sandbox may be connected to.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # Sandboxes and the hosts with a key are on the public internet. A sandbox's requests must reach nothing else.
 IPAddressDeny=10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10
 IPAddressAllow=100.100.100.100 fd7a:115c:a1e0::53
