@@ -58,6 +58,7 @@
   Asking for the last request again, to keep its prompt cache while a command runs, changes no input.
   Neither does logging a run's start and end, nor a call that waits for the edits asked for before it: one that is
   stopped meanwhile never begins. The answer to a question takes the chat out of the archive in the write that saves it.
+  A stop by the chat's parent is left out: it withdraws nothing of the person's, and the end of the run starts what waits.
 *)
 EXTENDS Naturals, FiniteSets
 

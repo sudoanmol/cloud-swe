@@ -8,7 +8,7 @@ import {
   setNetworkSecret,
   setVariable,
 } from '../../src/environments/environments.ts';
-import { otherAccountNote, resyncSandbox, syncSandbox } from '../../src/environments/sync.ts';
+import { forgetEnvFile, otherAccountNote, pushKeys, resyncSandbox, syncSandbox } from '../../src/environments/sync.ts';
 import { openSandbox } from '../../src/sandboxes/index.ts';
 import type { HostHeaders } from '../../src/sandboxes/provider.ts';
 import { baseRepo, storedSession } from '../support/fakes.ts';
@@ -30,6 +30,10 @@ type World = {
   paused: boolean;
   failing: boolean;
   fileFails: boolean;
+  /** What it is sent arrives, but its answer doesn't. */
+  unheard: boolean;
+  /** Its headers are gone, until it is sent some. */
+  lost: boolean;
   /** What asking GitHub waits for. */
   github: Promise<void>;
 };
@@ -60,12 +64,24 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
 
   putEnvironment(store.db, 'dev');
   edit('first');
+  store.db.sql.query('INSERT INTO workspaces (id, record) VALUES (?, ?)').run(
+    workspace.id,
+    JSON.stringify({
+      ...workspace,
+      provider: 'docker',
+      sandboxId: 'test',
+      state: 'running',
+      lastActiveAt: new Date().toISOString(),
+    }),
+  );
 
   const world: World = {
     installed: ['octo'],
     paused: false,
     failing: false,
     fileFails: false,
+    unheard: false,
+    lost: false,
     github: Promise.resolve(),
   };
 
@@ -74,7 +90,7 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
   const warnings: string[] = [];
   let minted = 0;
   let calls = 0;
-  let token: { account: string; token: string; expiresAt: number } | undefined;
+  const tokens = new Map<string, { account: string; token: string; expiresAt: number }>();
 
   const credentials = {
     githubAccess: async (owner: string | null) => {
@@ -86,8 +102,11 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
       if (!account) return null;
 
       // As the Credentials cache does, one token serves until 15 minutes before it expires.
-      if (token?.account !== account || token.expiresAt - Date.now() <= HOUR / 4)
-        token = { account, token: `token-${++minted}`, expiresAt: Date.now() + HOUR };
+      const known = tokens.get(account);
+
+      if (known && known.expiresAt - Date.now() > HOUR / 4) return known;
+      const token = { account, token: `token-${++minted}`, expiresAt: Date.now() + HOUR };
+      tokens.set(account, token);
 
       return token;
     },
@@ -122,6 +141,8 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
     if (path.endsWith('/headers')) {
       if (world.failing) return new Response('down', { status: 503 });
       headers.push(body.headers);
+      world.lost = false;
+      if (world.unheard) return new Response('from a proxy', { status: 502 });
 
       return Response.json({ written: true });
     }
@@ -133,6 +154,7 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
       return Response.json({ written: true });
     }
 
+    if (path.endsWith('/exec') && world.unheard) return new Response('from a proxy', { status: 502 });
     if (path.endsWith('/exec')) return Response.json({ exitCode: world.failing ? 1 : 0, stdout: '' });
 
     return Response.json({ name: '.', path: ROOT, kind: 'directory', size: 0, mtimeMs: 0 });
@@ -149,9 +171,17 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
     wait: (ms: number) => t.mock.timers.tick(ms),
     // SAFETY: the sync uses only the host members above.
     sync: (id: string = workspace.id) =>
-      syncSandbox(host as never, { ...sandbox, id }, ({ code }) => void warnings.push(code ?? '')),
+      syncSandbox(
+        host as never,
+        { ...sandbox, id, hasHeaders: () => !world.lost },
+        ({ code }) => void warnings.push(code ?? ''),
+      ),
     // SAFETY: as for sync.
     resync: () => resyncSandbox(host as never),
+    // SAFETY: as for sync.
+    push: () => pushKeys(host as never),
+    /** As before each start of the sandbox. */
+    starts: () => forgetEnvFile(store),
     note: (url: string) => otherAccountNote(store, url),
   };
 }
@@ -267,6 +297,109 @@ test('a sync that fails halfway ends before the next starts, so an older key nev
   await Promise.all([first, second]);
   await turns(50);
   assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], { Authorization: 'Bearer new' });
+});
+
+for (const how of ['sync', 'push'] as const)
+  test(`a change that arrived unheard by a ${how} is undone when it is taken back`, async (t) => {
+    const rig = syncRig(t);
+    rig.deleteSecret();
+    await rig.sync();
+    const [before] = rig.files;
+    rig.edit('second');
+    rig.world.unheard = true;
+    await rig[how]();
+    assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], SECRET_HEADERS['api.example.test'], 'it arrived');
+    rig.world.unheard = false;
+    // All is as it was before the change, and as it was last heard of.
+    rig.edit('first');
+    rig.deleteSecret();
+    await rig[how]();
+    assert.equal(rig.headers.at(-1)?.['api.example.test'], undefined);
+    if (how === 'sync') assert.equal(rig.files.at(-1), before);
+    if (how === 'sync') assert.equal(rig.files.length, 3);
+  });
+
+test('a key that was added during a sync and deleted right after it is not left in force', async (t) => {
+  const rig = syncRig(t);
+  rig.deleteSecret();
+  await rig.sync();
+  const github = Promise.withResolvers<void>();
+  // The GitHub token is due, and nothing else.
+  rig.wait(HOUR * 0.76);
+  rig.world.github = github.promise;
+  const synced = rig.sync();
+  await turns(50);
+  rig.edit('first');
+  github.resolve();
+  await synced;
+  rig.deleteSecret();
+  await rig.sync();
+  assert.equal(rig.headers.at(-1)?.['api.example.test'], undefined);
+});
+
+test('a push to a sandbox that is replaced meanwhile says nothing of the new one', async (t) => {
+  const rig = syncRig(t);
+  await rig.sync();
+  const github = Promise.withResolvers<void>();
+  rig.deleteSecret();
+  rig.world.github = github.promise;
+  const pushed = rig.push();
+  await turns(50);
+  rig.world.github = Promise.resolve();
+  rig.edit('first');
+  const replacement = crypto.randomUUID();
+  await rig.sync(replacement);
+  assert.deepEqual(rig.headers.at(-1)?.['api.example.test'], SECRET_HEADERS['api.example.test']);
+  github.resolve();
+  await pushed;
+  const sent = rig.headers.length;
+  rig.deleteSecret();
+  await rig.sync(replacement);
+  assert.equal(rig.headers.length, sent + 1);
+  assert.equal(rig.headers.at(-1)?.['api.example.test'], undefined);
+});
+
+test("another account's token that arrived unheard is replaced when the first account is back", async (t) => {
+  const rig = syncRig(t, { base: 'company' });
+  await rig.sync();
+  rig.world.installed = ['octo', 'company'];
+  rig.wait(61_000);
+  rig.world.unheard = true;
+  await rig.sync();
+  assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-2'), 'it arrived');
+  rig.world.unheard = false;
+  rig.world.installed = ['octo'];
+  await rig.sync();
+  assert.deepEqual(rig.headers.at(-1)?.['github.com'], basic('token-1'));
+});
+
+test('lost headers are sent again once', async (t) => {
+  const rig = syncRig(t);
+  await rig.sync();
+  rig.world.lost = true;
+  await rig.sync();
+  assert.deepEqual(rig.headers[1], rig.headers[0]);
+  const quiet = rig.calls();
+  await rig.sync();
+  assert.equal(rig.calls(), quiet);
+});
+
+test('a command gets its variables again when its sandbox is started during its sync', async (t) => {
+  const rig = syncRig(t);
+  await rig.sync();
+  const github = Promise.withResolvers<void>();
+  // The GitHub token is due, and nothing else.
+  rig.wait(HOUR * 0.76);
+  rig.world.github = github.promise;
+  const synced = rig.sync();
+  await turns(50);
+  rig.starts();
+  github.resolve();
+  await synced;
+  assert.equal(rig.files.length, 2);
+  const quiet = rig.calls();
+  await rig.sync();
+  assert.equal(rig.calls(), quiet);
 });
 
 test("a GitHub token of the user's own is left alone on the API", async (t) => {

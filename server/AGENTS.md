@@ -54,6 +54,15 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **Give a spawned command an end of its own.** The `timeout` of `spawnSync` ends only the shell it started.
 - **A refusal by `Content-Length`** is tested with the headers and no body, or the client fails with `EPIPE` on some runs.
 
+### Random test
+
+`bun run random` (`server/test/random/`) runs the server's own code on a made-up clock, against a scripted model and sandboxes in memory. A person, the sandboxes, the models and the server's process do random things in a random order: messages, stops, crashes at the nth write, lost answers, lost sandboxes, missing keys. After each step, and once all is quiet, it checks what must always hold: no message or answer is lost, no command runs twice, no chat hangs. It says nothing of variables, keys and a sandbox's set-up: its sandboxes take them and don't look. CI runs it for a minute, with new steps each time. `MINUTES=30 bun run random` looks for longer.
+
+- **A failure is a bug in the server or in the test, never a flake.** It prints the shortest steps it found, all that happened in them, and a number. `RUN=<number> bun run random` plays the same again, as long as neither the server nor the test has changed.
+- **A bug it finds** is fixed with a small test of its own.
+- **Something new that can happen in a chat** gets a step in `steps.ts`, and what must hold of it a check in `world.ts`.
+- **After you change its steps or checks,** put an old bug back and see that it is found within a few minutes: a test that finds nothing looks the same as one that can't.
+
 ### Test flags
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
@@ -83,7 +92,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds eight TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once), `Sandboxes` (a chat has one sandbox, set up before it is used, and none is left over), `Variables` (a command gets its variables, and a deleted key is gone) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.

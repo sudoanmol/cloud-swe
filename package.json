@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "bun run --cwd server dev",
     "test": "bun scripts/test.mjs",
+    "random": "bun run --cwd server random",
     "test:inside": "bun test && bun run --cwd server test",
     "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck && bun check --project scripts",
     "fmt": "bun fmt",

@@ -171,9 +171,11 @@ export class Workspaces {
     if (!this.isMade(readWorkspace(this.db, creation.workspaceId))) void this.provisioner.make(creation);
   }
 
-  /** Whether the sandbox is there and set up. */
+  /** Whether nothing is left to do for the sandbox to be there and set up. One that is gone gets no set-up any more. */
   private isMade(entry: WorkspaceEntry | undefined): entry is WorkspaceEntry {
-    return entry !== undefined && !this.provisioner.isMaking(entry.id) && !heldProvisioning(this.db, entry.id);
+    if (!entry || this.provisioner.isMaking(entry.id)) return false;
+
+    return isGone(entry) || !heldProvisioning(this.db, entry.id);
   }
 
   /**

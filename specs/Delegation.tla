@@ -59,7 +59,8 @@
   can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then.
   Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
   for the report. While a chat is archived nothing is delivered to it, which is a delivery that comes late. A subagent's
-  commits wait in line for P's sandbox, which is no step either.
+  commits wait in line for P's sandbox, which is no step either. What the person wrote to a subagent outlives a stop by
+  its parent and starts a run of its own, which owes no report.
 *)
 EXTENDS Naturals, Sequences, FiniteSets
 

@@ -1007,8 +1007,13 @@ test('a look at a new sandbox that fails is made again, and its repository is st
   assert.equal(clones(), 1);
 });
 
-for (const state of ['asleep', 'deleted'])
-  test(`a set-up that a stop of the server cut short goes on when the sandbox is ${state} since`, async () => {
+for (const { state, days } of [
+  { state: 'asleep', days: 0 },
+  { state: 'asleep', days: 2 },
+  { state: 'deleted', days: 0 },
+  { state: 'deleted', days: 2 },
+])
+  test(`a set-up that a stop of the server cut short goes on ${days} days later when the sandbox is ${state} since`, async () => {
     await using server = await ownServer();
     const { rig, vm } = server;
     await rig.api('/v1/environments/dev', {}, 'PUT');
@@ -1018,7 +1023,9 @@ for (const state of ['asleep', 'deleted'])
     vm.boot();
     await rig.run(id, 'go', rig.bash('echo $STAGE'));
     // As it stands before the set-up is done.
-    holdProvisioning(rig.services().db, workspace.id, 'vm');
+    const { db } = rig.services();
+    holdProvisioning(db, workspace.id, 'vm');
+    db.sql.query('UPDATE provisioning SET since = since - ?').run(days * 24 * 3_600_000);
     await rig.restart(async () => {
       rig.setIntercept(vm.intercept);
       if (state === 'deleted') vm.boxes.delete(workspace.id);
@@ -1027,6 +1034,8 @@ for (const state of ['asleep', 'deleted'])
       await sandboxRun(workspace.id, 'rm -rf .cloud-swe');
     });
 
+    // Whoever opens the chat sees it first.
+    await rig.session(id);
     await rig.run(id, 'go', rig.bash('echo $STAGE'));
     assert.equal(rig.lastOutput(), 'now\n');
     assert.equal((await rig.session(id)).workspace.id === workspace.id, state === 'asleep');

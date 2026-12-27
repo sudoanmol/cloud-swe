@@ -38,12 +38,14 @@ export function cancellationScope(host: RunHost, conversation: number, runId: st
 /**
  * Saves a cancellation, or finds the one the operation ID names, as one write. The messages waiting end with it, and with
  * a run its subagents and the commands it is to be woken for, or they would start it again. A new one is for the session's active conversation; a repeat
- * is the same only in the one it was first sent to.
+ * is the same only in the one it was first sent to. One by the `parent` leaves what the person wrote: nobody would give
+ * it back to them, so the agent goes on with it.
  */
 export function admitCancellation(
   host: Dismissing,
   conversation: number,
   request: CancelRunRequest,
+  by: 'person' | 'parent' = 'person',
 ): Result<CancelOperation> {
   const { store, inputs, transcript } = host;
 
@@ -61,7 +63,9 @@ export function admitCancellation(
 
     if (store.operationKind(operationId) || inputs.find(operationId)) return failure('operation_conflict');
     if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
-    const scope = cancellationScope(host, conversation, runId);
+    const scope = cancellationScope(host, conversation, runId)?.filter(
+      (input) => by === 'person' || input.status !== 'queued' || !isPersons(input),
+    );
 
     if (!scope) return failure('run_not_active');
     const queued = scope.filter(({ status }) => status === 'queued');

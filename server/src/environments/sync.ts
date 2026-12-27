@@ -21,8 +21,8 @@ type Warn = (diagnostic: Diagnostic) => void;
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 
-// In place of the env file's hash since the sandbox was last started: its files may be older than that. Never the same
-// twice, so a sync that was under way meanwhile sees it.
+// In place of a hash when nobody can say what is there: a call was sent to change it and didn't succeed, or the sandbox was
+// started since, whose files may be older. Never the same twice, so a sync that was under way meanwhile sees it.
 const NotKnown = z.templateLiteral(['not known ', z.uuid()]);
 const notKnown = (): z.infer<typeof NotKnown> => `not known ${crypto.randomUUID()}`;
 
@@ -31,7 +31,7 @@ const notKnown = (): z.infer<typeof NotKnown> => `not known ${crypto.randomUUID(
 const SandboxSync = z.strictObject({
   workspaceId: z.uuid(),
   envFile: z.union([Hash, NotKnown]),
-  secrets: Hash,
+  secrets: z.union([Hash, NotKnown]),
   github: z
     .strictObject({
       baseOwner: z.string().nullable(),
@@ -74,10 +74,19 @@ const readSync = (store: SessionStore): SandboxSync | undefined =>
 export const forgetEnvFile = (store: SessionStore) =>
   store.saveSandboxSync(JSON.stringify({ ...readSync(store), envFile: notKnown() }));
 
-/** Saves what a sync that began with `before` applied. If the sandbox was started meanwhile, its env file isn't known. */
-function saveSync(store: SessionStore, before: string | null, next: SandboxSync) {
-  const isStale = store.sandboxSync() !== before;
-  store.saveSandboxSync(encode(SandboxSync, isStale ? { ...next, envFile: notKnown() } : next));
+const saveSync = (store: SessionStore, sync: SandboxSync) => store.saveSandboxSync(encode(SandboxSync, sync));
+
+/**
+ * Before the calls that change these. One that fails may have done its work, and what is wanted may then become again what
+ * it was before, which would look as if nothing were left to do.
+ */
+function forget(store: SessionStore, known: SandboxSync | undefined, parts: { envFile?: boolean; secrets?: boolean }) {
+  if (!known || !(parts.envFile || parts.secrets)) return;
+  saveSync(store, {
+    ...known,
+    ...(parts.envFile && { envFile: notKnown() }),
+    ...(parts.secrets && { secrets: notKnown() }),
+  });
 }
 
 /** Where `gh` and other programs use GitHub's API: `uploads` takes the files of a release. */
@@ -137,38 +146,33 @@ async function askGitHub(
 const sameToken = (a: GitHubState, b: GitHubState | undefined) =>
   a.account === b?.account && a.expiresAt === b.expiresAt;
 
-const withSecrets = (
-  { store }: KeysHost,
-  environment: string | null,
-  github: HostHeaders | undefined,
-): HostHeaders => ({
-  ...github,
-  ...(environment ? networkHeaders(store.db, environment) : {}),
-});
+/** Whether to ask GitHub for a token, though nothing else changed. */
+const isDue = ({ store }: KeysHost, github: GitHubState | undefined) =>
+  github?.baseOwner !== ownerOf(store.repos().baseUrl ?? '') || Date.now() >= github.askAgainAt;
 
 /** The headers' part of a sync, when a secret changed or the GitHub token is due. Returns whose token they now carry. */
 async function syncHeaders(
   host: KeysHost,
   sandbox: Sandbox,
-  { environment, ownToken, secretsChanged }: { environment: string | null; ownToken: boolean; secretsChanged: boolean },
+  { keys, ownToken, secretsChanged }: { keys: HostHeaders; ownToken: boolean; secretsChanged: boolean },
   github: GitHubState | undefined,
   warn: Warn | undefined,
 ): Promise<GitHubState | undefined> {
-  const baseOwner = ownerOf(host.store.repos().baseUrl ?? '');
-  const due = github?.baseOwner !== baseOwner || Date.now() >= github.askAgainAt;
+  if (!secretsChanged && !isDue(host, github)) return github;
 
-  if (!secretsChanged && !due) return github;
-
-  const asked = await askGitHub(host, baseOwner, ownToken, warn);
+  const asked = await askGitHub(host, ownerOf(host.store.repos().baseUrl ?? ''), ownToken, warn);
 
   if (!secretsChanged && (!asked || sameToken(asked.github, github))) return asked?.github ?? github;
   // Without GitHub's answer the network secrets still go in, and the next command asks it again.
-  await sandbox.setHeaders(withSecrets(host, environment, asked?.headers));
+  await sandbox.setHeaders({ ...asked?.headers, ...keys });
 
   return asked?.github;
 }
 
-/** What the sandbox is to have now: its env file's content, and a hash of what the headers with keys come from. */
+/**
+ * What the sandbox is to have now: its env file's content, the headers with keys, and a hash of what those come from. All
+ * of one moment: a hash that is older than the keys it stands for would hide that one of them was deleted since.
+ */
 function wanted({ store }: Pick<ToolHost, 'store'>) {
   const { environment } = store.requireSession();
 
@@ -185,34 +189,46 @@ function wanted({ store }: Pick<ToolHost, 'store'>) {
   const values = { ...(!ownToken && { GH_TOKEN: GITHUB_PLACEHOLDER }), ...variables, ...placeholders };
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
 
-  return { environment, ownToken, content, secrets: sha256(JSON.stringify({ revision, ownToken })) };
+  return {
+    ownToken,
+    content,
+    keys: environment ? networkHeaders(store.db, environment) : {},
+    secrets: sha256(JSON.stringify({ revision, ownToken })),
+  };
 }
 
 /** All headers that the chat's sandbox is to have now. */
 export async function wantedHeaders(host: KeysHost): Promise<HostHeaders> {
-  const { environment, ownToken } = wanted(host);
+  const { ownToken } = wanted(host);
   const asked = await askGitHub(host, ownerOf(host.store.repos().baseUrl ?? ''), ownToken, undefined);
 
-  return withSecrets(host, environment, asked?.headers);
+  // Nothing is noted of these, so they can be the newest.
+  return { ...asked?.headers, ...wanted(host).keys };
 }
 
 /** Whether the headers of a sandbox are gone, and only this server can bring them back. */
 const lostHeaders = (sandbox: Sandbox) => sandbox.hasHeaders?.() === false;
 
+/** What it applied, or undefined when the sandbox was started meanwhile: its files may be older again. */
 async function apply(
   host: ToolHost,
   sandbox: Sandbox,
   known: SandboxSync | undefined,
   warn: Warn | undefined,
-): Promise<SandboxSync> {
-  const { environment, ownToken, content, secrets } = wanted(host);
+): Promise<SandboxSync | undefined> {
+  const { keys, ownToken, content, secrets } = wanted(host);
   const envFile = sha256(content);
   // Lost headers are set again, as if all of them were new.
   const secretsChanged = secrets !== known?.secrets || lostHeaders(sandbox);
-  const change = { environment, ownToken, secretsChanged };
+  const change = { keys, ownToken, secretsChanged };
 
   // Before the headers are on their way: nothing would catch their failure while this waits.
   const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
+  forget(host.store, known, {
+    envFile: path !== undefined,
+    secrets: secretsChanged || isDue(host, known?.github),
+  });
+  const before = host.store.sandboxSync();
   const headers = syncHeaders(host, sandbox, change, known?.github, warn);
   const file = path === undefined ? Promise.resolve() : writeEnvFile(sandbox, path, content, known === undefined);
 
@@ -220,18 +236,20 @@ async function apply(
   await Promise.allSettled([headers, file]);
   await file;
 
-  return { workspaceId: sandbox.id, envFile, secrets, github: await headers };
+  const github = await headers;
+
+  return host.store.sandboxSync() === before ? { workspaceId: sandbox.id, envFile, secrets, github } : undefined;
 }
 
-async function syncOnce(host: ToolHost, sandbox: Sandbox, warn: Warn | undefined) {
-  const before = host.store.sandboxSync();
+async function syncOnce(host: ToolHost, sandbox: Sandbox, warn: Warn | undefined): Promise<string | undefined> {
   const stored = readSync(host.store);
   let applied = stored?.workspaceId === sandbox.id ? stored : undefined;
 
   try {
     const next = await apply(host, sandbox, applied, warn);
 
-    if (JSON.stringify(next) !== JSON.stringify(applied)) saveSync(host.store, before, next);
+    if (!next) return await syncOnce(host, sandbox, warn);
+    if (JSON.stringify(next) !== JSON.stringify(readSync(host.store))) saveSync(host.store, next);
     applied = next;
   } catch {
     // Normal work never waits on this: the command runs anyway, and the next fresh command tries again.
@@ -275,18 +293,20 @@ export async function resyncSandbox(host: ToolHost): Promise<void> {
 
 /** Gives the sandbox the keys that changed since, and nothing else: the next command brings the env file. */
 async function pushOnce(host: KeysHost, sandbox: Sandbox) {
-  const before = host.store.sandboxSync();
   const applied = readSync(host.store);
-  const { environment, ownToken, secrets } = wanted(host);
+  const { keys, ownToken, secrets } = wanted(host);
 
   const known = applied?.workspaceId === sandbox.id ? applied : undefined;
 
   if (known?.secrets === secrets && !lostHeaders(sandbox)) return;
-  const change = { environment, ownToken, secretsChanged: true };
+  const change = { keys, ownToken, secretsChanged: true };
+  forget(host.store, known, { secrets: true });
   const github = await syncHeaders(host, sandbox, change, known?.github, undefined);
 
   // Without a sync before, the headers may be there although its env file failed. The next command still has all to do.
-  if (known) saveSync(host.store, before, { ...known, secrets, github });
+  // Read again: the sandbox may have been started meanwhile, which says nothing of its headers, or replaced.
+  const now = readSync(host.store);
+  if (now?.workspaceId === sandbox.id) saveSync(host.store, { ...now, secrets, github });
 }
 
 /**

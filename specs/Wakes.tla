@@ -60,6 +60,7 @@
 
   Last confirmed against the code on 2026-12-26. Where a sandbox keeps the records of its commands, and
   how a subagent's sandbox is made, change no step. An archived chat takes its message in once it is out of the archive.
+  A stop by the chat's parent takes back all that is here, as one by the person does, and leaves only what they wrote.
 *)
 EXTENDS Naturals
 

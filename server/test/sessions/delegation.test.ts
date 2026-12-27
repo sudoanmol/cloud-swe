@@ -182,6 +182,19 @@ test('stopping a chat stops its subagents, and nothing of theirs starts it again
   assert.deepEqual(rig.deliveries(), ['task dropped']);
 });
 
+test('what the person has waiting in a subagent stays when its chat is stopped, and the subagent goes on with it', async () => {
+  await using rig = await delegating();
+  const { id, child, asked } = rig;
+  const { runId } = await rig.waiting();
+  await rig.accepted(await rig.submit(child, { text: 'And the question?', mode: 'followUp' }));
+  await rig.cancelled(await rig.cancel(id, runId));
+  rig.letGo();
+  assert.match(await waitFor(() => asked.child[1]), /And the question\?/);
+  assert.equal((await rig.settled(child)).run.kind, 'completed');
+  await quiet(rig, id);
+  assert.equal(await rig.reports(), 0, 'its parent hears no more of it');
+});
+
 test('a report that is written when its chat is stopped does not start the chat again', async () => {
   await using rig = await delegating({ wait: true });
   const { id, child, asked } = rig;
