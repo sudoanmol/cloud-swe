@@ -56,8 +56,8 @@ async function explain(number: number, all: Step[], whole: { error: string; log:
 }
 
 test('whatever happens in whatever order, nothing is lost and nothing is done twice', async () => {
-  // What is imported at the first use takes real time, which must not be in a run.
-  await play(0, [{ kind: 'say', chat: 0, mode: 'reject', turns: [] }]);
+  // What is imported at the first use of each provider takes real time, which must not be in a run.
+  for (const number of [0, 1, 2]) await play(number, [{ kind: 'say', chat: 0, mode: 'reject', turns: [] }]);
   const start = realNow();
   let number = first;
 

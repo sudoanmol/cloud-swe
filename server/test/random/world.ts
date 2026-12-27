@@ -5,8 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { Asked } from '../support/providers.ts';
 import type { Call } from '../support/rig.ts';
-import { call, headers, model } from '../support/rig.ts';
+import { call, headers } from '../support/rig.ts';
 import { Boxes, HOST_URL, workText } from './boxes.ts';
 import { ignoreCommits, onCommit } from './commits.ts';
 import type { Scripted, Step, Turn } from './steps.ts';
@@ -16,8 +17,7 @@ import { Time } from './time.ts';
 const { newProcess } = await import('./process.ts');
 const { settings, signIn } = await import('../support/server.ts');
 const { answering } = await import('../support/providers.ts');
-const { titledMessage } = await import('../support/model-answer.ts');
-const { breaksAt } = await import('../support/prompt-cache.ts');
+const { breaksAt, LABS } = await import('../support/prompt-cache.ts');
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -37,14 +37,14 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Much shorter than a sandbox that nobody uses is kept, so what is gone by then went with its chat. */
 const RETENTION_DAYS = 5;
-const KEY = 'fake-key';
-const CACHE_MS = 5 * 60_000;
 
 /** What the server logs as an error only when it is wrong itself. The others can come of a sandbox that doesn't answer. */
 const ITS_OWN_FAULT = /^(A run failed|A broken run could not be ended|Unhandled request error|Session .*|Images .*)$/;
 
 /** More than a summary leaves as it is, so all before it goes. */
 const MUCH = ' much'.repeat(18_000);
+/** As many tokens as no chat has room for. */
+const FULL = 390_000;
 const real = { fetch: globalThis.fetch, uuid: crypto.randomUUID.bind(crypto), random: Math.random };
 
 /** The same numbers in the same order for the same seed (mulberry32). */
@@ -84,15 +84,18 @@ export class World {
   readonly #archived = new Map<string, 'asked' | 'done'>();
   #given: Given[] = [];
   readonly #open = new Set<Ask>();
-  readonly #last = new Map<string, { body: string; at: number; beginning: string }>();
+  readonly #last = new Map<string, { asked: Asked; at: number; beginning: string }>();
   readonly #folder = mkdtempSync(join(tmpdir(), 'cloud-swe-random-'));
   #folders = 0;
   readonly #console = console.error;
   readonly #random: () => number;
-  readonly #models = answering((body) => this.#answer(body));
+  /** Whose models the chats run at. */
+  readonly #lab: (typeof LABS)[keyof typeof LABS];
+  readonly #models = answering((asked) => this.#answer(asked));
 
   constructor(seed: number) {
     this.#random = numbers(seed);
+    this.#lab = Object.values(LABS)[seed % 3] ?? LABS.anthropic;
     this.boxes = new Boxes(this.time, () => 1 + Math.floor(this.#random() * 40));
     Math.random = this.#random;
     crypto.randomUUID = () => this.#uuid();
@@ -119,7 +122,14 @@ export class World {
     // A request that is still at work as the server closes finds its database closed.
     if (this.#isDead || (this.#isClosing && line.includes('"error":"RangeError"'))) return;
     if (!line.startsWith('{')) return void this.#wrong.push(`printed: ${line}`);
-    const { level, event, reason } = JSON.parse(line) as { level: string; event: string; reason?: string };
+    const { level, event, reason, expected } = JSON.parse(line) as {
+      level: string;
+      event: string;
+      reason?: string;
+      expected?: number;
+    };
+    // `#compare` finds every loss itself, so this one was to be expected. A full answer lies about its request.
+    if (event === 'Prompt cache lost' && expected !== FULL) this.#wrong.push(`logged for nothing: ${line}`);
     const isOwnFault = this.boxes.isHealthy() || ITS_OWN_FAULT.test(event);
     const isWrong = level === 'error' && event !== 'Request failed' && isOwnFault;
     // What a provider's error says is mostly `internal` as well.
@@ -151,7 +161,7 @@ export class World {
       SANDBOX_HOST_URL: HOST_URL,
       SANDBOX_HOST_TOKEN: 'fake-token',
       ARCHIVE_RETENTION_DAYS: String(RETENTION_DAYS),
-      ...(this.#hasKey && { ANTHROPIC_API_KEY: KEY }),
+      ...(this.#hasKey && { [this.#lab.setting]: this.#lab.key }),
     });
     const services = new Services(env);
     services.db.sql.run('PRAGMA synchronous = OFF');
@@ -258,11 +268,12 @@ export class World {
     return this.chats().find(({ id }) => id.startsWith(short ?? 'none'));
   }
 
-  async #answer(body: string) {
+  async #answer(asked: Asked) {
+    const { body } = asked;
     const asking = this.#asking;
     if (!asking) throw new Error('Nobody asks');
-    const titled = titledMessage(body);
-    if (titled !== undefined) return { text: JSON.stringify({ title: 'A title' }) };
+    // Only a request for a title sets the message apart like this (sessions/title.ts).
+    if (body.includes('\\n<message>\\n')) return { text: JSON.stringify({ title: 'A title' }) };
     const isSummary = body.includes('Create a structured context checkpoint summary');
     // One that is not made in the chat itself doesn't say whose it is.
     const chat = this.#chatOf(body);
@@ -273,7 +284,7 @@ export class World {
     const isWarming = body.includes('"max_tokens":1,') || body.includes('"max_tokens":1}');
     const what = isSummary ? 'summary' : isWarming ? 'warming' : 'request';
     this.note(`model asked by ${id.slice(0, 8)}: ${what}`);
-    if (!isSummary) this.#compare(id, body, isWarming);
+    if (!isSummary) this.#compare(id, asked, isWarming);
     if (isWarming) return { text: 'A' };
     if (!isSummary) this.#readMessages(id, body);
     const fault = this.#modelFaults.shift();
@@ -293,11 +304,11 @@ export class World {
 
     const text = `Answer ${number}.`;
 
-    return next?.isFull ? { text: text + MUCH, calls, tokens: 390_000 } : { text, calls };
+    return next?.isFull ? { text: text + MUCH, calls, tokens: FULL } : { text, calls };
   }
 
   /** Every request begins with the one before it, or the provider's cache is lost. */
-  #compare(chat: string, body: string, isWarming: boolean) {
+  #compare(chat: string, asked: Asked, isWarming: boolean) {
     const last = this.#last.get(chat);
     const now = this.time.now();
     const [summaries] = this.#rows(
@@ -306,17 +317,17 @@ export class World {
     );
     const beginning = JSON.stringify([summaries, this.chats().find(({ id }) => id === chat)?.conversation]);
     const isAnew = last?.beginning !== beginning;
-    const broken = last && !isAnew && now - last.at < CACHE_MS && breaksAt('anthropic', last.body, body);
+    const broken = last && !isAnew && now - last.at < this.#lab.keepsMs && breaksAt(last.asked, asked);
 
     // It is what the last answer was given to. A request that failed since may have held more, and the next one does again.
-    if (broken && isWarming && !breaksAt('anthropic', body, last.body)) {
+    if (broken && isWarming && !breaksAt(asked, last.asked)) {
       last.at = now;
 
       return;
     }
 
     if (broken) this.#wrong.push(`a request of ${chat} doesn't begin with the one before: ${broken}`);
-    this.#last.set(chat, { body, at: now, beginning });
+    this.#last.set(chat, { asked, at: now, beginning });
   }
 
   /** The model reads what is new, and does what it says. */
@@ -446,7 +457,7 @@ export class World {
   }
 
   newChat() {
-    this.#ask('POST', '/sessions', { operationId: crypto.randomUUID(), model });
+    this.#ask('POST', '/sessions', { operationId: crypto.randomUUID(), model: this.#lab.model });
   }
 
   say(chat: { id: string; conversation: string }, mode: string, turns: Turn[]) {
@@ -565,8 +576,9 @@ export class World {
   #setKey(isThere: boolean) {
     if (isThere === this.#hasKey) return;
     this.#hasKey = isThere;
-    if (isThere) this.#ask('PUT', '/credentials/models/anthropic', { key: KEY });
-    else this.#ask('DELETE', '/credentials/models/anthropic');
+    const path = `/credentials/models/${this.#lab.model.provider}`;
+    if (isThere) this.#ask('PUT', path, { key: this.#lab.key });
+    else this.#ask('DELETE', path);
   }
 
   /** The step is for one of the chats that it can do something to. Without one, it is mostly for none. */

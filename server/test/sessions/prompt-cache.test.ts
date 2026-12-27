@@ -8,20 +8,20 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { MODEL_IDS, type ModelProvider } from '@cloud-swe/protocol';
+import { MODEL_IDS, ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { baseRepo, noImages } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { mcpServer } from '../support/mcp-server.ts';
-import { answerTitle } from '../support/model-answer.ts';
-import { breaksAt } from '../support/prompt-cache.ts';
+import { breaksAt, FAKE_KEYS, LABS } from '../support/prompt-cache.ts';
 import { isSubagents } from '../support/provider-request.ts';
-import { answering, type Said } from '../support/providers.ts';
-import { type Call, call, waitFor } from '../support/rig.ts';
+import { answering, type Asked, type Said } from '../support/providers.ts';
+import { type Call, call, printed, waitFor } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
 
@@ -29,22 +29,20 @@ const MAY_START_ANEW = {
   'a summary': 'it takes the place of the messages before it',
   'old output is shortened': 'only once the provider has forgotten the chat, so that all of it is written again anyway',
   'another model': 'each model has a cache of its own',
+  "Gemini's effort is changed": 'Google puts it before all else in the prompt, and takes no change of it further on',
   'a deploy changes a tool or the system prompt': 'they come first, so every open chat is written again, once',
   // Tested by itself, on many images: server/test/images/tool-images.test.ts.
   'old images are left out': 'a request holds only so many bytes of them, and enough go at once to keep this rare',
 };
 
-const MODELS = {
-  anthropic: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
-  google: { provider: 'google', id: 'gemini-4-neon', effort: 'high' },
-  openai: { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' },
-} as const;
+const effortChange = (provider: ModelProvider) =>
+  provider === 'google' ? "Gemini's effort is changed" : 'the effort is changed';
 
-const PROVIDERS = ['anthropic', 'google', 'openai'] as const satisfies readonly ModelProvider[];
+const words = (count: number) => 'word '.repeat(count);
 
 /** The requests of one chat, each with what had happened before it. */
-function chatLog(provider: ModelProvider) {
-  const log: { step: string; body: string }[] = [];
+function chatLog() {
+  const log: (Asked & { step: string })[] = [];
 
   return {
     log,
@@ -56,15 +54,16 @@ function chatLog(provider: ModelProvider) {
           `nothing was sent after: ${step}`,
         );
 
-      const anew = log.slice(1).flatMap(({ step, body }, index) => {
-        const broken = breaksAt(provider, log[index]?.body ?? '', body);
+      const anew = log.flatMap((asked, index) => {
+        const before = log[index - 1];
+        const broken = before && breaksAt(before, asked);
 
-        return broken === undefined ? [] : [{ step, broken }];
+        return broken === undefined ? [] : [{ ...asked, broken }];
       });
 
       const wrong = anew.filter(({ step }) => !Object.hasOwn(MAY_START_ANEW, step));
       assert.deepEqual(
-        wrong.map(({ step, broken }) => `${provider}, ${step}: ${broken}`),
+        wrong.map(({ model, step, broken }) => `${model}, ${step}: ${broken}`),
         [],
       );
 
@@ -73,23 +72,24 @@ function chatLog(provider: ModelProvider) {
   };
 }
 
-for (const provider of PROVIDERS)
+for (const provider of ModelProvider.options)
   test(`whatever happens in a chat, each request to ${provider} begins with the one before it`, async () => {
-    const chat = chatLog(provider);
+    const { model } = LABS[provider];
+    const chat = chatLog();
     const steps: string[] = [];
     const script: Call[][] = [];
     let step = '';
     let held: Promise<void> | undefined;
     const subagent = Promise.withResolvers<void>();
 
-    const world = answering(async (body): Promise<Said> => {
-      if (isSubagents(body)) {
+    const world = answering(async (asked): Promise<Said> => {
+      if (isSubagents(asked.body)) {
         await subagent.promise;
 
         return { text: 'The answer is 42' };
       }
 
-      chat.log.push({ step, body });
+      chat.log.push({ step, ...asked });
       const calls = script.shift() ?? [];
       await held;
 
@@ -97,19 +97,8 @@ for (const provider of PROVIDERS)
     });
 
     const remote = mcpServer();
-    await using rig = await lifecycleRig({
-      GEMINI_API_KEY: 'fake-key',
-      // One that isn't like this counts as a ChatGPT sign-in, which can't change the effort in the middle.
-      OPENAI_API_KEY: 'sk-fake-key',
-      FIRECRAWL_API_KEY: 'fake-key',
-    });
-
-    rig.setAnswer(async (body, { url }) => {
-      const answer = answerTitle(body) ?? (await world.outbound(new Request(url, { method: 'POST', body })));
-      assert.ok(answer);
-
-      return answer;
-    });
+    await using rig = await lifecycleRig({ ...FAKE_KEYS, FIRECRAWL_API_KEY: 'fake-key' });
+    rig.setAnswer(world.answer);
 
     /** What comes next. Its requests are told apart by its name. */
     const next = (name: string) => {
@@ -126,7 +115,7 @@ for (const provider of PROVIDERS)
 
     await rig.api('/v1/environments/dev', {}, 'PUT');
     const { id } = await rig.create('dev');
-    await rig.update(id, { title: 'Named', model: MODELS[provider] });
+    await rig.update(id, { title: 'Named', model });
     const bash = (command: string, more = {}) => call('bash', { command, ...more });
 
     await run('the first message', [bash('echo one'), bash('echo two; exit 3')], [bash('echo three')]);
@@ -227,30 +216,38 @@ for (const provider of PROVIDERS)
     await rig.restart();
     await run('the server is restarted', [bash('true')]);
 
-    await rig.update(id, { model: { ...MODELS[provider], effort: 'low' } });
-    await run('the effort is changed', [bash('true')]);
-    await rig.update(id, { model: MODELS[provider] });
-    await run('the effort is changed back', [bash('true')]);
+    const change = effortChange(provider);
+    await rig.update(id, { model: { ...model, effort: 'low' } });
+    await run(change, [bash('true')]);
+    await rig.update(id, { model });
+    await run(change, [bash('true')]);
 
     assert.deepEqual(world.refused, []);
-    assert.deepEqual(chat.check(steps), []);
+    assert.deepEqual(chat.check(steps), provider === 'google' ? [change, change] : []);
   });
 
-test('only the steps that may start a new prompt do so', async () => {
-  const chat = chatLog('anthropic');
+const LostCache = z.object({ model: z.string(), expected: z.number(), cached: z.number() });
+
+/**
+ * A chat with no server or sandbox around it, and a tool that says a lot. `run` sends a message and waits for the end.
+ * Each answer also is what `more` has at that time.
+ * `warned` holds what the server said of a lost cache, by step.
+ */
+async function shortChat(model: RunModel, more: Said = {}) {
+  const chat = chatLog();
+  const warned: { step: string; model: string; expected: number; cached: number }[] = [];
   let step = '';
   let calls: Call[] = [];
 
-  const world = answering((body): Said => {
-    chat.log.push({ step, body });
-    const said = { text: 'Done', calls };
+  const world = answering((asked): Said => {
+    chat.log.push({ step, ...asked });
+    const said = { thinking: `Thought ${chat.log.length}`, text: 'Done', calls, ...more };
     calls = [];
 
     return said;
   });
 
   answerFetch(world.outbound);
-  const words = (count: number) => 'word '.repeat(count);
 
   const search = defineTool({
     name: 'web_search',
@@ -259,56 +256,153 @@ test('only the steps that may start a new prompt do so', async () => {
     execute: ({ at }) => ({ output: `${at}\n${`${words(20)}\n`.repeat(300)}` }),
   });
 
-  const models = sessionModels({ modelKey: () => 'key' }, noImages);
-  await using rig = await runnerRig([search], { models });
+  const models = sessionModels({ modelKey: () => LABS[model.provider].key }, noImages);
+  const rig = await runnerRig([search], { models });
+  // Answers carry the real time, so the clock starts there.
+  await rig.pass(Date.now());
+  rig.transcript.setModel(rig.conversationId, model);
 
-  const run = async (name: string, asked: Call[] = []) => {
-    step = name;
-    calls = asked;
-    rig.send(`Now: ${name} ${words(1000)}`);
-    await rig.idle();
+  return {
+    ...rig,
+    ...chat,
+    refused: world.refused,
+    warned,
+    run: async (name: string, asked: Call[] = []) => {
+      step = name;
+      calls = asked;
+
+      const logs = await printed(async () => {
+        rig.send(`Now: ${name} ${words(3500)}`);
+        await rig.idle();
+      });
+
+      const lost = logs.split('\n').find((line) => line.includes('"Prompt cache lost"'));
+      // It is printed in quotes.
+      if (lost) warned.push({ step: name, ...LostCache.parse(JSON.parse(lost.slice(1, -1))) });
+    },
+    async [Symbol.asyncDispose]() {
+      await rig[Symbol.asyncDispose]();
+      globalThis.fetch = realFetch;
+    },
   };
+}
 
-  try {
-    // Answers carry the real time, so the clock starts there.
-    await rig.pass(Date.now());
-    rig.transcript.setModel(rig.conversationId, MODELS.anthropic);
-    await run(
+for (const provider of ModelProvider.options)
+  test(`only the steps that may start a new prompt at ${provider} do so, and only at the others is a lost cache logged`, async () => {
+    const { model, other, keepsMs } = LABS[provider];
+    // It never has anything in its cache.
+    await using chat = await shortChat(model, { cached: 0 });
+    await chat.run(
       'the first message',
       Array.from({ length: 8 }, (_, at) => call('web_search', { at })),
     );
-    await run('the next one');
-    await rig.pass(6 * 60_000);
-    await run('old output is shortened');
-    await run('the one after that');
+    await chat.pass(keepsMs - 60_000);
+    await chat.run('the next one, just in time');
+    await chat.pass(keepsMs + 60_000);
+    await chat.run('old output is shortened');
+    await chat.run('the one after that');
+    await chat.pass(keepsMs + 60_000);
+    await chat.run('a long pause, with nothing left to shorten');
 
-    rig.shrink(40_000);
-    await run('a summary');
-    // The request for the summary itself is no part of the chat.
+    chat.shrink(40_000);
+    await chat.run('a summary');
+    // The one that tells the chat as text is no part of it. One over the chat itself, where that is tried, begins with it.
     chat.log.splice(-2, 1);
-    rig.shrink(Infinity);
-    await run('the one after the summary');
+    chat.shrink(Infinity);
+    await chat.run('the one after the summary');
 
-    rig.transcript.setModel(rig.conversationId, { ...MODELS.anthropic, id: 'claude-haiku-5-5' });
-    await run('another model');
-    await run('the last one');
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+    chat.transcript.setModel(chat.conversationId, { ...model, id: other });
+    await chat.run('another model');
+    await chat.run('the last one');
 
-  assert.deepEqual(chat.check(['old output is shortened', 'a summary', 'another model']), [
-    'old output is shortened',
-    'a summary',
-    'another model',
-  ]);
+    const anew = ['old output is shortened', 'a summary', 'another model'];
+    assert.deepEqual(chat.refused, []);
+    assert.deepEqual(chat.check(anew), anew);
+    assert.deepEqual(
+      chat.warned.map(({ step }) => step),
+      [
+        'the first message',
+        'the next one, just in time',
+        'the one after that',
+        // Asked over the chat itself, and elsewhere over a text.
+        ...(provider === 'google' ? [] : ['a summary']),
+        'the one after the summary',
+        'the last one',
+      ],
+    );
+    assert.deepEqual(chat.warned[0], {
+      step: 'the first message',
+      model: model.id,
+      expected: chat.log[0]?.tokens,
+      cached: 0,
+    });
+  });
+
+test('a cache that is lost on purpose is not logged', async () => {
+  const { model } = LABS.anthropic;
+  await using chat = await shortChat(model, { cached: 0 });
+  await chat.run(
+    'the first message',
+    Array.from({ length: 8 }, (_, at) => call('web_search', { at })),
+  );
+  const { transcript, store, conversationId } = chat;
+  const upto = transcript.entries(conversationId).at(-1)?.id ?? 0;
+  await chat.run('the next one');
+  chat.shrink(100_000);
+  await chat.run('old output is shortened, which spares the chat a summary');
+  chat.shrink(Infinity);
+  await chat.run('the one after that');
+
+  const fork = transcript.createConversation(model, { conversation: conversationId, upto });
+  store.saveSession({ ...store.requireSession(), conversationId: fork });
+  await chat.run('the person went back');
+  assert.deepEqual(
+    chat.warned.map(({ step }) => step),
+    ['the first message', 'the next one', 'the one after that'],
+  );
 });
+
+test('the cache of a model that Claude Fable falls back to is one of its own', async () => {
+  const more: Said = { cached: 0 };
+  await using chat = await shortChat({ ...LABS.anthropic.model, id: 'claude-fable-5-2' }, more);
+  await chat.run('the first message');
+  more.by = 'claude-opus-5';
+  await chat.run('it falls back');
+  await chat.run('it falls back again');
+  more.by = undefined;
+  await chat.run('it answers itself');
+  assert.deepEqual(
+    chat.warned.map(({ step, model }) => [step, model]),
+    [['it falls back again', 'claude-opus-5']],
+  );
+});
+
+// What a model can do in the middle of a chat is in pi-ai's catalog, and one of a lab doesn't stand for the others.
+for (const provider of ModelProvider.options)
+  for (const id of MODEL_IDS[provider])
+    test(`a chat at ${id} keeps its cache over a call, a restart${provider === 'google' ? '' : ' and a change of effort'}`, async () => {
+      const model: RunModel = { provider, id, effort: 'high' };
+      const change = effortChange(provider);
+      await using chat = await shortChat(model);
+      await chat.run('a call', [call('web_search', { at: 1 })]);
+      chat.transcript.setModel(chat.conversationId, { ...model, effort: 'low' });
+      await chat.run(change);
+      chat.transcript.setModel(chat.conversationId, model);
+      await chat.run(change);
+      await chat.restart();
+      await chat.run('a restart');
+
+      assert.deepEqual(chat.refused, []);
+      assert.deepEqual(chat.check(['a call', change, 'a restart']), provider === 'google' ? [change, change] : []);
+      assert.deepEqual(chat.warned, []);
+    });
 
 /**
  * Claude signs its thinking for the prompt it had. After a deploy that rewords a tool, the thinking of every open chat no
  * longer fits, and by default Anthropic refuses the request with status 400. `drop_block` has it leave that thinking out.
  */
 test('a chat with thinking in it goes on after a deploy that rewords a tool', async () => {
-  const world = answering((body): Said => ({ thinking: 'Hm', text: `Done ${body.length}` }));
+  const world = answering(({ body }): Said => ({ thinking: 'Hm', text: `Done ${body.length}` }));
   answerFetch(world.outbound);
 
   try {
@@ -317,7 +411,7 @@ test('a chat with thinking in it goes on after a deploy that rewords a tool', as
       const tools = [defineTool(tool)];
       const models = sessionModels({ modelKey: () => 'key' }, noImages);
       await using rig = await runnerRig(tools, { models });
-      rig.transcript.setModel(rig.conversationId, { ...MODELS.anthropic, id });
+      rig.transcript.setModel(rig.conversationId, { ...LABS.anthropic.model, id });
       rig.send('Go');
       await rig.idle();
       tools[0] = defineTool({ ...tool, description: 'Looks at something' });

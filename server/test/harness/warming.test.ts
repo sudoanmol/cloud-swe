@@ -9,7 +9,7 @@ import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { noImages } from '../support/fakes.ts';
 import { providers, type Said } from '../support/providers.ts';
-import { call, waitFor } from '../support/rig.ts';
+import { call, printed, waitFor } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
 
@@ -100,14 +100,19 @@ test('while a command runs, the last request is sent again before its prompt cac
   assert.equal(again.length, 2, 'once every four and a half minutes');
   for (const request of again) assert.deepEqual(request, { ...first, max_tokens: 1 });
   assert.equal(rig.transcript.entries(rig.conversationId).length, 2, 'the transcript knows nothing of it');
-  const { input } = rig.transcript.usage();
-  assert.ok(input > 3 * 70_000, `the chat's cost counts it: ${input} tokens`);
+  const { input, cacheRead } = rig.transcript.usage();
+  assert.ok(input + cacheRead > 3 * 70_000, `the chat's cost counts it: ${input + cacheRead} tokens`);
 
   await rig.finish();
   assert.equal(rig.status(), 'done');
   assert.equal(rig.sent().length, 4);
   await rig.wait(10 * MINUTE);
   assert.equal(rig.sent().length, 4, 'nothing is kept warm once the calls have ended');
+});
+
+test('a cache that is lost while it is kept warm is logged', async () => {
+  await using rig = await building(PROMPT, { text: 'Done', cached: 0 });
+  assert.match(await printed(() => rig.wait(4.5 * MINUTE)), /Prompt cache lost/);
 });
 
 test('a cache is kept for an hour at most', async () => {

@@ -122,6 +122,9 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 // For a model whose catalog entry names no request limit; the smallest any of the providers has.
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
+/** How many characters of images a request to the model may carry. */
+export const imageRoom = (model: Model<Api>) => (model.inputLimits?.maxRequestBytes ?? REQUEST_BYTES) - TEXT_BYTES;
+
 /**
  * What the options tell of a request: a title has no session, a summary no cache, unless it has the limit of one asked
  * over the chat, and only keeping the cache warm wants a single token.
@@ -139,11 +142,10 @@ export function sessionProvider<TApi extends Api>(
   images: Images,
   trace?: SessionTrace,
 ): Provider<TApi> {
-  const filled = async (model: Model<TApi>, context: TranscriptContext): Promise<TranscriptContext> => {
-    const room = (model.inputLimits?.maxRequestBytes ?? REQUEST_BYTES) - TEXT_BYTES;
-
-    return { ...context, messages: await withImages(context.messages, images, room) };
-  };
+  const filled = async (model: Model<TApi>, context: TranscriptContext): Promise<TranscriptContext> => ({
+    ...context,
+    messages: await withImages(context.messages, images, imageRoom(model)),
+  });
 
   const traced = (model: Model<TApi>, { messages }: TranscriptContext, options: StreamOptions | undefined) =>
     trace?.modelRequest(model, messages, purposeOf(options));

@@ -55,28 +55,32 @@ function leftOut(lengths: readonly number[], room: number): number {
   return first;
 }
 
-/**
- * The messages as a model request carries them, with each reference replaced by the attachment's bytes, or by the note
- * that stands in for an image the model would refuse, or for an old one that no longer fits in `room` characters.
- */
-export async function withImages(
-  messages: readonly Message[],
-  { modelImage, modelLength }: Images,
-  room: number,
-): Promise<Message[]> {
-  const ids = messages.flatMap(({ content }) =>
+const imagesIn = (messages: readonly Message[]) =>
+  messages.flatMap(({ content }) =>
     Array.isArray(content)
       ? content.flatMap((block) => (block.type === 'image' ? (attachmentOf(block.data) ?? []) : []))
       : [],
   );
 
-  let left = leftOut(ids.map(modelLength), room);
+/** How many of the oldest images `withImages` leaves out. */
+export const imagesLeftOut = (
+  messages: readonly Message[],
+  { modelLength }: Pick<Images, 'modelLength'>,
+  room: number,
+) => leftOut(imagesIn(messages).map(modelLength), room);
+
+/**
+ * The messages as a model request carries them, with each reference replaced by the attachment's bytes, or by the note
+ * that stands in for an image the model would refuse, or for an old one that no longer fits in `room` characters.
+ */
+export async function withImages(messages: readonly Message[], images: Images, room: number): Promise<Message[]> {
+  let left = imagesLeftOut(messages, images, room);
 
   const show = async (block: ImageContent): Promise<TextContent | ImageContent> => {
     const id = attachmentOf(block.data);
 
     if (id === undefined) return block;
-    const image: ModelImage = left > 0 ? { note: LEFT_OUT } : await modelImage(id);
+    const image: ModelImage = left > 0 ? { note: LEFT_OUT } : await images.modelImage(id);
     left--;
 
     return 'note' in image ? { type: 'text', text: image.note } : { type: 'image', ...image };

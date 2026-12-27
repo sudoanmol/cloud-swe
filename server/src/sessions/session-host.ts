@@ -15,13 +15,14 @@ import { taskEnded, type Threads } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
+import { type Images, imagesLeftOut } from '../images/image-refs.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
 import { toolsOf } from '../tools/registry.ts';
-import { sessionModels } from './pi-models.ts';
+import { imageRoom, sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
 export type SessionDeps = {
@@ -65,11 +66,11 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const attachments = new Attachments(db, env.DATA_DIR, id);
   const live = new Live();
   const trace = new SessionTrace(id, secrets);
-  const models = sessionModels(
-    credentials,
-    { modelImage: (image) => attachments.modelImage(image), modelLength: (image) => attachments.modelLength(image) },
-    trace,
-  );
+  const images: Images = {
+    modelImage: (image) => attachments.modelImage(image),
+    modelLength: (image) => attachments.modelLength(image),
+  };
+  const models = sessionModels(credentials, images, trace);
   const reconciler = commandReconciler(env, () => tools, changed);
   const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
   const guidance = new Guidance(tools);
@@ -97,6 +98,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     },
     learnAgain: () => learnAgain(tools),
     keepImages: keepImages(attachments),
+    imagesLeftOut: (messages, model) => imagesLeftOut(messages, images, imageRoom(model)),
     trace,
     runEnded: () => {
       const parent = taskEnded({ store, inputs, transcript });

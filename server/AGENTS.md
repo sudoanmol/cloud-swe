@@ -56,7 +56,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 ### Random test
 
-`bun run random` (`server/test/random/`) runs the server's own code on a made-up clock, against a scripted model and sandboxes in memory. A person, the sandboxes, the models and the server's process do random things in a random order: messages, stops, crashes at the nth write, lost answers, lost sandboxes, missing keys. After each step, and once all is quiet, it checks what must always hold: no message or answer is lost, no command runs twice, no chat hangs. It says nothing of variables, keys and a sandbox's set-up: its sandboxes take them and don't look. CI runs it for a minute, with new steps each time. `MINUTES=30 bun run random` looks for longer.
+`bun run random` (`server/test/random/`) runs the server's own code on a made-up clock, against a scripted model and sandboxes in memory. A person, the sandboxes, the models and the server's process do random things in a random order: messages, stops, crashes at the nth write, lost answers, lost sandboxes, missing keys. After each step, and once all is quiet, it checks what must always hold: no message or answer is lost, no command runs twice, no chat hangs. It says nothing of variables, keys and a sandbox's set-up: its sandboxes take them and don't look. The number of a run says whose models its chats use. CI runs it for a minute, with new steps each time. `MINUTES=30 bun run random` looks for longer.
 
 - **A failure is a bug in the server or in the test, never a flake.** It prints the shortest steps it found, all that happened in them, and a number. `RUN=<number> bun run random` plays the same again, as long as neither the server nor the test has changed.
 - **A bug it finds** is fixed with a small test of its own.
@@ -67,16 +67,19 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
 
-| Flag                                  | Real                                                    | Cost        |
-| ------------------------------------- | ------------------------------------------------------- | ----------- |
-| `--vm`                                | Sandboxes on a sandbox server, which must be a test one | Free        |
-| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up        | Free        |
-| `--anthropic`, `--google`, `--openai` | That provider's models                                  | Cents       |
-| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included   | About $0.05 |
+| Flag                                  | Real                                                                    | Cost        |
+| ------------------------------------- | ----------------------------------------------------------------------- | ----------- |
+| `--vm`                                | Sandboxes on a sandbox server, which must be a test one                 | Free        |
+| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up                        | Free        |
+| `--anthropic`, `--google`, `--openai` | That provider's models                                                  | Cents       |
+| `--opencode`                          | OpenAI's models through OpenCode, in the test of the prompt cache alone | Cents       |
+| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included                   | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
+
+**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, with `--opencode` in place of `--openai` for an account there. It prints what each request read and cost. Google promises no cache, so run a failure at Gemini once more before you look for a bug.
 
 ### Benchmark
 
