@@ -343,3 +343,21 @@ const Reworded = z.object({
   messages: z.array(z.unknown()),
   thinking: z.object({ block_binding: z.object({ prefix_mismatch_behavior: z.string() }) }),
 });
+
+test('the first request of a chat stays small', async () => {
+  // Characters of the system prompt and the tools as they are sent, which every chat pays for: 17,433 when this was set.
+  // Claude Sonnet 5.6 counted 5,395 tokens for them and a short first message.
+  const MOST = 18_300;
+  await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fake-key' });
+  const { id } = await rig.create();
+  await rig.run(id, 'Hello');
+  const { system, tools } = z
+    .object({ system: z.unknown(), tools: z.unknown() })
+    .parse(JSON.parse(rig.bodies[0] ?? ''));
+  const size = JSON.stringify({ system, tools }).length;
+
+  assert.ok(
+    size <= MOST,
+    `The system prompt and the tools take ${size} characters, and ${MOST} is the limit. Make a text shorter, put a rare tool behind tool_search, or raise the limit on purpose in this pull request.`,
+  );
+});
