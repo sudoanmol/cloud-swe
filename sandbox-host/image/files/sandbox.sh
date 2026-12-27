@@ -1,5 +1,8 @@
 export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
+# Where `cargo install` and `go install` put programs.
+export PATH="$PATH:$HOME/.cargo/bin:$HOME/go/bin"
+
 # agent-browser drives the Chromium that is here already. The VM is what keeps it apart.
 export AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium
 export AGENT_BROWSER_ARGS=--no-sandbox

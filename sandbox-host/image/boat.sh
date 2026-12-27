@@ -8,9 +8,9 @@ wait_for_lock=(-o DPkg::Lock::Timeout=300)
 
 # Git 2.54 has hooks that are set in its config, which keep the co-author line in repositories that use husky.
 add-apt-repository -y ppa:git-core/ppa
-apt-get "${wait_for_lock[@]}" install -y -qq git jq libnss3-tools ripgrep postgresql redis-server
-systemctl disable --now postgresql redis-server
-npm install --global --no-fund --no-audit pnpm@11.22.0 agent-browser@0.45.1
+apt-get "${wait_for_lock[@]}" install -y -qq git jq libnss3-tools ripgrep
+npm install --global --no-fund --no-audit pnpm@11.22.0 bun@1.5.0 agent-browser@0.45.1
+pip3 install --quiet --no-cache-dir --break-system-packages uv==0.13.17
 ln -sf /usr/bin/google-chrome-stable /usr/local/bin/chromium
 install -d -o user -g user /opt/playwright
 install -m 644 sandbox.sh /etc/profile.d/sandbox.sh
