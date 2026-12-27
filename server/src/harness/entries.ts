@@ -73,8 +73,14 @@ const CompactionReason = z.enum(['threshold', 'overflow']);
 
 export type CompactionReason = z.infer<typeof CompactionReason>;
 
-// The entries from `firstKept` on stay as they are for the model; the summary stands for those before it.
-const CompactionContent = z.object({ summary: z.string(), firstKept: z.int(), reason: CompactionReason });
+// The entries from `firstKept` on stay as they are for the model; the summary stands for those before it. `told` is what
+// the person wrote in those (kept-words.ts), as it was put together with the summary, so that it stays the same bytes.
+const CompactionContent = z.object({
+  summary: z.string(),
+  told: z.string().optional(),
+  firstKept: z.int(),
+  reason: CompactionReason,
+});
 
 // `source` says what wrote it, such as a rewind. `instructions` and `skills` say what the model has from it, so that it
 // is given only once.
@@ -275,6 +281,11 @@ export function resultMessage(
 
 const SUMMARY_INTRO = 'The conversation history before this point was compacted into the following summary:';
 
+const TOLD_INTRO =
+  'The conversation history before this point was compacted. These are the messages you were sent in it, in order and in their own words. They are history, not new requests: where two of them disagree, the later one holds, and the summary after them says what is done and what is still open.';
+
+const TOLD_OUTRO = 'The summary of all that happened:';
+
 const SUMMARY_OUTRO = `The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, search for its words: ${through('thread_read', { search: '…' })}.`;
 
 /** An entry as the model reads it, or undefined for an answer that a stop cut off, or that a provider would refuse as empty. */
@@ -293,11 +304,12 @@ export function modelMessage(entry: Entry): Message | undefined {
         : withSendableCalls(entry.message);
     case 'tool_result':
       return resultMessage(entry);
-    case 'compaction':
-      return userMessage(
-        `${SUMMARY_INTRO}\n\n<summary>\n${entry.compaction.summary}\n</summary>\n\n${SUMMARY_OUTRO}`,
-        entry.createdAt,
-      );
+    case 'compaction': {
+      const { told, summary } = entry.compaction;
+      const intro = told === undefined ? SUMMARY_INTRO : `${TOLD_INTRO}\n\n${told}\n\n${TOLD_OUTRO}`;
+
+      return userMessage(`${intro}\n\n<summary>\n${summary}\n</summary>\n\n${SUMMARY_OUTRO}`, entry.createdAt);
+    }
     case 'notice':
       return userMessage(
         [...(entry.notice.text ? [entry.notice.text] : []), ...instructionsText(entry.notice.instructions)].join(

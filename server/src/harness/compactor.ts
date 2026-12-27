@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AssistantMessage, Context, Message, ToolCall } from '@earendil-works/pi-ai';
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 
-import { modelMessages } from './context.ts';
+import { estimateAll, modelMessages } from './context.ts';
 import { type Entry, isRepeatable, toolCalls } from './entries.ts';
 
 // How much of a tool's result, and of each argument of its call, the summarizer reads as text.
@@ -47,7 +47,9 @@ Use this EXACT format:
 - [Any data, examples, or references needed to continue]
 - [Or "(none)" if not applicable]
 
-Keep each section concise. Preserve exact file paths, function names, and error messages.`;
+Keep each section concise. Preserve exact file paths, function names, and error messages.
+
+The messages the user sent are kept word for word beside your summary, as many as fit, the newest first. So don't repeat them: say what of them is done, what is still open and what a later message changed. But write each rule of theirs that still holds under "Constraints & Preferences", as an old message may be left out.`;
 
 // The first and one of the last headings above. The rest a summary may leave out.
 const HEADINGS = ['## Goal', '## Next Steps'];
@@ -155,4 +157,15 @@ export function summaryOf(message: AssistantMessage): string | undefined {
   const text = textOf(message.content).trim();
 
   return text && isCut ? `${text}\n[The summary was cut off here.]` : text || undefined;
+}
+
+/**
+ * How many tokens the messages kept beside `summary` may take: half of what it saves of the entries before `cut`, and half
+ * of what it leaves free of `most`. So the chat always gets smaller, and the next summary is never due at once.
+ */
+export function roomBeside(summary: string, entries: readonly Entry[], cut: number, most: number): number {
+  const saved = estimateAll(entries.slice(0, cut));
+  const free = most - estimateAll(entries.slice(cut));
+
+  return (Math.min(saved, free) - estimateTextTokens(summary)) / 2;
 }

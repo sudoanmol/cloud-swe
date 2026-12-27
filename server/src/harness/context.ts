@@ -44,7 +44,9 @@ const estimate = (entry: Entry): number => {
   return message ? estimateMessageTokens(message) : 0;
 };
 
-const estimateAll = (entries: readonly Entry[]) => entries.reduce((tokens, entry) => tokens + estimate(entry), 0);
+/** About how many tokens the entries take as messages to the model. */
+export const estimateAll = (entries: readonly Entry[]) =>
+  entries.reduce((tokens, entry) => tokens + estimate(entry), 0);
 
 /**
  * How large a request over the context is: what the provider counted for the newest answer since the last summary, and

@@ -7,7 +7,7 @@ import { Cause, Clock, Effect, Fiber } from 'effect';
 import { settled } from '../lib/concurrency.ts';
 import { logEvent, logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
-import { cachedSummaryRequest, isSummary, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
+import { cachedSummaryRequest, isSummary, roomBeside, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
 import {
   type CallRef,
@@ -22,6 +22,7 @@ import {
 import { failureFromDetail } from './failures.ts';
 import { cacheLifetime, foldsDue } from './fold.ts';
 import type { Failure, Input, Inputs } from './inputs.ts';
+import { keptWords } from './kept-words.ts';
 import type { Live } from './live.ts';
 import { asRead } from './said.ts';
 import type { SessionStore } from './session-store.ts';
@@ -624,6 +625,7 @@ export class Runner {
 
     if (firstKept === undefined) throw new Error('A summary has to keep something');
     const room = (model.contextWindow - RESERVE_TOKENS) / density(entries);
+    const { parent = null } = thread(store.db, store.id) ?? {};
 
     // Thinking counts towards the output limit, and a summary needs little of it.
     const options = { sessionId: store.id, reasoning: 'low', maxRetries: 0 } as const;
@@ -666,7 +668,9 @@ export class Runner {
       }
 
       store.transaction(() => {
-        const compaction = { summary, firstKept, reason };
+        const replaced = transcript.entries(conversation, { before: firstKept });
+        const told = keptWords(replaced, parent, roomBeside(summary, entries, cut, room));
+        const compaction = { summary, ...(told !== undefined && { told }), firstKept, reason };
         transcript.append(conversation, { kind: 'compaction', compaction, usage: message.usage });
         if (first.retry.count > 0) inputs.setRetry(first, 0);
       });
