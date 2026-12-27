@@ -1,6 +1,6 @@
 import type { Session } from '@cloud-swe/protocol';
 
-import { type CommandsHost, commandRunState } from '../commands/interrupt.ts';
+import { type CommandsHost, commandRunState } from '../commands/unresolved.ts';
 import type { Inputs } from '../harness/inputs.ts';
 import { thread, waitsFor } from '../harness/threads.ts';
 

@@ -5,7 +5,7 @@ import { decode } from '../db/state.ts';
 import { syncSandbox } from '../environments/sync.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
-import type { ToolHost } from '../harness/tool-host.ts';
+import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
@@ -19,7 +19,6 @@ import {
   saveBackground,
   StoredBackgroundCommand,
 } from './background-store.ts';
-import { hasUnresolvedCommands } from './interrupt.ts';
 import {
   type CommandOperation,
   isOpen,
@@ -29,6 +28,7 @@ import {
   openCommands,
   readCommand,
   readProgress,
+  sandboxDeleted,
   saveCommand,
   writeCancelMarker,
 } from './records.ts';
@@ -44,6 +44,7 @@ import {
   watchingLimits,
 } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
+import { hasUnresolvedCommands } from './unresolved.ts';
 import { awaitSteer, forget, nextWake, withWake } from './wakes.ts';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -393,20 +394,33 @@ export async function stopBackground(
 /**
  * The sandbox `workspaceId` was deleted or replaced, so the process of every open command in it is gone, a tool call's
  * included. They end now, truthfully. Another chat may have replaced the sandbox meanwhile, and what runs in the new one
- * goes on. Without an ID, the chat has no sandbox any more. Returns whether a background command ended, which nothing
- * else reports.
+ * goes on. Without an ID, the chat has no sandbox any more. Returns whether any ended.
  */
 export function endCommandsOfDeletedSandbox(host: ToolHost, workspaceId: string | undefined): boolean {
   const wasThere = ({ record }: Pick<Row, 'record'>) =>
     workspaceId === undefined || record.identity.workspaceId === workspaceId;
 
-  for (const operation of openCommands(host.store).filter(wasThere))
-    moveCommand(host, operation.call, { kind: 'sandbox_deleted' });
+  const calls = openCommands(host.store).filter(wasThere);
+  for (const { call } of calls) moveCommand(host, call, { kind: 'sandbox_deleted' });
   const open = listOpenBackground(host.store).filter(wasThere);
 
   host.store.transaction(() => {
     for (const { id } of open) move(host, id, { kind: 'sandbox_deleted' });
   });
 
-  return open.length > 0;
+  return calls.length > 0 || open.length > 0;
+}
+
+/** The sandbox that the session's commands run in. Undefined when it was deleted, and then they have ended. */
+export async function sandboxOfCommands(host: ToolHost): Promise<Sandbox | undefined> {
+  const workspaceId = host.store.place()?.workspaceId;
+
+  try {
+    return await toolWorkspace(host);
+  } catch (error) {
+    if (workspaceId !== undefined && !(await sandboxDeleted(host, workspaceId))) throw error;
+    endCommandsOfDeletedSandbox(host, workspaceId);
+
+    return undefined;
+  }
 }

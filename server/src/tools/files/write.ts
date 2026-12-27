@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-import { hasUnresolvedCommands } from '../../commands/interrupt.ts';
 import { UNRESOLVED } from '../../commands/state.ts';
+import { hasUnresolvedCommands } from '../../commands/unresolved.ts';
 import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { oneAtATime } from '../../lib/concurrency.ts';

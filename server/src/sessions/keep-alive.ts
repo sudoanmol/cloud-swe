@@ -1,7 +1,7 @@
 import { dueCommands } from '../commands/background-store.ts';
 import { endCommandsOfDeletedSandbox, refreshBackgrounds } from '../commands/background.ts';
-import { hasAwaitedCommand } from '../commands/interrupt.ts';
 import { openCommands } from '../commands/records.ts';
+import { hasAwaitedCommand } from '../commands/unresolved.ts';
 import { resyncSandbox } from '../environments/sync.ts';
 import { SessionStore, WORKER } from '../harness/session-store.ts';
 import { sharing, thread } from '../harness/threads.ts';
