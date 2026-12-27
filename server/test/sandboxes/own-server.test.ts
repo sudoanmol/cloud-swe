@@ -683,6 +683,29 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   await waitFor(() => !isRunning(), Boolean);
   await rig.run(child.id, 'Go', rig.bash('echo awake'));
   assert.equal(rig.lastOutput(), 'awake\n');
+
+  // Whoever reads its files probably reads on.
+  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  await rig.services().workspaces.whileActive(child.id, child.workspace.id, async () => undefined);
+  assert.match(renewed.at(-1) ?? '', /"idleSeconds":\d{3,}/);
+});
+
+test('a clone that waits for its sandbox lists no repository yet, so a stop of the server leaves none', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, workspace } = await rig.create();
+  vm.sleep(workspace.id);
+  vm.room = 0;
+  const clone = call('git_clone', { url: 'https://github.com/octo/none' });
+  await rig.accepted(await rig.send(id, 'go', undefined, clone));
+  await waits(rig, id);
+  assert.deepEqual((await rig.session(id)).repos, []);
+
+  await rig.restart(async () => rig.setIntercept(vm.intercept));
+  vm.room = Infinity;
+  await rig.settled(id);
+  assert.match(rig.lastOutput(), /Clone failed/);
+  assert.deepEqual((await rig.session(id)).repos, []);
 });
 
 test("a subagent's commits wait in line for the parent's sandbox, and the report says why when it can't be woken", async () => {

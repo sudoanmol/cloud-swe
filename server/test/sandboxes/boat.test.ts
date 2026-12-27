@@ -10,6 +10,7 @@ import { listSandboxes } from '../../src/sandboxes/index.ts';
 import { RoomLine } from '../../src/sandboxes/room.ts';
 import { installationId, readWorkspace, sessionCreation } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { call, printed, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
@@ -1410,7 +1411,8 @@ test('a subagent waits for no clone, and gets no sandbox before there is one', a
   await using server = await atBoat();
   const { rig, double } = server;
   const { id } = await rig.create();
-  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [] });
+  // As the chat's first clone is while it is under way, or after a stop cut it off.
+  rig.store(id).saveRepos(baseRepo(HELLO, 'hello'));
   await rig.run(id, 'Go', delegate);
   assert.equal(rig.lastResult()?.isError, true);
   assert.match(rig.lastOutput(), /Your clone of .* isn't there yet/);

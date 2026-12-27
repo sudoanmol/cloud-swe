@@ -6,13 +6,13 @@ import { runCommand } from '../commands/run.ts';
 import type { ShellProgress } from '../commands/supervisor.ts';
 import { otherAccountNote } from '../environments/sync.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
-import { callKey, type Diagnostic } from '../harness/entries.ts';
+import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines } from '../harness/output.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
 import { creditsCoAuthor, prepareClone } from './clone.ts';
-import { registerRepo, setBaseRepo, settleRepo } from './repos.ts';
+import { clonesIn, dropRepo, keepRepo, registerRepo, setBaseRepo } from './repos.ts';
 
 const CLONE_TIMEOUT_SECONDS = 600;
 
@@ -40,6 +40,15 @@ function cloneTarget(args: z.output<typeof cloneSchema>): { url: string; branch?
 const hasSucceeded = (progress: ShellProgress | undefined) =>
   progress?.kind === 'exited' && progress.termination === 'exit' && progress.exitCode === 0;
 
+/** Forgets a repository that certainly wasn't cloned, unless another chat in the sandbox has made a clone of it meanwhile. */
+async function takeBack({ store, workspaces }: ToolHost, target: { url: string; path: string }) {
+  const place = store.place();
+  const { sandbox } = place ? await workspaces.running(place.sessionId, place.workspaceId) : {};
+  const found = sandbox && (await clonesIn(sandbox, [target]).catch(() => undefined));
+
+  if (!found?.length) dropRepo(store, target.url);
+}
+
 export const cloneTool = (host: ToolHost): Tool =>
   defineTool({
     name: 'git_clone',
@@ -55,24 +64,26 @@ export const cloneTool = (host: ToolHost): Tool =>
       if (typeof target === 'string') return text(target, true);
       const { url, path } = target;
 
-      try {
-        registerRepo(host.store, url, path, callKey(call.ref));
-      } catch (error) {
-        return text(error instanceof Error ? error.message : 'Cannot register repository', true);
-      }
+      // Of a call that runs again, the command that it started says so.
+      let isOurs = readCommand(host.store, call.ref) !== undefined;
 
-      /** Ends this call's claim on the repository; a clone known not to have happened takes its registration back. */
-      const settle = (cloned: boolean) => settleRepo(host.store, target, callKey(call.ref), cloned);
+      /** Another call's registration stays, whatever became of this one. */
+      const settle = async (cloned: boolean) => {
+        if (cloned) keepRepo(host.store, target);
+        else if (isOurs) await takeBack(host, target);
+      };
 
       // Only before the command is saved: an outage in a replay can't take back a clone that already ran.
       const plan = async () => {
         try {
           const sandbox = await toolWorkspace(host, call.signal);
+          // Only now: the wait may be long, and a stop of the server in it would leave a repository that isn't there.
+          isOurs = registerRepo(host.store, url, path);
           const { script, root } = await prepareClone(host, sandbox, target);
 
           return { sandbox, input: { command: script, cwd: root, timeoutSeconds: CLONE_TIMEOUT_SECONDS } };
         } catch (error) {
-          settle(false);
+          await settle(false);
           throw error;
         }
       };
@@ -93,7 +104,7 @@ export const cloneTool = (host: ToolHost): Tool =>
       // this call made. A call refused before it saved a command, as when another command is unresolved, ran nothing.
       const failed = !isCloned && (failure === undefined || !saved);
 
-      settle(!failed);
+      await settle(!failed);
 
       if (!isCloned) {
         const why = failed ? otherAccountNote(host.store, url) : undefined;

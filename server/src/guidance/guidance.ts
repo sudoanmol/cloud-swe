@@ -270,11 +270,11 @@ export class Guidance {
       : { text, folder: this.#host.store.fromHome(repoSkillFolder(skill.repo, name)) };
   }
 
-  /** Repositories whose clone has ended, or was never a tool call's, and that weren't looked at yet. */
+  /** Repositories that weren't looked at yet. The clone of one may not be there: then a look finds nothing. */
   #unknownRepos() {
     const guidance = this.#host.store.guidance();
 
-    return this.#host.store.checkouts().filter(({ path, cloning }) => cloning === undefined && !guidance[path]);
+    return this.#host.store.checkouts().filter(({ path }) => !guidance[path]);
   }
 
   /**
