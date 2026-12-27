@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
-import { baseRepo } from '../support/fakes.ts';
+import { baseRepo, noImages } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { mcpServer } from '../support/mcp-server.ts';
@@ -29,6 +29,8 @@ const MAY_START_ANEW = {
   'a summary': 'it takes the place of the messages before it',
   'old output is shortened': 'only once the provider has forgotten the chat, so that all of it is written again anyway',
   'another model': 'each model has a cache of its own',
+  // Tested by itself, on many images: server/test/images/tool-images.test.ts.
+  'old images are left out': 'a request holds only so many bytes of them, and enough go at once to keep this rare',
 };
 
 const MODELS = {
@@ -250,7 +252,7 @@ test('only the steps that may start a new prompt do so', async () => {
     execute: ({ at }) => ({ output: `${at}\n${`${words(20)}\n`.repeat(300)}` }),
   });
 
-  const models = sessionModels({ modelKey: () => 'key' }, () => Promise.reject(new Error('It has no pictures')));
+  const models = sessionModels({ modelKey: () => 'key' }, noImages);
   await using rig = await runnerRig([search], { models });
 
   const run = async (name: string, asked: Call[] = []) => {
@@ -290,5 +292,9 @@ test('only the steps that may start a new prompt do so', async () => {
     globalThis.fetch = realFetch;
   }
 
-  assert.deepEqual(chat.check(Object.keys(MAY_START_ANEW)), ['old output is shortened', 'a summary', 'another model']);
+  assert.deepEqual(chat.check(['old output is shortened', 'a summary', 'another model']), [
+    'old output is shortened',
+    'a summary',
+    'another model',
+  ]);
 });

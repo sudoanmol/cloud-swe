@@ -10,6 +10,7 @@ import { z } from 'zod';
 
 import { imageRef } from '../../src/harness/entries.ts';
 import { Attachments } from '../../src/images/attachments.ts';
+import type { ModelImage } from '../../src/images/attachments.ts';
 import { keepImages } from '../../src/images/capture.ts';
 import { toolImages, withImages } from '../../src/images/image-refs.ts';
 import { withheldNote } from '../../src/images/image-size.ts';
@@ -123,29 +124,60 @@ test('a model request gets the newest images that fit, and a note for each one l
 
   const read: string[] = [];
 
-  const shown = await withImages(
-    messages,
-    async (id) => {
+  const images = {
+    modelLength: (id: string) => (id === 'refused' ? 0 : 40),
+    modelImage: async (id: string): Promise<ModelImage> => {
       read.push(id);
 
       return id === 'refused' ? { note: 'too big' } : { data: id.padEnd(40, '.'), mimeType: 'image/png' };
     },
-    100,
-  );
+  };
 
   const sent = (id: string) => ({ type: 'image', data: id.padEnd(40, '.'), mimeType: 'image/png' });
-  const [first, second, third] = shown.map(({ content }) => content);
-  assert.deepEqual(third, [{ type: 'text', text: 'too big' }, inline, sent('newest')]);
+  const [first, second, third] = (await withImages(messages, images, 120)).map(({ content }) => content);
+  assert.deepEqual(first, [{ type: 'text', text: 'look' }, sent('oldest'), sent('older')]);
   assert.equal(second, 'plain text');
-  assert.ok(Array.isArray(first));
-  assert.deepEqual([first[0], first[2]], [{ type: 'text', text: 'look' }, sent('older')]);
-  assert.match(first[1]?.type === 'text' ? first[1].text : '', /left out/);
+  assert.deepEqual(third, [{ type: 'text', text: 'too big' }, inline, sent('newest')]);
   assert.deepEqual(messages[0]?.content[1], image('oldest'), 'the messages given keep their references');
 
-  // Once one is left out, the rest are too, without reading their files.
+  // One too many: the oldest go until half the room is free, and their files aren't read.
   read.length = 0;
-  await withImages(messages, async (id) => (read.push(id), { data: 'x'.repeat(60), mimeType: 'image/png' }), 50);
-  assert.deepEqual(read, ['newest']);
+  const [cut, , kept] = (await withImages(messages, images, 100)).map(({ content }) => content);
+  assert.deepEqual(kept, third);
+  assert.ok(Array.isArray(cut));
+  for (const block of cut.slice(1)) assert.match(block.type === 'text' ? block.text : '', /left out/);
+  assert.deepEqual(read, ['refused', 'newest']);
+
+  const [, , none] = (await withImages(messages, images, 30)).map(({ content }) => content);
+  assert.match(JSON.stringify(none), /left out/, 'one that is too large by itself');
+});
+
+test('images that no longer fit are left out in large steps, so that few requests begin another way', async () => {
+  const images = {
+    modelLength: () => 10,
+    modelImage: async (id: string) => ({ data: id.padEnd(10, '.'), mimeType: 'image/png' as const }),
+  };
+
+  const messages: Message[] = [];
+  let before: string[] = [];
+  let anew = 0;
+
+  for (let index = 0; index < 100; index++) {
+    messages.push({
+      role: 'user',
+      content: [{ type: 'image', data: imageRef(`${index}`), mimeType: 'image/png' }],
+      timestamp: index,
+    });
+
+    const shown = (await withImages(messages, images, 200)).map((message) => JSON.stringify(message));
+    if (before.some((message, at) => message !== shown[at])) anew++;
+    before = shown;
+    const { length } = shown.filter((message) => message.includes('"type":"image"'));
+    assert.ok(length <= 20 && length >= Math.min(index + 1, 10), `${length} images`);
+  }
+
+  // Twenty fit, and ten more come between two cuts.
+  assert.equal(anew, 8);
 });
 
 const RequestBlock = z.looseObject({ type: z.string() });

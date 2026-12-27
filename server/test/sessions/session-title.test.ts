@@ -9,7 +9,7 @@ import { readEnv } from '../../src/env.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest, writeTitle } from '../../src/sessions/title.ts';
-import { baseRepo, fakeSession, storedSession, transcriptOf } from '../support/fakes.ts';
+import { baseRepo, fakeSession, noImages, storedSession, transcriptOf } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { generatedTitle, providerError, titleAnswer, titledMessage } from '../support/model-answer.ts';
 import { providers } from '../support/providers.ts';
@@ -76,7 +76,7 @@ test('every provider is asked for the title as JSON', async () => {
         env: readEnv({ ...settings, DATA_DIR: 'unused' }),
         store,
         inputs,
-        models: sessionModels({ modelKey: () => 'key' }, () => Promise.reject(new Error('No images here'))),
+        models: sessionModels({ modelKey: () => 'key' }, noImages),
         secrets: () => [],
         provider,
         changed: () => {},

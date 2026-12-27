@@ -65,7 +65,11 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const attachments = new Attachments(db, env.DATA_DIR, id);
   const live = new Live();
   const trace = new SessionTrace(id, secrets);
-  const models = sessionModels(credentials, (attachment) => attachments.modelImage(attachment), trace);
+  const models = sessionModels(
+    credentials,
+    { modelImage: (image) => attachments.modelImage(image), modelLength: (image) => attachments.modelLength(image) },
+    trace,
+  );
   const reconciler = commandReconciler(env, () => tools, changed);
   const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
   const guidance = new Guidance(tools);

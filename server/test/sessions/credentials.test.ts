@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/e
 import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 
 import { sessionProvider } from '../../src/sessions/pi-models.ts';
+import { noImages } from '../support/fakes.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model, storedText } from '../support/rig.ts';
@@ -16,10 +17,6 @@ test('synchronous provider failures and truncated streams terminate with sanitiz
   const provider = anthropicProvider();
   const [first] = provider.getModels();
   assert.ok(first);
-
-  const noImages = async () => {
-    throw new Error('No attachments in this test');
-  };
 
   for (const [streamSimple, errorMessage] of [
     [

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { threadTools } from '../../src/harness/orchestrator.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
-import { noThreads } from '../support/fakes.ts';
+import { noImages, noThreads } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call } from '../support/rig.ts';
@@ -51,9 +51,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
     },
   });
 
-  const models = sessionModels({ modelKey: (provider) => (keys.includes(provider) ? 'key' : undefined) }, () =>
-    Promise.reject(new Error('This chat has no attachments')),
-  );
+  const models = sessionModels({ modelKey: (provider) => (keys.includes(provider) ? 'key' : undefined) }, noImages);
 
   const tools = [look];
   const runner = await runnerRig(tools, { models });

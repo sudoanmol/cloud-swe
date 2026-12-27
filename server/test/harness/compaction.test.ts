@@ -9,7 +9,7 @@ import { worthCompacting } from '../../src/harness/context.ts';
 import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
-import { userSaid } from '../support/fakes.ts';
+import { noImages, userSaid } from '../support/fakes.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
@@ -120,7 +120,7 @@ const GPT = { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' } as const
 async function cachedChat({ model = CLAUDE, answers }: { model?: RunModel; answers: Said[] }) {
   const world = providers({ text: 'First' }, { text: 'Second' }, ...answers);
   answerFetch(world.outbound);
-  const models = sessionModels({ modelKey: () => 'key' }, () => Promise.reject(new Error('It has no attachments')));
+  const models = sessionModels({ modelKey: () => 'key' }, noImages);
   const build = defineTool({
     name: 'build',
     description: 'Builds it',

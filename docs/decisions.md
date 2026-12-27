@@ -83,7 +83,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Compacting by hand needs 40,000 tokens of messages** (2026-12-12), twice what a summary keeps. Below that it would cut less than it keeps.
 - **A small model of the chat's own provider writes the title** (2026-12-12, 2026-12-21): Claude Haiku 5.5, Gemini Helium or GPT-6 Luna. The first line stands in until then, and a rename always wins. It answers in JSON, because asked for plain text it wrote its reasoning first in 28 of 160 tries.
 - **Anthropic's message threads are off** (2026-12-21). They would only save upload, and they leave conversations kept elsewhere.
-- **Images are files on the server and go to the model as base64** (2026-12-21), filled in at request time, newest first, until the provider's limit. An image a model would refuse is stored and shown but replaced by a note (2026-11-30).
+- **Images are files on the server and go to the model as base64** (2026-12-21), filled in at request time. When they outgrow the provider's limit, the oldest are left out until only half the room is used (2026-12-26): one at a time, each new image would change an old message and lose the model's cache. An image a model would refuse is stored and shown but replaced by a note (2026-11-30).
 
 ## Tools
 

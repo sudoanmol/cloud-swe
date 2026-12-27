@@ -8,7 +8,7 @@ import { registerRepo } from '../../src/git/repos.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { writeTitle } from '../../src/sessions/title.ts';
-import { fakeSession, storedSession, transcriptOf } from '../support/fakes.ts';
+import { fakeSession, noImages, storedSession, transcriptOf } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { headers } from '../support/rig.ts';
@@ -103,9 +103,7 @@ for (const { provider, id, setting, host } of PROVIDERS) {
       attachments: [],
     });
 
-    const models = sessionModels({ modelKey: (asked) => (asked === provider ? key : undefined) }, () =>
-      Promise.reject(new Error('no images in a title request')),
-    );
+    const models = sessionModels({ modelKey: (asked) => (asked === provider ? key : undefined) }, noImages);
 
     await writeTitle({
       env: readEnv({ ...settings, ...DOCKER, DATA_DIR: 'unused' }),
