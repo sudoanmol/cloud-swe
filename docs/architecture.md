@@ -15,7 +15,7 @@ Bun process on 127.0.0.1:8787, run by systemd
   hourly sweep                                    services.ts
       |
       v
-DATA_DIR: state.db, attachments/, skills/
+DATA_DIR: state.db, lock, attachments/, skills/
 ```
 
 ## What is stored where
@@ -29,7 +29,7 @@ The sandbox owns the files, processes and Docker data of its chat. Which sandbox
 
 ## Starting and stopping
 
-- **Start:** the port is bound first, so a second server stops before it opens a chat. Images of chats with no row are removed. If `state.db` is missing beside images, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
+- **Start:** the server first locks its data folder (`lock`) for as long as its process lives, so a second one on the same data stops before it changes anything. Then it binds the port. Images of chats with no row are removed. If `state.db` is missing beside images, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
 - **Stop:** streams end, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
 - **Crash or power loss:** the same without the goodbye. Every commit is flushed, so the server knows about each command it sent.
 

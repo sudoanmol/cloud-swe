@@ -117,3 +117,16 @@ test('a server without its main database never starts an empty one beside images
     assert.throws(() => new Services(env), /state\.db is missing/);
     assert.deepEqual(await readdir(join(folder, 'attachments')), [basename(images)]);
   }));
+
+test('a second server never touches the data of one that runs, which a backup can still read', () =>
+  withFolder(async (folder) => {
+    const env = readEnv({ ...settings, DATA_DIR: folder });
+    const first = new Services(env);
+    const backup = new Database(join(folder, 'state.db'), { readwrite: true });
+    // As a newer one would find it, which has a change to make.
+    backup.run('PRAGMA user_version = 0');
+    assert.throws(() => new Services(env), /Another server runs on/);
+    assert.deepEqual(backup.query('PRAGMA user_version').get(), { user_version: 0 });
+    backup.close();
+    await first.close();
+  }));
