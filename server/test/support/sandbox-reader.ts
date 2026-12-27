@@ -77,7 +77,8 @@ export async function commandProgress(
 /** Runs a script in the session's sandbox (outside any tool) and returns its output and exit code. */
 export async function sandboxRun(workspaceId: string, script: string, timeoutMs = 30_000) {
   const name = crypto.randomUUID();
-  const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.rc`;
+  // Moved into place, or the code could be read before it is written.
+  const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.new; mv .${name}.new .${name}.rc`;
 
   const started = await sandboxFetch(workspaceId, '/commands', { method: 'POST', body: JSON.stringify({ command }) });
 
