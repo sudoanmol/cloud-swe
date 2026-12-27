@@ -126,6 +126,7 @@ The system prompt is the same all through a chat, so the model's cache holds. Wh
 - **`AGENTS.md`:** the one at the top of the base repository once its clone is there, and those of deeper folders with the first file tool that touches a file under them, or the first `bash` command that names the folder. At most 32 KB of each. The first answer never waits for them.
 - **Skills:** a list of names and when to use each, at most 12 KB. The `skill` tool loads the text of one. They come from `.agents/skills` of the chat's repositories, and from the owner's own, which [`deploy/skills.sh`](../deploy/skills.sh) copies to `<DATA_DIR>/skills`. The owner's wins a name. One that is only text needs no sandbox; the other files of one are copied into the sandbox, and only there do its scripts run.
 - **`/name`** at the start of a message loads that skill. It is the only way to one with `disable-model-invocation: true`, which isn't listed.
+- **What still runs,** right after a summary: its background commands and the subagents at work, with the calls that read and stop them (`commands/still-running.ts`).
 
 What the agent has already is read from the transcript, so after a summary or a rewind it is given again what it lost.
 

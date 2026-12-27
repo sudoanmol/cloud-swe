@@ -1,5 +1,6 @@
 import type { Credentials } from '../account/credentials.ts';
 import { commandReconciler } from '../commands/reconciler.ts';
+import { stillRunningDue } from '../commands/still-running.ts';
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { secretValues } from '../environments/environments.ts';
@@ -90,6 +91,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
         ...(waiting === null ? [] : [{ source: 'server', text: waiting }]),
         ...environmentDue(store, context),
         ...guidance.due(conversation, context),
+        ...stillRunningDue(store, context),
       ];
     },
     keepImages: keepImages(attachments),

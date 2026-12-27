@@ -112,6 +112,15 @@ export const subagents = (db: StateDb, id: string): Thread[] =>
     .all(id)
     .map(threadOf);
 
+/** What a chat last sent one of its subagents, its task or a message. */
+export const lastAsked = (db: StateDb, parent: string, id: string): string =>
+  db.sql
+    .query<{ text: string }, [string, string]>(
+      `SELECT text FROM thread_deliveries WHERE from_session_id = ? AND to_session_id = ? AND kind IN ('task', 'message')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(parent, id)?.text ?? '';
+
 /** The chats that work in the sandbox made for `id`: that one and the subagents that share it. */
 export const sharing = (db: StateDb, id: string): string[] => [
   id,
