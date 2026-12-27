@@ -72,14 +72,15 @@ var (
 	errStuck    = errors.New("connection doesn't end")
 )
 
-// pin says which host key the sandbox has, and returns false when the tunnel is for another one.
-func (t *tunnel) pin(key ssh.PublicKey) bool {
+// pin says which host key the sandbox has, and returns false when the tunnel is for another one. From the first time on the
+// tunnel is used, so that brings the hosts too.
+func (t *tunnel) pin(key ssh.PublicKey, hosts []string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.hostKey != nil {
 		return sameKey(t.hostKey, key)
 	}
-	t.hostKey = key
+	t.hostKey, t.hosts = key, hosts
 	close(t.pinned)
 	return true
 }

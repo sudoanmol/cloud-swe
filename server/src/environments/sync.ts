@@ -137,6 +137,15 @@ async function askGitHub(
 const sameToken = (a: GitHubState, b: GitHubState | undefined) =>
   a.account === b?.account && a.expiresAt === b.expiresAt;
 
+const withSecrets = (
+  { store }: KeysHost,
+  environment: string | null,
+  github: HostHeaders | undefined,
+): HostHeaders => ({
+  ...github,
+  ...(environment ? networkHeaders(store.db, environment) : {}),
+});
+
 /** The headers' part of a sync, when a secret changed or the GitHub token is due. Returns whose token they now carry. */
 async function syncHeaders(
   host: KeysHost,
@@ -153,9 +162,8 @@ async function syncHeaders(
   const asked = await askGitHub(host, baseOwner, ownToken, warn);
 
   if (!secretsChanged && (!asked || sameToken(asked.github, github))) return asked?.github ?? github;
-  const secretHeaders = environment ? networkHeaders(host.store.db, environment) : {};
   // Without GitHub's answer the network secrets still go in, and the next command asks it again.
-  await sandbox.setHeaders({ ...asked?.headers, ...secretHeaders });
+  await sandbox.setHeaders(withSecrets(host, environment, asked?.headers));
 
   return asked?.github;
 }
@@ -178,6 +186,14 @@ function wanted({ store }: Pick<ToolHost, 'store'>) {
   const content = JSON.stringify(Object.fromEntries(Object.entries(values).toSorted(([a], [b]) => a.localeCompare(b))));
 
   return { environment, ownToken, content, secrets: sha256(JSON.stringify({ revision, ownToken })) };
+}
+
+/** All headers that the chat's sandbox is to have now. */
+export async function wantedHeaders(host: KeysHost): Promise<HostHeaders> {
+  const { environment, ownToken } = wanted(host);
+  const asked = await askGitHub(host, ownerOf(host.store.repos().baseUrl ?? ''), ownToken, undefined);
+
+  return withSecrets(host, environment, asked?.headers);
 }
 
 /** Whether the headers of a sandbox are gone, and only this server can bring them back. */

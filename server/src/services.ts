@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
-import { forgetEnvFile } from './environments/sync.ts';
+import { forgetEnvFile, wantedHeaders } from './environments/sync.ts';
 import { SessionStore } from './harness/session-store.ts';
 import { attachmentsRoot } from './images/attachments.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
 import { Mcp } from './mcp/index.ts';
+import { headersFrom } from './sandboxes/boat.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
+import { chatOf } from './sandboxes/store.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
 import { tellWentBack } from './sessions/workspace-ready.ts';
@@ -62,6 +64,13 @@ export class Services {
         goesBack: (sessionId, savedAt) => tellWentBack(this.db, sessionId, savedAt),
       },
     );
+
+    headersFrom(async (sandboxId) => {
+      const chat = chatOf(this.db, sandboxId);
+
+      // Nothing runs yet in one without a row, and its set-up brings them.
+      return chat ? wantedHeaders({ env, credentials: this.credentials, store: new SessionStore(this.db, chat) }) : {};
+    });
 
     this.sessions = new Sessions(this);
 

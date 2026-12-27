@@ -39,4 +39,4 @@ The header must be one made for keys, and not for a proxy. Servers repeat others
 - **A key in the URL or body, or a signed request** (AWS SigV4), needs a variable. The agent and the transcript can see a variable, so use a dev-only key there.
 - **A program with a fixed certificate list** (Python `stripe`) needs its own setting pointed at `$SSL_CERT_FILE`.
 
-**What it doesn't cover:** code in the sandbox can use the key on its hosts while the chat runs, and a host that repeats request headers gives it away. Allow only hosts you trust. Our own sandbox server holds the finished headers in a database on its encrypted disk, and the service beside the app server only in memory.
+**What it doesn't cover:** code in the sandbox can use the key on its hosts while the chat runs, and a host that repeats request headers gives it away. Allow only hosts you trust. Our own sandbox server holds the finished headers in a database on its encrypted disk, and the service beside the app server only in memory. So the app server brings them each time it opens a tunnel, and works them out anew when it has just restarted.

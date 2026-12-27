@@ -203,6 +203,14 @@ export function listWorkspaces(db: StateDb): WorkspaceEntry[] {
 export const knownSandbox = (db: StateDb, sandboxId: string): boolean =>
   db.sql.query('SELECT 1 FROM workspaces WHERE sandbox_id = ?').get(sandboxId) !== null;
 
+/** The chat whose sandbox this is, unless that is deleted or the sandbox has no row yet. */
+export const chatOf = (db: StateDb, sandboxId: string): string | undefined =>
+  db.sql
+    .query<{ id: string }, [string]>(
+      'SELECT id FROM sessions WHERE id IN (SELECT session_id FROM workspaces WHERE sandbox_id = ?)',
+    )
+    .get(sandboxId)?.id;
+
 /**
  * A new sandbox's first row, which ends the hold of its creation. One made for a session deleted meanwhile is
  * written as `deleting`, and the next sweep deletes it.

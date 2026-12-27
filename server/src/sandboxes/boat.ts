@@ -280,10 +280,13 @@ async function closeTunnel(env: ProviderKeys, sandboxId: string, signal: AbortSi
 
 /**
  * The headers of each sandbox, for the next time its tunnel is opened: the service that holds the tunnels forgets them
- * when it restarts. After a restart of this server none are known, and the next command brings them all
- * (`hasHeaders`).
+ * when it restarts. After a restart of this server none are known until it has given them all again (`hasHeaders`).
  */
 const headersOf = new Map<string, HostHeaders>();
+
+/** Where the headers come from that a sandbox should have, for a tunnel that opens while they aren't known here. */
+let wantedHeaders: (sandboxId: string) => Promise<HostHeaders> = async () => ({});
+export const headersFrom = (source: typeof wantedHeaders) => void (wantedHeaders = source);
 
 /** The address that Boat sees this server at, the only one it lets in. Asked for again when a tunnel can't be opened. */
 let ownAddress: string | undefined;
@@ -331,14 +334,20 @@ async function login(env: ProviderKeys, sandboxId: string, start: AbortSignal) {
 /** Opens the tunnel of a sandbox that is ready. The agent's programs use it from then on. */
 async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
   const place = await login(env, sandboxId, signal);
+  const wanted = headersOf.get(sandboxId) ?? (await wantedHeaders(sandboxId));
+  // Some may have been set meanwhile.
+  const headers = headersOf.get(sandboxId) ?? wanted;
 
-  const response = await tunnels(env, 'PUT', `/sandboxes/${sandboxId}`, within(signal, TUNNEL_MS), {
-    ...place,
-    chat,
-    headers: headersOf.get(sandboxId) ?? {},
-  });
+  const give = async (route: string, body: object) => {
+    const response = await tunnels(env, 'PUT', `/sandboxes/${sandboxId}${route}`, within(signal, TUNNEL_MS), body);
 
-  if (!response.ok) throw new WorkspaceError('unavailable', response.status);
+    if (!response.ok) throw new WorkspaceError('unavailable', response.status);
+  };
+
+  await give('', { ...place, chat, headers });
+  const newer = headersOf.get(sandboxId);
+  // Set while it opened, when there was no tunnel yet to set them at.
+  if (newer && newer !== headers) await give('/headers', { headers: newer });
 }
 
 /**
@@ -741,9 +750,8 @@ export const boat: Provider = {
     const wanted = { ...START, keepFiles: true, ttlSeconds };
 
     for (;;) {
-      const savedAt = box.snapshotCompletedAt ?? undefined;
       // Before the start, so that a stop of the server right after it doesn't hide what is gone.
-      if (box.state === 'error') goesBack(savedAt);
+      if (box.state === 'error') goesBack(box.snapshotCompletedAt ?? undefined);
 
       try {
         await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted);

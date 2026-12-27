@@ -1101,15 +1101,39 @@ test('a tunnel that is gone is opened again with its headers, and the command th
   assert.equal(await sandboxFile(workspace.id, 'made'), 'once\n');
   assert.deepEqual(box.inboundAllow, ['192.0.2.99']);
   assert.match(headers(), /the-key/);
+  assert.equal(double.starts.length, 1);
 
   // Both restarted, so nobody knows the headers. This forgets them as a new process would.
   rig.setIntercept(() => Response.json({}));
   await boat.delete({ ...double.settings, ...NO_KEYS }, box.id, AbortSignal.timeout(5000));
   rig.setIntercept(double.intercept);
   double.tunnels.clear();
+  const opened = () => rig.requests('PUT', new RegExp(`/sandboxes/${box.id}$`));
+  const before = opened().length;
+  double.sleep(workspace.id);
   await rig.run(id, 'once more', rig.bash('true'));
   assert.match(headers(), /the-key/);
-  assert.equal(double.starts.length, 1);
+  assert.match(opened()[before]?.body ?? '', /the-key/, 'a wake never opens it without them');
+});
+
+test('a key that changes while a tunnel opens is the one it has then', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create(await withKey(rig));
+  await rig.run(id, 'go', rig.bash('true'));
+  const box = double.of(workspace.id)?.id ?? '';
+  const asked = (path: string) => rig.requests('PUT', new RegExp(`/sandboxes/${box}${path}$`)).length;
+  double.tunnels.clear();
+  double.connectMs = 400;
+  const [opens, sets] = [asked(''), asked('/headers')];
+  const run = rig.run(id, 'again', rig.bash('true'));
+  await waitFor(() => asked('') > opens, Boolean);
+  const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  setNetworkSecret(rig.services().db, 'dev', 'KEY', { value: 'newer-one', ...access });
+  await waitFor(() => asked('/headers') > sets, Boolean);
+  assert.equal(double.tunnels.has(box), false, 'it still opens');
+  await run;
+  assert.match(JSON.stringify(double.tunnels.get(box)?.headers), /newer-one/);
 });
 
 test('headers that nobody knows any more go in again with any change to the environments, before a command', async () => {
