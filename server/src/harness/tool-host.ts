@@ -3,6 +3,7 @@ import type { Env } from '../env.ts';
 import type { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
+import { readWorkspace } from '../sandboxes/store.ts';
 import type { Services } from '../services.ts';
 import type { SessionStore } from './session-store.ts';
 import type { Transcript } from './store.ts';
@@ -16,15 +17,22 @@ export type ToolHost = {
   mcp: Services['mcp'];
   // Stops commands no tool call owns any more (commands/interrupt.ts).
   reconciler: Job;
+  /** Called once a tool has woken the sandbox, which has the keep-alive look after it at once. */
+  woken: () => void;
 };
 
 /**
  * The session's sandbox, waited for while it is being made, and resumed if it was stopped. Throws the reason when it
  * can't run. A tool passes its abort signal, so a stopped run doesn't wait.
  */
-export function toolWorkspace(
-  { store, workspaces }: Pick<ToolHost, 'store' | 'workspaces'>,
+export async function toolWorkspace(
+  { store, workspaces, woken }: Pick<ToolHost, 'store' | 'workspaces' | 'woken'>,
   signal?: AbortSignal,
 ): Promise<Sandbox> {
-  return workspaces.binding(store.id, store.requireSession().workspace.id, signal);
+  const { id } = store.requireSession().workspace;
+  const slept = readWorkspace(store.db, id)?.state === 'stopped';
+  const sandbox = await workspaces.binding(store.id, id, signal);
+  if (slept) woken();
+
+  return sandbox;
 }

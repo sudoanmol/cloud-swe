@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
+import { z } from 'zod';
+
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
 import {
   background,
@@ -193,7 +195,7 @@ test('cancelling a run leaves its commands running; a stop by the route or bash_
   );
   assert.equal(await rig.boxState(id), 'stopped');
 
-  await run(rig, session);
+  await run(rig, session, [rig.bash('true')]);
 
   const ended = await waitFor(
     () => output(rig, session, asleep.id),
@@ -248,6 +250,15 @@ test('nine parallel starts leave eight running and one refusal; bash_output list
 
   await run(rig, other, [call('bash_output', { id: printer.id, offset: 2 })]);
   assert.match(rig.lastOutput(), /Output bytes 2–6 of 6\.\ncdef\nNext offset: 6$/);
+
+  // Both answers name the file with all of it, for when the server has forgotten the command.
+  const { entries } = await rig.history(other.id);
+  const cards = entries.flatMap((entry) => (entry.kind === 'tool' ? [entry] : []));
+
+  for (const name of ['bash_background', 'bash_output']) {
+    const { log } = z.object({ log: z.string() }).parse(cards.findLast((card) => card.name === name)?.details);
+    assert.equal(await sandboxFile(other.workspace.id, log), 'abcdef');
+  }
 
   // A read is cut to what is kept of a tool's answer, so the text arrives whole with the offset that follows it:
   // one line longer than a read, then more lines than a read holds.

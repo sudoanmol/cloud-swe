@@ -11,6 +11,8 @@ import { model, refusal, storedText, userMessage, waitFor } from '../support/rig
 const rawDetail = 'raw-provider-detail-never-persist';
 const apiKey = 'compaction-key-never-persist';
 const SUMMARY = 'SUMMARY-OF-EARLIER-WORK';
+/** A summary in the format that is asked for. */
+const summarized = () => modelAnswer(model.id, [], { text: `## Goal\n${SUMMARY}\n\n## Next Steps\n(none)` });
 
 // Enough text that there is an old prefix to summarize (it keeps the newest ~20k estimated tokens).
 const bulk = (label: string) => `${label} ` + 'lorem '.repeat(10_000);
@@ -30,11 +32,11 @@ test(
     let inputTokens = 3;
 
     const turn = () => modelAnswer(model.id, [], { inputTokens });
-    const normal = (kind: Kind) => (kind === 'summary' ? modelAnswer(model.id, [], { text: SUMMARY }) : turn());
+    const normal = (kind: Kind) => (kind === 'summary' ? summarized() : turn());
     let respond: (kind: Kind, body: string) => Response | Promise<Response> = normal;
 
     rig.setAnswer((body) => {
-      const kind = body.includes('context summarization assistant') ? 'summary' : 'turn';
+      const kind = body.includes('structured context checkpoint summary') ? 'summary' : 'turn';
 
       if (kind === 'summary') summaries++;
       else turns.push(body);
@@ -95,7 +97,7 @@ test(
         if (kind === 'turn') return turn();
         await summaryGate;
 
-        return modelAnswer(model.id, [], { text: SUMMARY });
+        return summarized();
       };
 
       await send(threshold, 'after the threshold');
@@ -167,7 +169,7 @@ test(
       reset();
       let overflowed = false;
       respond = (kind) => {
-        if (kind === 'summary') return modelAnswer(model.id, [], { text: SUMMARY });
+        if (kind === 'summary') return summarized();
 
         if (overflowed) return turn();
         overflowed = true;
@@ -188,7 +190,7 @@ test(
       reset();
       respond = (kind) =>
         kind === 'summary'
-          ? modelAnswer(model.id, [], { text: SUMMARY })
+          ? summarized()
           : providerError(
               400,
               'invalid_request_error',
@@ -276,10 +278,10 @@ test('one manual summary runs at a time, and one cut off by a restart goes on wi
   let summaries = 0;
 
   rig.setAnswer((body) => {
-    if (!body.includes('context summarization assistant')) return modelAnswer(model.id);
+    if (!body.includes('structured context checkpoint summary')) return modelAnswer(model.id);
     summaries++;
 
-    return summaries === 1 ? held.promise : modelAnswer(model.id, [], { text: SUMMARY });
+    return summaries === 1 ? held.promise : summarized();
   });
 
   try {

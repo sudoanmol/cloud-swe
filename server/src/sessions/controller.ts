@@ -70,7 +70,7 @@ export class SessionController {
   constructor(deps: SessionDeps, id: string) {
     const { env } = deps;
     const changed = () => this.publish();
-    this.host = sessionHost(deps, id, changed);
+    this.host = sessionHost(deps, id, changed, () => this.keepAlive.watch());
     this.store = this.host.store;
     const { host, store } = this;
 
@@ -89,7 +89,7 @@ export class SessionController {
     });
 
     // Delivers server-written follow-ups (answers, secret request outcomes) until each is admitted. Delivery is refused
-    // while the session is settling or has no model, and can fail when a sandbox will not resume.
+    // while the session is settling or has no model, and can fail when a deleted sandbox can't be replaced.
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
@@ -254,7 +254,7 @@ export class SessionController {
       return success(receipt);
     } finally {
       if (traced && !admitted) host.trace.endRun('refused');
-      // Also after a refusal: the sandbox may have been woken for the message, and the first step sets its deadline.
+      // Also after a refusal: a new sandbox may have been made for the message, and the first step sets its deadline.
       this.keepAlive.watch();
       this.publish();
     }

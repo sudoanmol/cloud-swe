@@ -129,7 +129,7 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
   type Client = Awaited<ReturnType<typeof connect>>;
 
   // Each call connects, because connecting resumes a paused sandbox: a command being polled continues after E2B pauses
-  // the sandbox at its plan's limit. Callers must therefore only reach the sandbox when it may run: a run's tools and keep-alive, a message admitted past the cap, or stopping orphans.
+  // the sandbox at its plan's limit. Callers must therefore only reach the sandbox when it may run: a run's tools and keep-alive, or stopping orphans.
   async function on<Result>(signal: AbortSignal, call: (client: Client) => Promise<Result>): Promise<Result> {
     try {
       return await call(await connect(env, sandboxId, signal));

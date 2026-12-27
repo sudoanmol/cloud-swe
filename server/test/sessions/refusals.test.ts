@@ -81,9 +81,9 @@ test('requests the server can not serve are refused with a status and a code tha
     },
   );
 
-  await t.test('a sandbox that will not start is 503 sandbox_not_ready', async () => {
-    await rig.sandbox(session.workspace.id, '/stop', '{}');
-    rig.setIntercept(({ path }) => (path.endsWith('/resume') ? new Response('no', { status: 503 }) : undefined));
+  await t.test('a deleted sandbox that cannot be replaced is 503 sandbox_not_ready', async () => {
+    await rig.sandbox(session.workspace.id, '', undefined, 'DELETE');
+    rig.setIntercept(({ method }) => (method === 'PUT' ? new Response('no', { status: 400 }) : undefined));
     assert.deepEqual(await refusal(await rig.send(session.id, 'Hello')), { status: 503, code: 'sandbox_not_ready' });
     rig.setIntercept(() => undefined);
     await rig.run(session.id, 'Hello');

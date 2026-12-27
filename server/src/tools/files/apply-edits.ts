@@ -1,3 +1,5 @@
+import { nearest, reindented } from './near-miss.ts';
+
 type Edit = { oldText: string; newText: string };
 type Match = { edit: number; start: number; end: number; newText: string };
 
@@ -14,6 +16,8 @@ const plain = (text: string) =>
 // Spaces at the end of a line, and in a file also those at its very end. Each run is looked at from its start only.
 const LINE_ENDS = /(?<![^\S\n])[^\S\n]+(?=\n)/g;
 const FILE_ENDS = /(?<![^\S\n])[^\S\n]+(?=\n|$)/g;
+
+const loosely = (oldText: string) => plain(oldText).replace(LINE_ENDS, '');
 
 /** `text` without what `left` matches, and where in `text` a position of it is. */
 function without(text: string, left: RegExp) {
@@ -35,23 +39,25 @@ function without(text: string, left: RegExp) {
 
 /**
  * Where each edit's text is in `text`, in the file's order: as it is written, or else where only quotes, dashes, spaces or
- * line ends differ. Throws what the model must change when one has no one place.
+ * line ends differ, or all of its indentation alike. Throws what the model must change when one has no one place.
  */
 function locate(text: string, edits: readonly Edit[], path: string): Match[] {
   const isOne = edits.length === 1;
   const exact = without(text, /\r(?=\n)/g);
   const loose = without(plain(text), FILE_ENDS);
 
-  const matches = edits.map(({ oldText, newText }, edit): Match => {
+  const matches = edits.map((asked, edit): Match => {
     const name = isOne ? 'the text' : `edits[${edit}]`;
+    const isThere = exact.kept.includes(asked.oldText) || loose.kept.includes(loosely(asked.oldText));
+    const { oldText, newText } = isThere ? asked : (reindented(exact.kept, asked) ?? asked);
     const isExact = exact.kept.includes(oldText);
     const { kept, origin } = isExact ? exact : loose;
-    const wanted = isExact ? oldText : plain(oldText).replace(LINE_ENDS, '');
+    const wanted = isExact ? oldText : loosely(oldText);
     const start = kept.indexOf(wanted);
 
     if (start === -1)
       throw new Error(
-        `Could not find ${name} in ${path}. The oldText must match exactly including all whitespace and newlines.`,
+        `Could not find ${name} in ${path}. The oldText must match exactly including all whitespace and newlines.${nearest(exact.kept, oldText)}`,
       );
 
     if (kept.includes(wanted, start + 1))

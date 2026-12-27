@@ -52,7 +52,8 @@
 
   Last confirmed against the code on 2026-12-25. The runner reads what to do from the database before
   each step, and ends a run whose cancellation is saved before anything else, also after a restart. A
-  run that fails with its summary ends in the same write as the summary.
+  run that fails with its summary ends in the same write as the summary. Asking for the last request
+  again, to keep its prompt cache while a command runs, changes no input.
 *)
 EXTENDS Naturals, FiniteSets
 

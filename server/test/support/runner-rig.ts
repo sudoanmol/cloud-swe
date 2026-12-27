@@ -40,7 +40,7 @@ export const refuses = (code: Parameters<typeof failureMessage>[0]) =>
  * A runner over a database in memory, with a clock that only the test moves. Its model is a scripted one, unless `models`
  * has others.
  */
-export async function runnerRig(tools: Tool[] = [], models?: RunnerHost['models']) {
+export async function runnerRig(tools: Tool[] = [], { models }: { models?: RunnerHost['models'] } = {}) {
   const scope = Effect.runSync(Scope.make());
   const clock = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)));
   const store = storedSession();
@@ -62,7 +62,7 @@ export async function runnerRig(tools: Tool[] = [], models?: RunnerHost['models'
         live,
         models: models ?? scripted,
         tools: () => tools,
-        systemPrompt: () => 'Be brief.',
+        systemPrompt: 'Be brief.',
         notices: () => [],
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),

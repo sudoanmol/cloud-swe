@@ -66,11 +66,11 @@ async function replaceWorkspace(host: ToolHost, session: StoredSession) {
   return undefined;
 }
 
-/** Undefined once the sandbox is usable, else the error to answer the message with. */
+/** Undefined once the session can take a message, its sandbox asleep or not, else the error to answer it with. */
 export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undefined> {
   const session = host.store.requireSession();
-  const resumed = await host.workspaces.resume(session.id, session.workspace.id);
-  const refused = resumed === 'expired' ? await replaceWorkspace(host, session) : resumed;
+  const unready = await host.workspaces.ready(session.id, session.workspace.id);
+  const refused = unready === 'expired' ? await replaceWorkspace(host, session) : unready;
 
   if (!refused) return undefined;
 

@@ -20,7 +20,7 @@ export const SKILL_BYTES = 64 * 1024;
 const LIST_INTRO =
   'Skills are instructions for a kind of task. When a task fits one, load it with the `skill` tool before you start.';
 
-type Host = Pick<ToolHost, 'env' | 'mcp' | 'store' | 'transcript' | 'workspaces'>;
+type Host = Pick<ToolHost, 'env' | 'mcp' | 'store' | 'transcript' | 'workspaces' | 'woken'>;
 export type FoundSkill = { name: string } & ({ text: string } | { repo: string });
 
 const lineOf = ({ name, description }: Skill) => `- ${name}: ${description}`;

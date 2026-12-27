@@ -73,7 +73,7 @@ test('keep-alive renews while a run is active, then shortens the deadline once w
   );
 });
 
-test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next message resumes it', async () => {
+test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next tool call resumes it', async () => {
   await using rig = await lifecycleRig(KEEPALIVE);
 
   const session = await rig.create();
@@ -91,7 +91,7 @@ test('a sandbox paused mid-run keeps its command, which the run resumes; a pause
   assert.match(result?.output ?? '', /started[\s\S]*survived/, 'the command continued where it paused');
   assert.ok(rig.requests('POST', /\/resume$/).length > before, 'the active run resumed the sandbox');
 
-  // Once the keep-alive has seen the run end, nothing resumes the sandbox until the next message.
+  // Once the keep-alive has seen the run end, nothing resumes the sandbox until the next tool call.
   await waitFor(
     async () => rig.requests('POST', /\/ttl$/).length,
     (count) => count >= 1,

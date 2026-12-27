@@ -137,7 +137,7 @@ test('compaction adds its marker to the stream and takes nothing away', async ()
   await using rig = await lifecycleRig();
 
   rig.setAnswer((body) =>
-    modelAnswer(model.id, [], { text: body.includes('context summarization assistant') ? 'SUMMARY' : 'ok' }),
+    modelAnswer(model.id, [], { text: body.includes('structured context checkpoint summary') ? 'SUMMARY' : 'ok' }),
   );
 
   const session = await rig.create();

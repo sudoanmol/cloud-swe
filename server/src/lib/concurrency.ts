@@ -20,6 +20,24 @@ export function singleFlight<T>() {
   };
 }
 
+/**
+ * Runs `work` to its end. An interruption aborts its signal and then waits for it, so whatever stopped a run knows that
+ * nothing of it is still going on.
+ */
+export const settled = <A>(work: (signal: AbortSignal) => Promise<A>): Effect.Effect<A> =>
+  Effect.suspend(() => {
+    const controller = new AbortController();
+    const done = work(controller.signal);
+
+    return Effect.promise(() => done).pipe(
+      Effect.onInterrupt(() => {
+        controller.abort();
+
+        return Effect.promise(() => done.catch(() => undefined));
+      }),
+    );
+  });
+
 /** Waits until `work` ends, however it does, or `ms` pass, after which it goes on by itself. */
 export const waitAtMost = (ms: number, work: () => Promise<unknown>): Promise<void> =>
   Effect.tryPromise(work).pipe(Effect.timeout(ms), Effect.ignore, Effect.runPromise);

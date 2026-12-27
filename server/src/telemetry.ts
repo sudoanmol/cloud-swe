@@ -216,7 +216,7 @@ export async function tracedWake<T>(
 }
 
 /** What a request to the model is for: the agent's next step, a summary of the chat, or the chat's title. */
-type ChatPurpose = 'answer' | 'compaction' | 'title';
+type ChatPurpose = 'answer' | 'compaction' | 'title' | 'warming';
 
 /** Traces one chat. Every part of a run is a child of its `agent.run`. */
 export class SessionTrace {
@@ -304,7 +304,7 @@ export class SessionTrace {
 
     const span = startSpan(
       this.#id,
-      'gen_ai.chat',
+      purpose === 'warming' ? 'cache.warming' : 'gen_ai.chat',
       {
         'langfuse.observation.type': 'generation',
         'gen_ai.operation.name': 'chat',

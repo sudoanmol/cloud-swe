@@ -3,8 +3,8 @@ import { z } from 'zod';
 
 import type { Call } from './rig.ts';
 
-/** What a scripted model answers, whichever provider it is of. */
-export type Said = { thinking?: string; text?: string; calls?: Call[] };
+/** What a scripted model answers, whichever provider it is of, or the HTTP status its provider fails with instead. */
+export type Said = { thinking?: string; text?: string; calls?: Call[]; status?: number };
 
 /** One request as a provider got it: the results it holds, in order, and how large it is. */
 type Asked = {
@@ -342,6 +342,8 @@ export function providers(...script: Said[]) {
     const said = script.shift();
 
     if (!said) throw new Error('The script has no answer left');
+    const { status } = said;
+    if (status) return Response.json({ error: { message: status === 529 ? 'Overloaded' : 'Refused' } }, { status });
 
     return ANSWERS[provider](said, model, tokens);
   };

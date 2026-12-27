@@ -64,8 +64,8 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
   const asleep = await output(rig, session, ticking.id);
   assert.equal(asleep.live, false);
 
-  // A message wakes it, as in real use; its keep-alive tick is the first look after the gap.
-  await run(rig, session);
+  // A tool wakes it, as in real use; the keep-alive tick that follows is the first look after the gap.
+  await run(rig, session, [rig.bash('true')]);
   const resumed = await output(rig, session, ticking.id);
   assert.deepEqual(
     [resumed.live, resumed.command.state],
