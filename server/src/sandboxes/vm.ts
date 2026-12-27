@@ -1,0 +1,272 @@
+// The client of our own sandbox server (sandbox-host/), which runs each sandbox in a VM of its own.
+
+import { Buffer } from 'node:buffer';
+import { setTimeout } from 'node:timers/promises';
+
+import { WorkspaceId } from '@cloud-swe/protocol';
+import { z } from 'zod';
+
+import { sandboxDiskKey } from '../db/vault.ts';
+import { quote } from '../lib/text.ts';
+import { WorkspaceError } from './errors.ts';
+import {
+  checkFileSize,
+  FileContent,
+  FileError,
+  fileLimit,
+  type HostHeaders,
+  type Provider,
+  type ProviderKeys,
+  RemoteFileInfo,
+  type SandboxApi,
+  startHeard,
+  statusError,
+} from './provider.ts';
+
+const State = z.strictObject({ state: z.enum(['starting', 'running', 'stopped']) });
+const Listed = z.array(z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }));
+// As large as the Docker double's, for the same callers.
+const ExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
+
+const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
+
+type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
+
+type Json =
+  | { installationId: string; id?: string }
+  | { workingSeconds: number }
+  | { idleSeconds: number }
+  | { path: string }
+  | { command: string; timeoutMs?: number }
+  | { headers: HostHeaders }
+  | { key: string };
+
+async function send(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Json | Uint8Array) {
+  if (!env.SANDBOX_HOST_URL || !env.SANDBOX_HOST_TOKEN) throw new WorkspaceError('configuration');
+  const isFile = body instanceof Uint8Array;
+
+  return fetch(new URL(`/v1${path}`, env.SANDBOX_HOST_URL), {
+    method,
+    headers: {
+      Authorization: `Bearer ${env.SANDBOX_HOST_TOKEN}`,
+      'Content-Type': isFile ? 'application/octet-stream' : 'application/json',
+    },
+    body: isFile || body === undefined ? body : JSON.stringify(body),
+    signal,
+    // Bun would cut a connection that is quiet for 5 minutes, as one that waits for a command's end is.
+    timeout: false,
+  });
+}
+
+/**
+ * One call. After a reboot the server has no key for its disk and refuses everything with 423: then it gets the key, and
+ * the call goes again, which is safe even for a command because nothing was done.
+ */
+async function call(env: ProviderKeys, method: Method, path: string, signal: AbortSignal, body?: Json | Uint8Array) {
+  const response = await send(env, method, path, signal, body);
+
+  if (response.status !== 423) return response;
+  const key = env.SANDBOX_HOST_DISK_KEY ?? (env.MASTER_KEY && sandboxDiskKey(env.MASTER_KEY));
+
+  if (!key) throw new WorkspaceError('configuration');
+  const unlocked = await send(env, 'POST', '/unlock', signal, { key });
+
+  if (!unlocked.ok) throw new WorkspaceError(unlocked.status === 403 ? 'configuration' : 'unavailable');
+
+  return send(env, method, path, signal, body);
+}
+
+/** Why the server didn't do it. Every answer of its own that isn't a success means that nothing was made. */
+function refusal({ status }: Response) {
+  if (status === 401) return new WorkspaceError('configuration');
+  // 503 and 507 are no room in memory or on the disk.
+  const refused = (status >= 400 && status < 500) || status === 503 || status === 507;
+
+  return new WorkspaceError(refused ? 'refused' : 'unavailable');
+}
+
+const isGone = ({ status }: Response) => status === 404 || status === 410;
+
+/** Asks about one sandbox or changes it, and returns its state. */
+async function state(
+  env: ProviderKeys,
+  method: Method,
+  sandboxId: string,
+  signal: AbortSignal,
+  route = '',
+  body?: Json,
+) {
+  if (!WorkspaceId.safeParse(sandboxId).success) throw new WorkspaceError('invalid_response');
+  const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body);
+
+  if (isGone(response)) return 'deleted' as const;
+
+  if (!response.ok) throw refusal(response);
+
+  return State.parse(await response.json()).state;
+}
+
+/** Reads until the command's first line, which says that it started, and returns what reads the rest. */
+async function started({ body }: Response) {
+  const reader = (body as ReadableStream<Uint8Array> | null)?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+
+  while (reader && !text.includes('\n')) {
+    const { done, value } = await reader.read();
+
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+
+  if (!reader || !text.startsWith('{"started":true}\n')) throw statusError(500);
+
+  return reader;
+}
+
+async function readToEnd(reader: Awaited<ReturnType<typeof started>>) {
+  while (!(await reader.read()).done);
+}
+
+function open(env: ProviderKeys, sandboxId: string): SandboxApi {
+  async function request(method: Method, route: string, signal: AbortSignal, body?: Json | Uint8Array) {
+    const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body);
+
+    if (isGone(response)) throw statusError(404);
+    if (response.status === 413) throw new FileError('invalid', 'It is too large');
+    if (!response.ok) throw statusError(response.status);
+
+    return response;
+  }
+
+  const fileRoute = (path: string, limit: number) => `/file?${query({ path, maxBytes: String(limit) })}`;
+
+  async function readBytes(path: string, signal: AbortSignal, maxBytes?: number) {
+    const response = await request('GET', fileRoute(path, fileLimit(maxBytes)), signal);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+
+    // The file broke off on the way.
+    if (bytes.byteLength !== Number(response.headers.get('Content-Length'))) throw statusError(500);
+
+    return bytes;
+  }
+
+  return {
+    readText: async (path, signal) =>
+      FileContent.parse({ content: Buffer.from(await readBytes(path, signal)).toString() }).content,
+    readBytes,
+    write: async (path, content, signal, maxBytes) => {
+      const limit = fileLimit(maxBytes);
+      checkFileSize(Buffer.byteLength(content), limit);
+      await request('PUT', fileRoute(path, limit), signal, Buffer.from(content));
+    },
+    mkdir: async (path, signal) => {
+      await request('POST', '/directory', signal, { path });
+    },
+    info: async (path, signal) =>
+      RemoteFileInfo.parse(await (await request('GET', `/info?${query({ path })}`, signal)).json()),
+    dispatch: async (command, signal, listener) => {
+      const start = async (until: AbortSignal) => started(await request('POST', '/commands', until, { command }));
+
+      if (!listener) return (await start(signal)).cancel();
+      const reader = await startHeard(signal, listener, start);
+
+      void readToEnd(reader).then(listener.ended, listener.ended);
+    },
+    exec: async (command, timeoutMs) => {
+      const response = await request('POST', '/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });
+
+      return ExecResult.parse(await response.json());
+    },
+    setHeaders: async (headers) => {
+      await request('PUT', '/headers', AbortSignal.timeout(10_000), { headers });
+    },
+  };
+}
+
+export const vm: Provider = {
+  // The sandbox's ID is the workspace's own, so creating it again finds the one an earlier try made.
+  recover: async () => null,
+  async create(env, { workspaceId }, installationId, signal) {
+    // An ID is never used twice: one whose sandbox was deleted meanwhile gets no other.
+    if ((await state(env, 'PUT', workspaceId, signal, '', { installationId })) === 'deleted')
+      throw new WorkspaceError('refused');
+
+    return workspaceId;
+  },
+  async list(env, installationId, signal) {
+    const response = await call(env, 'GET', `/sandboxes?${query({ installationId })}`, signal);
+
+    if (!response.ok) throw new WorkspaceError('unavailable');
+
+    return Listed.parse(await response.json());
+  },
+  inspect: (env, sandboxId, signal) => state(env, 'GET', sandboxId, signal),
+  async renew(env, sandboxId, ttlSeconds, signal) {
+    if ((await state(env, 'POST', sandboxId, signal, '/renew', { idleSeconds: ttlSeconds })) === 'deleted')
+      throw new WorkspaceError('expired');
+  },
+  async resume(env, sandboxId, ttlSeconds, signal) {
+    if ((await state(env, 'POST', sandboxId, signal, '/resume', { workingSeconds: ttlSeconds })) === 'deleted')
+      throw new WorkspaceError('expired');
+  },
+  async delete(env, sandboxId, signal) {
+    const response = await call(env, 'DELETE', `/sandboxes/${sandboxId}`, signal);
+
+    if (!response.ok && !isGone(response)) throw refusal(response);
+  },
+  open,
+};
+
+/**
+ * Leaves a repository at its last commit, whatever Git was in the middle of. Files that Git ignores stay: installed
+ * packages are what makes a copy worth having.
+ */
+const resetRepository = [
+  'cd -- "$repository" && git_dir=$(git rev-parse --absolute-git-dir) || exit 1',
+  // In a linked worktree the branches are in the folder of the main one.
+  'find "$git_dir" "$(git rev-parse --path-format=absolute --git-common-dir)" -name "*.lock" -type f -delete',
+  '[ ! -d "$git_dir/rebase-merge" ] || git rebase --abort || git rebase --quit || exit 1',
+  '[ ! -d "$git_dir/rebase-apply" ] || git rebase --abort || git am --abort || exit 1',
+  'git cherry-pick --quit; git revert --quit',
+  '[ ! -e "$git_dir/BISECT_START" ] || { git reset -q --hard && git bisect reset; } || exit 1',
+  'git reset -q --hard && git clean -fdq',
+].join('\n');
+
+/**
+ * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there. Uncommitted
+ * work in the repositories, given by path, stays behind. One that can't be made whole is deleted.
+ */
+export async function copySandbox(
+  env: ProviderKeys,
+  {
+    from,
+    to,
+    installationId,
+    repositories,
+  }: { from: string; to: string; installationId: string; repositories: string[] },
+  signal: AbortSignal,
+) {
+  try {
+    let copied = await state(env, 'POST', from, signal, '/copies', { id: to, installationId });
+
+    if (copied === 'deleted') throw new WorkspaceError('expired');
+
+    while (copied === 'starting') {
+      await setTimeout(500, undefined, { signal });
+      copied = await state(env, 'GET', to, signal);
+    }
+
+    if (copied !== 'running') throw new WorkspaceError('unavailable');
+
+    for (const repository of repositories) {
+      const { exitCode } = await open(env, to).exec(`repository=${quote(repository)}\n${resetRepository}`, 60_000);
+
+      if (exitCode !== 0) throw new WorkspaceError('unavailable');
+    }
+  } catch (error) {
+    // Also when no answer came: it may have been made.
+    await vm.delete(env, to, AbortSignal.timeout(30_000));
+    throw error;
+  }
+}

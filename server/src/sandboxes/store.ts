@@ -18,7 +18,7 @@ const Model = z.object({ provider: ModelProvider, id: z.string() });
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
 const GrantedModel = Model.extend({ effort: ThinkingEffort });
-const WorkspaceProvider = z.enum(['docker', 'e2b']);
+const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm']);
 
 export const SessionCreation = z.object({
   // What the client sent, so a retry with another body under the same operation ID is told apart.

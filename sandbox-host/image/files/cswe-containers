@@ -1,0 +1,12 @@
+#!/bin/sh
+# In a copy of another sandbox, just before Docker first starts: delete what containerd still keeps of the containers that
+# cswe-copy removed. Docker looks only at its own list.
+list=/var/lib/cswe/containers
+[ -e $list ] || exit 0
+while read -r id; do
+  ctr --namespace moby containers rm "$id"
+  ctr --namespace moby snapshots rm "$id"
+  ctr --namespace moby snapshots rm "$id-init"
+  ctr --namespace moby leases rm "$id"
+done <$list >/dev/null 2>&1
+rm $list

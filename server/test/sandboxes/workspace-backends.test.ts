@@ -13,8 +13,9 @@ import {
 } from 'e2b';
 
 import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
-import { FileError, type ProviderEnv } from '../../src/sandboxes/provider.ts';
+import { FileError, MAX_TRANSFER_BYTES, type ProviderEnv } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
+import { waitFor } from '../support/rig.ts';
 import { run } from '../support/sandbox-live.ts';
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
@@ -79,22 +80,66 @@ test('an E2B sandbox that is gone reads as not_found, which cancellation treats 
 });
 
 test('E2B reads are bounded by size', async (t) => {
+  let size = 5_242_881;
+  const signal = AbortSignal.timeout(5000);
+
   connectTo(t, {
-    read: async () => new Blob([new Uint8Array(5_242_881)]).stream(),
+    read: async () => new Blob([new Uint8Array(size)]).stream(),
   });
 
-  await assert.rejects(sandbox.readText('/big', AbortSignal.timeout(5000)), { code: 'unknown' });
+  await assert.rejects(sandbox.readText('/big', signal), { code: 'invalid' });
+  await assert.rejects(sandbox.readBytes('/big', signal), { code: 'invalid' });
+  assert.equal((await sandbox.readBytes('/big', signal, size)).length, size);
+
+  size = MAX_TRANSFER_BYTES + 1;
+  await assert.rejects(sandbox.readBytes('/big', signal, size), { code: 'invalid' }, 'no caller gets past 64 MiB');
+});
+
+test('an E2B command is heard to its end on a connection that only its listener closes', async (t) => {
+  const start = new AbortController();
+  const listening = new AbortController();
+  const exit = Promise.withResolvers<void>();
+  let connection: AbortSignal | undefined;
+  let ends = 0;
+
+  connectTo(
+    t,
+    {},
+    {
+      run: async (_command: string, opts: { signal: AbortSignal }) => {
+        connection = opts.signal;
+
+        return { wait: () => exit.promise };
+      },
+    },
+  );
+
+  await sandbox.dispatch('true', start.signal, { ended: () => void ends++, signal: listening.signal });
+  start.abort();
+  assert.equal(connection?.aborted, false, 'the start is over');
+  listening.abort();
+  assert.equal(connection?.aborted, true);
+
+  assert.equal(ends, 0);
+  exit.reject(new Error('a non-zero exit, or a dropped connection'));
+  await waitFor(
+    () => ends,
+    (count) => count === 1,
+  );
 });
 
 test('a denied E2B overwrite is written in place as root, then handed back to its owner', async (t) => {
   const signal = AbortSignal.timeout(5000);
   const calls: string[] = [];
+  const bytes = Uint8Array.from([0, 128, 255]);
+  let written: unknown;
   let denied = true;
 
   connectTo(
     t,
     {
-      write: async (_path: string, _content: string, opts: { user?: string }) => {
+      write: async (_path: string, content: unknown, opts: { user?: string }) => {
+        written = content;
         calls.push(`write as ${opts.user ?? 'default'}`);
 
         if (denied) {
@@ -111,7 +156,9 @@ test('a denied E2B overwrite is written in place as root, then handed back to it
     },
   );
 
-  await sandbox.write('/tmp/a', 'text', signal);
+  await sandbox.write('/tmp/a', bytes, signal);
+  assert.ok(written instanceof Blob);
+  assert.deepEqual(await written.bytes(), bytes, 'the second write carries the same bytes');
   assert.deepEqual(
     calls,
     ['write as default', 'write as root', "chown -- 'user:user' '/tmp/a' as root"],

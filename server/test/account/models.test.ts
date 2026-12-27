@@ -5,8 +5,10 @@ import { ListModelsResponse, MODEL_IDS, ModelProvider } from '@cloud-swe/protoco
 import { ModelCredentialStatus } from '@cloud-swe/protocol/credentials';
 
 import { configuredModel, fitsModel, nearestEffort } from '../../src/account/models.ts';
+import { sandboxDiskKey } from '../../src/db/vault.ts';
+import { SETTINGS } from '../../src/env.ts';
 import { callApi, type Json, refusal, storedText } from '../support/rig.ts';
-import { type TestServer, testServer } from '../support/server.ts';
+import { settings, type TestServer, testServer } from '../support/server.ts';
 
 const keyPath = (provider: string) => `/v1/credentials/models/${provider}`;
 
@@ -89,4 +91,17 @@ test('an effort must be one the model takes, and a kept effort moves to the near
   assert.equal(nearestEffort(carbon, 'max'), 'high');
   assert.equal(nearestEffort(carbon, 'medium'), 'medium');
   assert.deepEqual(configuredModel('gpt-6.2-sol'), { provider: 'openai', id: 'gpt-6.2-sol' });
+});
+
+test("the server's own keys are all among the values that nothing it passes on may hold", async () => {
+  const names = SETTINGS.filter((name) => /_(?:KEY|SECRET|TOKEN)$/.test(name));
+  const own = { ...Object.fromEntries(names.map((name) => [name, `planted ${name}`])), ...settings };
+  await using server = await testServer(own);
+  const known = server.services().credentials.secrets();
+
+  assert.deepEqual(
+    names.filter((name) => !known.includes(String(Reflect.get(own, name)))),
+    [],
+  );
+  assert.ok(known.includes(sandboxDiskKey(settings.MASTER_KEY)), "the sandbox server's disk key");
 });

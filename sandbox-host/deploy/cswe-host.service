@@ -1,0 +1,31 @@
+# Read the log with `journalctl -u cswe-host`. Sandboxes run in units of their own, so a restart leaves them alone.
+[Unit]
+Description=Cloud SWE sandboxes
+Requires=cswe-firewall.service
+After=network.target cswe-firewall.service srv-cswe.mount
+# Never give up: it ends itself when its database fails, and counts on being started again.
+StartLimitIntervalSec=0
+
+[Service]
+# OPTIONS there changes how much memory it counts and saves. See deploy/README.md.
+EnvironmentFile=-/etc/cswe/host.env
+ExecStart=/opt/cswe/current/bin/cswe-host -device /dev/disk/by-label/cswe-data $OPTIONS
+Restart=always
+RestartSec=1
+# At a shutdown of the server it puts the sandboxes to sleep. Otherwise it ends within seconds.
+TimeoutStopSec=15min
+# Only its own process is told to end. The programs that it runs for a wake under way must finish, or the sandbox boots
+# instead and its programs are gone.
+KillMode=mixed
+OOMScoreAdjust=-900
+LimitNOFILE=1048576
+# The memory it may take for itself, so that a fault in it doesn't cost a sandbox. Not MemoryMax: that also counts the
+# memory images it reads in for the next wake.
+LimitDATA=4G
+# Near that it cleans up more often.
+Environment=GOMEMLIMIT=3500MiB
+# The disk's key is in its memory.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
