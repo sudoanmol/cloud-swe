@@ -91,6 +91,12 @@ test("a tool of the agent's own is found by its name without a server being aske
   assert.doesNotMatch(await it.use(call('tool_search', { query: 'message', server: 'tracker' })), /thread_send/);
 });
 
+test("no listed tool's schema refers to itself, which Google refuses", async () => {
+  await using it = await chat();
+  await it.use(call('bash', { command: 'true' }));
+  assert.doesNotMatch(it.rig.bodies[0] ?? '', /"\$ref"/);
+});
+
 test('each result goes back under the name that the model called', () => {
   const message = says('', { ...through({ tool: 'thread_list' }), id: 'a' });
   assert.equal(toolCalls(message)[0]?.name, 'thread_list');

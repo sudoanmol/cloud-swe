@@ -59,7 +59,8 @@ export function pairedTools(host: Pick<ToolHost, 'mcp' | 'store'>, groups: reado
     parameters: z.object({
       tool: z.string().optional().describe('The name of the tool'),
       server: Server.describe('Its MCP server, if it is a tool of one'),
-      arguments: z.record(z.string(), z.json()).optional().describe('What the tool takes, as its schema says'),
+      // Not `z.json()`: its schema refers to itself, and Google refuses a request with such a tool.
+      arguments: z.looseObject({}).optional().describe('What the tool takes, as its schema says'),
       read: z
         .object({ id: z.int().min(1), offset: z.int().min(0) })
         .optional()
@@ -74,7 +75,7 @@ export function pairedTools(host: Pick<ToolHost, 'mcp' | 'store'>, groups: reado
       if (server === undefined || tool === undefined)
         throw new Error('Give `tool`, and `server` for one of an MCP server, or `read` alone.');
 
-      return callMcp(host, { server, tool, arguments: args }, asking);
+      return callMcp(host, { server, tool, arguments: passedOn(args) ?? {} }, asking);
     },
   });
 
