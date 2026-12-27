@@ -59,7 +59,7 @@ const PIECES: Record<ModelProvider, (body: unknown) => unknown[]> = {
 };
 
 /** What a provider can keep of a request, from its first byte on: the settings, the tools, the prompt, each message. */
-export const cacheable = (provider: ModelProvider, body: string): string[] =>
+const cacheable = (provider: ModelProvider, body: string): string[] =>
   PIECES[provider](JSON.parse(body)).map((piece) => JSON.stringify(piece));
 
 /** Where a request stops being the one before it, or undefined when it begins with all of it. */

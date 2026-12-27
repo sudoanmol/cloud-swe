@@ -33,7 +33,6 @@ function shown(host: ToolHost, progress: ShellProgress) {
 
   return {
     text,
-    path,
     diagnostics: [
       { severity: 'info', code: 'full_output', message: `Full output: ${path}` } satisfies Diagnostic,
       truncated('end', { lines, bytes: outputBytes }, text),
@@ -83,8 +82,7 @@ export const bashTool = (host: ToolHost) =>
       const warnings: Diagnostic[] = [];
 
       const end = await runCommand(host, () => shellPlan(host, args, call), call, {
-        // A script gets the end: what it leaves behind is stopped with it.
-        ...(!call.inScript && { waitMs: args.wait * 1000 }),
+        waitMs: args.wait * 1000,
         warn: (diagnostic) => warnings.push(diagnostic),
         onProgress: (seen) =>
           call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(host, seen) }),
@@ -92,7 +90,7 @@ export const bashTool = (host: ToolHost) =>
 
       const { progress, handedOver } = end;
 
-      const { text, path, diagnostics } = progress ? shown(host, progress) : { text: '', diagnostics: [] };
+      const { text, diagnostics } = progress ? shown(host, progress) : { text: '', diagnostics: [] };
       const wrong = problem(end, args.timeout);
 
       return {
@@ -100,12 +98,7 @@ export const bashTool = (host: ToolHost) =>
         isError: wrong !== undefined,
         ...(progress && { details: detailsOf(host, progress) }),
         ...(progress?.kind === 'exited' && {
-          structuredOutput: {
-            output: text,
-            truncated: path !== undefined,
-            ...(path !== undefined && { fullOutputPath: path }),
-            exitCode: progress.exitCode,
-          },
+          structuredOutput: { exitCode: progress.exitCode },
         }),
         diagnostics: [
           ...warnings,

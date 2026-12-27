@@ -74,11 +74,9 @@ const toolOutcomes = {
 
 const tool = {
   toolCallId: 'toolu_01',
-  parentToolCallId: null,
   name: 'bash',
   arguments: { command: 'pnpm test' },
   outcome: toolOutcomes.succeeded,
-  nestedCalls: [{ localId: 1, name: 'read', argumentsPreview: 'src/auth.ts', status: 'succeeded', durationMs: 12 }],
   images: [{ attachmentId, mediaType: 'image/png' }],
 };
 
@@ -652,10 +650,6 @@ test('every variant of a union nested in a response appears in its fixture', () 
     new Set(Object.values(view.variables).map((variable) => variable.updatedBy.kind)),
     new Set(updatedBy.options.map((option) => option.shape.kind.value)),
   );
-
-  const tool = Entry.parse(sample('Entry.tool'));
-  assert.ok(tool.kind === 'tool');
-  assert.ok(tool.nestedCalls.length > 0, 'Entry.tool has no nested call');
 });
 
 test('the committed fixtures are what the schemas produce', async () => {

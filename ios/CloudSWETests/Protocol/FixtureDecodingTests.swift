@@ -10,7 +10,7 @@ struct FixtureDecodingTests {
     /// What the server sends and no screen shows. Any other field the models don't read fails `decodes`.
     static let unread: Set<String> = [
         "acceptedAt", "action", "activeForm", "blockedBy", "committedAt", "contextWindow", "decidedAt",
-        "defaultBranch", "oldPath", "outputBytes", "parentToolCallId", "pushedAt", "sessionId", "skippedBytes",
+        "defaultBranch", "oldPath", "outputBytes", "pushedAt", "sessionId", "skippedBytes",
         "toolsTruncated", "updatedBy",
     ]
 

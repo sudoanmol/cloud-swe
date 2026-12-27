@@ -176,12 +176,12 @@ nonisolated enum Sample {
     static func toolActivity(
         _ name: String = "bash", arguments: [String: JSONValue] = ["command": .string("pnpm --filter server test proxy")],
         outcome: ToolOutcome = .succeeded(output: Sample.testOutput), callID: ToolCallID = "toolu_1",
-        structuredOutput: JSONValue? = nil, details: JSONValue? = nil, nestedCalls: [NestedCallSummary] = [],
+        structuredOutput: JSONValue? = nil, details: JSONValue? = nil,
         images: [ImageRef] = []
     ) -> ToolActivity {
         ToolActivity(
             toolCallId: callID, name: name, arguments: arguments, outcome: outcome,
-            structuredOutput: structuredOutput, details: details, nestedCalls: nestedCalls, images: images)
+            structuredOutput: structuredOutput, details: details, images: images)
     }
 
     /// A committed tool call. Its call ID comes from the entry ID.

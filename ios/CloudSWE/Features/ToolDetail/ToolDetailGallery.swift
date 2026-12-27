@@ -15,12 +15,11 @@ extension GalleryCatalog {
             entry("grep", ToolDetailSamples.grep),
             entry("web-search", ToolDetailSamples.webSearch),
             entry("web-fetch", ToolDetailSamples.webFetch),
-            entry("script", ToolDetailSamples.script),
             entry("git", ToolDetailSamples.git),
             entry("environment", ToolDetailSamples.environment),
             entry("unknown-tool", ToolDetailSamples.unknownTool),
             entry("tool-failed", ToolDetailSamples.failedEdit),
-            entry("tool-running", ToolDetailSamples.runningScript),
+            entry("tool-running", ToolDetailSamples.runningFetch),
         ]
     }
 

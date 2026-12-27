@@ -34,15 +34,6 @@ export const ToolOutcome = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const NestedCallSummary = z.strictObject({
-  localId: z.number().int().positive(),
-  name: z.string().min(1),
-  argumentsPreview: z.string(),
-  status: z.enum(['running', 'succeeded', 'failed', 'interrupted']),
-  durationMs: z.number().nonnegative().optional(),
-  error: z.string().optional(),
-});
-
 // An image a tool returned, in the order the tool's result holds them (content, then details, then structured output),
 // stored as an attachment: its bytes are fetched from GET /v1/sessions/:sessionId/attachments/:attachmentId. In
 // `details` and `structuredOutput` the image stays as `{ type: 'image', mimeType }`, without its data.
@@ -50,13 +41,11 @@ const ToolImage = z.strictObject({ attachmentId: AttachmentId, mediaType: ImageM
 
 export const ToolActivity = z.strictObject({
   toolCallId: ToolCallId,
-  parentToolCallId: ToolCallId.nullable().default(null),
   name: ToolName,
   arguments: z.record(z.string(), z.json()).nullable(),
   outcome: ToolOutcome,
   structuredOutput: z.json().optional(),
   details: z.json().optional(),
-  nestedCalls: z.array(NestedCallSummary).default([]),
   images: z.array(ToolImage).max(100).default([]),
 });
 

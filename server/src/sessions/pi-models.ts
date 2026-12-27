@@ -123,11 +123,11 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
 /**
- * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, unless it
- * has the limit of one asked over the chat, and only keeping the cache warm wants a single token.
+ * What the options tell of a request: a title has no session, a summary no cache, unless it has the limit of one asked
+ * over the chat, and only keeping the cache warm wants a single token.
  */
 function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {}) {
-  if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
+  if (sessionId === undefined) return 'title';
   if (maxTokens === 1) return 'warming';
 
   return cacheRetention === 'none' || maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';

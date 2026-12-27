@@ -49,18 +49,8 @@ const SHELL_EDIT = /\bsed\s+(?:-\w+\s+)*-i|\btee\s|\bcat\s*>|<<\s*\S+\s*>\s*\S|>
 
 type ToolEntry = Extract<Entry, { kind: 'tool' }>;
 
-/** A call and, for a script, the calls it made. */
-const callsOf = (entry: ToolEntry) => [
-  { name: entry.name, failed: entry.outcome.kind === 'failed', what: JSON.stringify(entry.arguments) },
-  ...entry.nestedCalls.map(({ name, status, argumentsPreview }) => ({
-    name,
-    failed: status === 'failed',
-    what: argumentsPreview,
-  })),
-];
-
 const isEdit = (entry: ToolEntry) =>
-  callsOf(entry).some(({ name, failed }) => !failed && EDITS.includes(name)) ||
+  (entry.outcome.kind !== 'failed' && EDITS.includes(entry.name)) ||
   (entry.name === 'bash' && SHELL_EDIT.test(JSON.stringify(entry.arguments)));
 
 /** What a chat's transcript says about how the agent worked. A turn is one answer of the model. */
@@ -75,12 +65,14 @@ function measure(entries: readonly Entry[]) {
     if (entry.kind === 'compaction') compactions++;
     if (entry.kind !== 'tool') continue;
 
-    for (const { name, failed, what } of callsOf(entry)) {
-      tools[name] = (tools[name] ?? 0) + 1;
-      if (failed && EDITS.includes(name)) failedEdits++;
-      if (name !== 'read' && name !== 'bash') continue;
-      if (seen.has(`${name} ${what}`)) refetched++;
-      seen.add(`${name} ${what}`);
+    const { name } = entry;
+    const what = `${name} ${JSON.stringify(entry.arguments)}`;
+    tools[name] = (tools[name] ?? 0) + 1;
+    if (entry.outcome.kind === 'failed' && EDITS.includes(name)) failedEdits++;
+
+    if (name === 'read' || name === 'bash') {
+      if (seen.has(what)) refetched++;
+      seen.add(what);
     }
 
     if (!isEdit(entry)) continue;

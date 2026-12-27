@@ -19,7 +19,6 @@ import { mcpTools } from '../mcp/tools.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
-import { scriptTool } from '../tools/codemode.ts';
 import { toolsOf } from '../tools/registry.ts';
 import { sessionModels } from './pi-models.ts';
 
@@ -73,12 +72,9 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const reconciler = commandReconciler(env, () => tools, changed);
   const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
   const guidance = new Guidance(tools);
-  const own = toolsOf(tools, guidance);
-  const listed = [...own, ...mcpTools(tools)];
-  const scripts = env.AGENT_SCRIPTS ? [scriptTool({ ...tools, tools: () => listed, models, trace })] : [];
   // The same for the whole chat, whatever is added or changed meanwhile: a request begins with them, so one byte of
   // difference would lose the model's cache (server/test/sessions/prompt-cache.test.ts).
-  const all = [...listed, ...scripts];
+  const all = [...toolsOf(tools, guidance), ...mcpTools(tools)];
 
   const runner = new Runner({
     store,

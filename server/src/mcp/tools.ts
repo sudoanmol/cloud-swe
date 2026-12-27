@@ -96,11 +96,9 @@ function blockText(block: Exclude<Block, { type: 'image' }>): string {
 }
 
 /** A tool's whole answer, without anything the server was given to sign in. */
-export type McpAnswer = {
+type McpAnswer = {
   text: string;
   images: ImageContent[];
-  /** The answer as data, from a server that gives that too. */
-  structured: z.core.util.JSONType | undefined;
   isError: boolean;
 };
 
@@ -114,17 +112,12 @@ function answerOf(
   if (content.length === 0 && structuredContent !== undefined) texts.push(JSON.stringify(structuredContent, null, 2));
   // Read again: a refresh during the call brings new tokens.
   const now = host.mcp.servers.configured(server.id) ?? server;
-  const clean = (text: string) => redactKnown(text, [...secretsOf(server), ...secretsOf(now)]);
 
   return {
-    text: clean(texts.join('\n\n')),
+    text: redactKnown(texts.join('\n\n'), [...secretsOf(server), ...secretsOf(now)]),
     images: content.flatMap((block) =>
       block.type === 'image' ? [{ type: 'image' as const, data: block.data, mimeType: block.mimeType }] : [],
     ),
-    structured:
-      structuredContent === undefined
-        ? undefined
-        : z.json().parse(JSON.parse(clean(JSON.stringify(structuredContent)))),
     isError: isError ?? false,
   };
 }
@@ -155,7 +148,7 @@ function serverNamed({ mcp }: McpHost, name: string): McpServer {
 }
 
 /** What the servers offer, asked side by side, so a slow one holds up no other. `notes` says which didn't answer. */
-export async function offersOf({ mcp }: McpHost, servers: readonly McpServer[], signal: AbortSignal) {
+async function offersOf({ mcp }: McpHost, servers: readonly McpServer[], signal: AbortSignal) {
   const asked = await Promise.all(
     servers.map(async (one) => {
       try {
@@ -172,7 +165,7 @@ export async function offersOf({ mcp }: McpHost, servers: readonly McpServer[], 
 }
 
 /** Runs a server's tool. Throws what the model should know when there is no answer. */
-export async function callMcp(
+async function callMcp(
   host: McpHost,
   { server: name, tool: toolName, arguments: args }: { server: string; tool: string; arguments: JsonObject },
   { ref, signal }: Pick<ToolCallContext, 'ref' | 'signal'>,

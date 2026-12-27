@@ -77,22 +77,6 @@ nonisolated enum ToolOutcome: Hashable, Sendable, Decodable {
     }
 }
 
-/// A call a code-mode script made inside one tool call.
-nonisolated struct NestedCallSummary: Hashable, Sendable, Decodable, Identifiable {
-    enum Status: String, Hashable, Sendable, Decodable {
-        case running, succeeded, failed, interrupted
-    }
-
-    let localId: Int
-    let name: String
-    let argumentsPreview: String
-    let status: Open<Status>
-    let durationMs: Double?
-    let error: String?
-
-    var id: Int { localId }
-}
-
 /// One tool call: committed in a `tool` entry, or running in the live layer.
 nonisolated struct ToolActivity: Hashable, Sendable, Decodable, Identifiable {
     let toolCallId: ToolCallID
@@ -101,7 +85,6 @@ nonisolated struct ToolActivity: Hashable, Sendable, Decodable, Identifiable {
     let outcome: ToolOutcome
     let structuredOutput: JSONValue?
     let details: JSONValue?
-    let nestedCalls: [NestedCallSummary]
     /// Images the tool returned, in order.
     let images: [ImageRef]
 

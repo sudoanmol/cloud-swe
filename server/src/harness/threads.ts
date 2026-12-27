@@ -5,7 +5,7 @@ import type { z } from 'zod';
 import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
 import { cutText } from '../lib/text.ts';
-import { answers, type CallRef, messageText } from './entries.ts';
+import { type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
 import { SessionStore, SUBAGENT, WORKER, type Worktree } from './session-store.ts';
@@ -277,7 +277,7 @@ const saidOf = ({ sender_json, text }: SaidRow): Said => ({ ...decode(Sender, se
 
 // The result of the call that waited for a report, or that reads a command's output.
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
-  AND entries.assistant_entry_id = call_entry_id AND ${answers('call_id')}`;
+  AND entries.assistant_entry_id = call_entry_id AND entries.tool_call_id = call_id`;
 
 // A report that the call which waited for it gave to the agent.
 const HANDED_OVER = `kind = 'report' AND EXISTS (${RESULT} AND NOT entries.content_json ->> 'isError')`;
@@ -407,12 +407,6 @@ function endingOf(run: Input | undefined): Ending {
 
   return { state: run?.status === 'cancelled' ? 'cancelled' : 'completed' };
 }
-
-/** A call that waited for a report ended without it, so the report comes as a message. */
-export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
-  db.sql
-    .query('UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE call_entry_id = ? AND call_id = ?')
-    .run(entryId, callId);
 
 /**
  * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.

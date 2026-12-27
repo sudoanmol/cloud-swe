@@ -156,7 +156,6 @@ struct ToolSummaryTests {
         ("find", ["pattern": "*.ts"], "Looked for *.ts"),
         ("ls", ["path": "src"], "Listed src"),
         ("web_search", ["query": "github rate limits"], "Searched the web for github rate limits"),
-        ("execute", [:], "Ran a script"),
         ("skill", ["name": "review"], "Used the skill review"),
         ("mcp_search", ["query": "open issues"], "Searched the MCP tools for open issues"),
         ("mcp_call", ["server": "linear", "tool": "list_issues"], "Used linear list_issues"),

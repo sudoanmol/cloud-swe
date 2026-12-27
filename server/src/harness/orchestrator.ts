@@ -52,7 +52,7 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
 }
 
 /** The model a subagent or a script's question runs at: the agent's own, unless the call names another. */
-export function modelFor(
+function modelFor(
   host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
   asked: { model?: string; effort?: ThinkingEffort },
 ): RunModel {

@@ -21,7 +21,6 @@ import {
   callKey,
   type Entry as StoredEntry,
   isAssistant,
-  isNested,
   toolCalls,
   type ToolResult,
 } from '../harness/entries.ts';
@@ -292,9 +291,8 @@ function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands
       : [],
   );
 
-  // A script's command is shown with the script while that runs.
   const outlived = [...commands]
-    .filter(([key, { call }]) => !calls.some(({ ref }) => callKey(ref) === key || isNested(call, ref)))
+    .filter(([key]) => !calls.some(({ ref }) => callKey(ref) === key))
     .flatMap(([, command]) =>
       activity({
         toolCallId: command.call.callId,

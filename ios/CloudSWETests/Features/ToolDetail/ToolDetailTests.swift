@@ -262,27 +262,24 @@ struct ToolDetailTests {
         #expect(detail.sections == [.init("Text", .prose("page"))])
     }
 
-    // MARK: Live scripts and secrets
+    // MARK: Live calls and secrets
 
     @Test func followsALiveCallFromLiveLayerToCommittedEntry() throws {
-        let sample = ToolDetailSamples.runningScript
+        let sample = ToolDetailSamples.runningFetch
         let live = try detail(sample)
         #expect(live.isRunning)
         #expect(live.status == ("Running", nil, .neutral))
         #expect(abs((live.seconds(at: Sample.now) ?? 0) - 4) < 0.01)
-        #expect(live.sections.map(\.label) == ["Script", "Calls", "Result"])
-        #expect(live.sections[1].body == .calls(sample.tool.nestedCalls))
-        #expect(sample.tool.nestedCalls.count == 3)
-        #expect(live.sections[2].body == .nothing("Not finished"))
+        #expect(live.sections == [.init("Text", .nothing("No output"))])
 
         let done = Sample.toolActivity(
-            "execute", arguments: ["code": .string("1")], outcome: .succeeded(output: "done"), callID: sample.tool.id)
+            "web_fetch", arguments: sample.tool.arguments ?? [:], outcome: .succeeded(output: "done"),
+            callID: sample.tool.id)
         let committed = Entry(id: "9", createdAt: Sample.now, body: .tool(done))
         let detail = try #require(
             ToolDetail(entries: sample.entries + [committed], id: sample.entry, session: sample.session))
         #expect(detail.status == ("Passed", "checkmark", .success))
-        #expect(detail.sections == [.init("Script", .code("1")), .init("Result", .code("done"))])
-        #expect(detail.copyText == "1", "Copy takes a script's code, not its result")
+        #expect(detail.sections == [.init("Text", .prose("done"))])
     }
 
     @Test func aSubagentsAnswerIsShownWithoutTheWordsForTheAgent() throws {

@@ -1,4 +1,3 @@
-import { searchCatalog } from '@earendil-works/pi-codemode/discovery';
 import { z } from 'zod';
 
 import { cutText } from '../lib/text.ts';
@@ -76,19 +75,55 @@ export function catalogText(servers: readonly McpServer[]): string | undefined {
 
 export type Offer = { server: string; tool: McpTool };
 
-/** What servers offer, as Pi's search over tools takes it. */
-export const catalogOf = (offers: readonly Offer[]) => ({
-  namespaces: [...new Set(offers.map(({ server }) => server))].map((name) => ({ name })),
-  tools: offers.map(({ server, tool }) => ({ ...tool, name: `${server}__${tool.name}`, namespace: server })),
-});
+/** The words of a text, those of `createIssue` and `create_issue` alike, and `issues` as `issue`. */
+const words = (text: string) =>
+  (
+    text
+      .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).map((word) => (word.length > 3 ? word.replace(/s$/, '') : word));
 
-/** The offers that fit the query, best first. */
+const NAME_WEIGHT = 4;
+const DESCRIPTION_WEIGHT = 2;
+
+/** How well a word of the query fits: whole, or as the start of a longer one. */
+const fit = (asked: string, among: readonly string[]) => {
+  if (among.includes(asked)) return 1;
+
+  return asked.length > 2 && among.some((word) => word.startsWith(asked)) ? 0.6 : 0;
+};
+
+/**
+ * The offers that fit the query, best first. A word counts more in a name than in a description, more there than among
+ * the arguments, and more the fewer tools have it. A tool asked for by its exact name comes first.
+ */
 export function matching(query: string, offers: readonly Offer[]): Offer[] {
-  const catalog = catalogOf(offers);
+  const exact = query.trim().toLowerCase();
 
-  return searchCatalog(catalog, query, offers.length).flatMap(
-    (found) => offers[catalog.tools.findIndex((tool) => tool === found)] ?? [],
-  );
+  const texts = offers.map(({ server, tool }) => ({
+    name: words(`${server} ${tool.name}`),
+    description: words(tool.description),
+    inputs: words(JSON.stringify(tool.inputSchema.properties ?? {})),
+  }));
+
+  const scores = offers.map(({ tool }): number => (tool.name.toLowerCase() === exact ? 1000 : 0));
+
+  for (const word of new Set(words(query))) {
+    const fits = texts.map(
+      ({ name, description, inputs }) =>
+        NAME_WEIGHT * fit(word, name) + DESCRIPTION_WEIGHT * fit(word, description) + fit(word, inputs),
+    );
+
+    const rarity = Math.log(1 + offers.length / (fits.filter((score) => score > 0).length + 0.5));
+    for (const [index, score] of fits.entries()) scores[index] = (scores[index] ?? 0) + score * rarity;
+  }
+
+  return offers
+    .map((offer, index) => ({ offer, score: scores[index] ?? 0 }))
+    .filter(({ score }) => score > 0)
+    .sort((one, other) => other.score - one.score)
+    .map(({ offer }) => offer);
 }
 
 type Schema = McpTool['inputSchema'];

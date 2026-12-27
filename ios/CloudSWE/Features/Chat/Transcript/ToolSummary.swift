@@ -59,8 +59,6 @@ nonisolated struct ToolSummary: Hashable, Sendable {
                 isTargetCode: false)
         case "web_fetch":
             self.init(.webRead, "globe", "Read", "Reading", tool.firstURL)
-        case "execute":
-            self.init(.script, "curlybraces", "Ran a script", "Running a script")
         case "skill":
             self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
         case "mcp_search":
@@ -165,12 +163,12 @@ nonisolated fileprivate extension ToolActivity {
 /// commands", "Searched code 2 times, changed 1 file, and performed 3 other actions").
 nonisolated enum ToolGroupSummary {
     enum Kind: Hashable, Sendable {
-        case read, edit, command, codeSearch, fileSearch, list, webSearch, webRead, script, other
+        case read, edit, command, codeSearch, fileSearch, list, webSearch, webRead, other
 
         /// Lower comes first: what changed the workspace, then what read it, then the rest.
         var priority: Int {
             switch self {
-            case .command, .edit, .script: 0
+            case .command, .edit: 0
             case .other: 2
             default: 1
             }
@@ -187,7 +185,6 @@ nonisolated enum ToolGroupSummary {
             case .list: "Listed \(count) folder\(s)"
             case .webSearch: "Searched the web \(count) time\(s)"
             case .webRead: "Read \(count) web page\(s)"
-            case .script: "Ran \(count) script\(s)"
             case .other: "Used \(count) tool\(s)"
             }
         }
