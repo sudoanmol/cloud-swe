@@ -15,7 +15,7 @@ import (
 // What the opened disk is called under /dev/mapper.
 const mapped = "cswe"
 
-// As the install script mounts it. uquota counts what each VM's user has on it.
+// As deploy/format.sh mounts it. uquota counts what each VM's user has on it.
 const mountOptions = "noatime,uquota"
 
 // mounted is whether the data folder is a file system of its own.

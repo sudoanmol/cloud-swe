@@ -1,6 +1,8 @@
 // Model-checks every TLA+ configuration in specs/ with everystate. `Model.cfg` must pass. `Model.Switch.cfg` brings one
 // bug or assumption back and lists only what that should break, so its failure is the intended one and shows the check
 // can fail. One whose first line ends in `Passes.` only has other bounds, and must pass too.
+//
+// With a configuration's name it checks only that one, and with `--except` before the name all the others.
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -23,9 +25,17 @@ function report(stdout) {
   }
 }
 
-for (const config of readdirSync('specs')
+const configs = readdirSync('specs')
   .filter((name) => name.endsWith('.cfg'))
-  .toSorted()) {
+  .toSorted();
+const args = process.argv.slice(2);
+const except = args[0] === '--except';
+const [named, ...more] = except ? args.slice(1) : args;
+// A name that is wrong would leave a model out, and nobody would know.
+if (args.length > 0 && (!configs.includes(named) || more.length > 0))
+  throw new Error('usage: bun run verify [[--except] <a .cfg file in specs/>]');
+
+for (const config of configs.filter((name) => !named || (name === named) !== except)) {
   const [model, ...rest] = config.split('.');
   const mustFail = rest.length > 1 && !/^.*Passes\.\n/.test(readFileSync(`specs/${config}`, 'utf8'));
 
