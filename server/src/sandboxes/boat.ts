@@ -728,7 +728,7 @@ export const boat: Provider = {
   async renew(env, sandboxId, ttlSeconds, signal) {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
-  async resume(env, sandboxId, ttlSeconds, signal, aside) {
+  async resume(env, sandboxId, ttlSeconds, signal, { aside, goesBack }) {
     const next = watch(() => look(env, sandboxId, signal), signal);
     let box = await next();
     const state = stateOf(box);
@@ -741,6 +741,10 @@ export const boat: Provider = {
     const wanted = { ...START, keepFiles: true, ttlSeconds };
 
     for (;;) {
+      const savedAt = box.snapshotCompletedAt ?? undefined;
+      // Before the start, so that a stop of the server right after it doesn't hide what is gone.
+      if (box.state === 'error') goesBack(savedAt);
+
       try {
         await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted);
         break;
@@ -761,9 +765,6 @@ export const boat: Provider = {
         });
       }
     }
-
-    const about = { sandbox: sandboxId, provider: 'boat', saved: box.snapshotCompletedAt ?? undefined };
-    if (box.state === 'error') logEvent('Sandbox went back to its last save', about, 'warn');
   },
   async sleep(env, sandboxId, signal) {
     await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, signal, {});

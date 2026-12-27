@@ -78,6 +78,14 @@ export type FirstSandbox = {
   changed: (sessionId: string) => void;
 };
 
+/** What a chat does as its sandbox wakes. Both are called before the start. */
+export type Waking = {
+  /** Its files may be older than what was last put into it. */
+  starts: (sessionId: string) => void;
+  /** What it wrote after its last save is lost. */
+  goesBack: (sessionId: string, savedAt: string | undefined) => void;
+};
+
 type Provisioned = Result<{ workspace: WorkspaceEntry; existed: boolean }>;
 
 /** Makes admitted sandboxes: a chat's first one in the background, shared by everyone who needs it. */
@@ -278,7 +286,11 @@ export class Provisioner {
 
       if (blocked) return failure(WORKSPACE_API_ERROR[blocked]);
       const { active } = sandboxTtls(this.env, made.provider);
-      const failed = await resumeWorkspace(this.env, made, active, (wait) => room.aside(made.id, wait));
+      const failed = await resumeWorkspace(this.env, made, active, {
+        aside: (wait) => room.aside(made.id, wait),
+        // Nobody has worked in it yet.
+        goesBack: () => undefined,
+      });
       room.heard(made.id, failed ?? undefined);
 
       if (failed) return failure(WORKSPACE_API_ERROR[failed.reason]);

@@ -28,7 +28,7 @@ import {
   waitForWorkspace,
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
-import { admitReplacement, type FirstSandbox, Provisioner } from './provision.ts';
+import { admitReplacement, type FirstSandbox, Provisioner, type Waking } from './provision.ts';
 import { type Blocked, type Place, RoomLine, type TurnedAway } from './room.ts';
 import { OUTAGE_TTL_SECONDS, sandboxTtls } from './settings.ts';
 import {
@@ -106,13 +106,17 @@ export class Workspaces {
   private readonly looks = new Map<string, { moves: number; state: Promise<State> }>();
   // A line for each provider: one that is out of order must not hold up the chats at another.
   private readonly rooms: Record<WorkspaceProvider, RoomLine>;
+  // Those that went back to an older save, until one of the tries to start them works: each loss is told once.
+  private readonly lost = new Set<string>();
   private readonly provisioner: Provisioner;
+  private readonly waker: Waking;
   private readonly db: StateDb;
   private readonly env: Env;
 
-  constructor(db: StateDb, env: Env, first: FirstSandbox) {
+  constructor(db: StateDb, env: Env, first: FirstSandbox, waker: Waking) {
     this.db = db;
     this.env = env;
+    this.waker = waker;
 
     const room = (provider: WorkspaceProvider) =>
       new RoomLine({
@@ -276,9 +280,20 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, (wait) =>
-        this.rooms[entry.provider].aside(entry.id, wait),
-      );
+      const failed = await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, {
+        aside: (wait) => this.rooms[entry.provider].aside(entry.id, wait),
+        goesBack: (savedAt) => {
+          if (this.lost.has(entry.id)) return;
+          this.lost.add(entry.id);
+          const about = { chat: entry.sessionId, sandbox: entry.id, provider: entry.provider, saved: savedAt };
+          logEvent('Sandbox goes back to its last save', about, 'warn');
+          this.waker.goesBack(entry.sessionId, savedAt);
+        },
+      });
+
+      if (!failed) this.lost.delete(entry.id);
+
+      return failed;
     } finally {
       flight.open--;
       flight.moves++;
@@ -505,6 +520,7 @@ export class Workspaces {
 
       // The sweep may have claimed it while this resume was inspecting it.
       if (this.claim(entry.id)) return 'expired';
+      this.waker.starts(entry.sessionId);
       const failed = await this.resumeAtProvider(entry);
       room.heard(entry.id, failed ?? undefined);
 

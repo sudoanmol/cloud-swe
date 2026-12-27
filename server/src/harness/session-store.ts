@@ -323,7 +323,12 @@ export class SessionStore {
     return this.requireSession().worktree ? `~/${path}` : path;
   }
 
-  /** Takes the notice for the model's next request, set when the session's sandbox is replaced. */
+  /** Queues a notice, unless one waits: it tells of a loss too, and the model has done nothing since. */
+  addNotice(notice: string) {
+    if (this.column('pending_notice') === null) this.setColumn('pending_notice', notice);
+  }
+
+  /** Takes the notice for the model's next request, set when the session's sandbox lost files or was replaced. */
   takeNotice(): string | null {
     const notice = this.column('pending_notice') ?? null;
     if (notice !== null) this.setColumn('pending_notice', null);

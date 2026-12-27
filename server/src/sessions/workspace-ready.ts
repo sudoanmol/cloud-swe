@@ -1,4 +1,5 @@
 import { backgroundOfDeletedSandbox, endCommandsOfDeletedSandbox } from '../commands/background.ts';
+import type { StateDb } from '../db/state.ts';
 import { branchSuffix } from '../git/repos.ts';
 import { NOTICE_LIMIT, SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
@@ -85,6 +86,16 @@ async function replaceWorkspace(host: ToolHost, { sessionId, workspaceId }: Plac
   });
 
   return undefined;
+}
+
+const wentBackNotice = (savedAt: string | undefined) =>
+  `Your sandbox was lost while it ran and went back to its last save${savedAt ? `, from ${savedAt}` : ', mostly from a minute before'}. ` +
+  'File edits, commits and installs after that are gone, although this conversation shows them. ' +
+  'Before you go on, compare your latest changes with what is there, and make again what is missing.';
+
+/** Tells every chat that works in the sandbox, with the model's next request, that it goes back to its last save. */
+export function tellWentBack(db: StateDb, sessionId: string, savedAt: string | undefined) {
+  for (const id of sharing(db, sessionId)) new SessionStore(db, id).addNotice(wentBackNotice(savedAt));
 }
 
 /** Undefined once the session can take a message, its sandbox asleep or not, else the error to answer it with. */

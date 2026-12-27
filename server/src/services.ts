@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
+import { forgetEnvFile } from './environments/sync.ts';
+import { SessionStore } from './harness/session-store.ts';
 import { attachmentsRoot } from './images/attachments.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
@@ -11,6 +13,7 @@ import { Mcp } from './mcp/index.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { Sessions } from './sessions/registry.ts';
+import { tellWentBack } from './sessions/workspace-ready.ts';
 
 const SWEEP_MS = 60 * 60 * 1000;
 
@@ -47,10 +50,18 @@ export class Services {
 
     this.mcp = new Mcp(this.db, env);
 
-    this.workspaces = new Workspaces(this.db, env, {
-      prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
-      changed: (sessionId) => this.sessions.sandboxChanged(sessionId),
-    });
+    this.workspaces = new Workspaces(
+      this.db,
+      env,
+      {
+        prepare: (creation, sandbox) => this.sessions.prepareSandbox(creation, sandbox),
+        changed: (sessionId) => this.sessions.sandboxChanged(sessionId),
+      },
+      {
+        starts: (sessionId) => forgetEnvFile(new SessionStore(this.db, sessionId)),
+        goesBack: (sessionId, savedAt) => tellWentBack(this.db, sessionId, savedAt),
+      },
+    );
 
     this.sessions = new Sessions(this);
 

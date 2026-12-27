@@ -202,10 +202,42 @@ test('a sandbox that Boat lost goes on from its last save, and the log says so',
   await rig.run(id, 'go', rig.bash('echo mine > kept'));
   double.sleep(workspace.id, 'error');
   const lines = await printed(async () => {
-    await rig.run(id, 'go', rig.bash('cat kept'));
+    double.refuses = 'no_ready_machine';
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('cat kept')));
+    const tries = double.starts.length;
+    await waitFor(
+      () => double.starts.length,
+      (count) => count > tries + 1,
+    );
+    double.refuses = '';
+    await rig.settled(id);
   });
   assert.match(rig.lastOutput(), /mine/);
-  assert.match(lines, /Sandbox went back to its last save/);
+  assert.equal(lines.match(/Sandbox goes back to its last save/g)?.length, 1, 'however many tries the start takes');
+});
+
+test('after going back to an older save, commands get the variables of now, and the agent is told', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  await rig.api('/v1/environments/dev/variables/STAGE', { value: 'old' }, 'PUT');
+  const { id, workspace } = await rig.create('dev');
+  await rig.run(id, 'go', rig.bash('echo $STAGE'));
+  assert.match(rig.lastOutput(), /old/);
+  await sandboxRun(workspace.id, 'cp -a . /tmp/saved');
+  await rig.api('/v1/environments/dev/variables/STAGE', { value: 'new' }, 'PUT');
+  await rig.run(id, 'go', rig.bash('echo $STAGE; echo mine > later'));
+  assert.match(rig.lastOutput(), /new/);
+
+  await sandboxRun(workspace.id, 'rm later && cp -a /tmp/saved/. .');
+  double.sleep(workspace.id, 'error');
+  await rig.run(id, 'go', rig.bash('echo $STAGE; ls'));
+  assert.match(rig.lastOutput(), /new/);
+  assert.doesNotMatch(rig.lastOutput(), /later/);
+  assert.match(rig.bodies.at(-1) ?? '', /went back to its last save/);
+  double.sleep(workspace.id);
+  await rig.run(id, 'go', rig.bash('echo $STAGE'));
+  assert.equal(rig.bodies.at(-1)?.match(/went back to its last save/g)?.length, 1, 'told once, and only of a loss');
 });
 
 test('a start goes on while Boat does not answer for some seconds', async () => {
