@@ -42,16 +42,15 @@ const BESIDE_FIRECRAWL =
  * The servers and what they offer, within 4 KB. All are named with their number of tools. Then, level by level, each
  * says as much as still fits, the one that takes the least first.
  */
-export function catalogText(servers: readonly McpServer[]): string | undefined {
+export function catalogText(servers: readonly McpServer[], hasWebTools: boolean): string | undefined {
   if (servers.length === 0) return undefined;
 
   const texts = servers.map(({ name, tools }) =>
     tools ? LEVELS.map((level) => level(name, tools)) : [`${name}: tools not listed yet, tool_search asks for them`],
   );
 
-  const head = servers.some(({ tools }) => tools?.some(({ name }) => name === 'firecrawl_search'))
-    ? `${CATALOG_HEAD} ${BESIDE_FIRECRAWL}`
-    : CATALOG_HEAD;
+  const isBeside = hasWebTools && servers.some(({ tools }) => tools?.some(({ name }) => name === 'firecrawl_search'));
+  const head = isBeside ? `${CATALOG_HEAD} ${BESIDE_FIRECRAWL}` : CATALOG_HEAD;
 
   const shown = texts.map(([least = '']) => least);
   const whole = () => [head, '', ...shown].join('\n');

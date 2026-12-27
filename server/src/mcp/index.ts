@@ -195,7 +195,7 @@ export class Mcp {
   }
 
   /** What a chat is told at its start of the tools there are, from what is stored. Undefined without a server. */
-  catalog = (): string | undefined => catalogText(this.servers.all());
+  catalog = (): string | undefined => catalogText(this.servers.all(), Boolean(this.#env.FIRECRAWL_API_KEY?.trim()));
 
   /** Applies a change to a server, and lets go of the connection to it as it was. */
   #changed<T>(name: string, change: () => Result<T>): Result<T> {
