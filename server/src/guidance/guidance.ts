@@ -336,6 +336,8 @@ export class Guidance {
       const { store } = this.#host;
 
       if (this.#host.store.checkouts().length === 0) return [];
+      // Asking for the sandbox asks its provider whether it is awake, which the call beside this does as well.
+      if (targets.length === 0 && this.#unknownRepos().length === 0) return [];
       const sandbox = await toolWorkspace(this.#host, signal);
 
       // The server stopped before it could look at the first clone.

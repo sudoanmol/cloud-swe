@@ -1080,6 +1080,22 @@ test('a tunnel that is gone is opened again with its headers, and the command th
   assert.equal(double.starts.length, 1);
 });
 
+test('calls that begin together ask Boat once whether the sandbox is awake, and one after it slept asks again', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  const { workspaces } = rig.services();
+  const box = double.of(workspace.id)?.id ?? '';
+  const looks = () => rig.log.filter(({ method, path }) => method === 'GET' && path.endsWith(`/${box}`)).length;
+  const bind = () => workspaces.binding(id, workspace.id, AbortSignal.timeout(5000));
+  const before = looks();
+  await Promise.all([bind(), bind(), bind()]);
+  assert.equal(looks() - before, 1);
+  double.sleep(workspace.id);
+  await bind();
+  assert.equal(double.of(workspace.id)?.state, 'ready');
+});
+
 test("a caller in a hurry ends nobody else's wait for a tunnel, nor the search for a new address", async () => {
   await using server = await atBoat();
   const { rig, double } = server;
