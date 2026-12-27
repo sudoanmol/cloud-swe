@@ -221,11 +221,12 @@ function isAtWork({ store: { db } }: ToolHost, id: string): boolean {
 
 /** Packs what a subagent committed since it began, in its own sandbox, which is woken for it. */
 async function packSubagent(host: ToolHost, id: string, given: Given, signal: AbortSignal) {
-  const packed = await host.workspaces.whileActive(
-    id,
-    workspaceOf(host, id),
-    (sandbox) => pack(sandbox, given, signal),
-    { isSpare: false, after: isAtWork(host, id) ? 'idle' : 'spent' },
+  const packed = await untilAborted(
+    host.workspaces.whileActive(id, workspaceOf(host, id), (sandbox) => pack(sandbox, given, signal), {
+      isSpare: false,
+      after: isAtWork(host, id) ? 'idle' : 'spent',
+    }),
+    signal,
   );
 
   if (packed.ok) return packed.value;
@@ -378,7 +379,8 @@ type Bringing = {
  * for the end of its report. When that fails it says why, and how to try again. Only a stop of the server makes it throw.
  */
 export async function bringCommits(host: ToolHost, id: string, { isWanted, stopped }: Bringing): Promise<string> {
-  const signal = AbortSignal.any([stopped, AbortSignal.timeout(HANDOVER_MS)]);
+  const late = AbortSignal.timeout(HANDOVER_MS);
+  const signal = AbortSignal.any([stopped, late]);
 
   try {
     const { given, path } = sharedRepo(host, id);
@@ -399,7 +401,8 @@ export async function bringCommits(host: ToolHost, id: string, { isWanted, stopp
   } catch (error) {
     stopped.throwIfAborted();
     logFault('Commits not handed over', error, { chat: host.store.id, subagent: id });
-    const why = error instanceof Error ? error.message : String(error);
+    const said = error instanceof Error ? error.message : String(error);
+    const why = late.aborted ? `It took longer than ${HANDOVER_MS / 60_000} minutes.` : said;
     const again = `They are still in its sandbox, and its next report tries again. A message gets you one: ${through('thread_send', { session: id, message: 'Report again' })}.`;
 
     return `\n\nIts commits did not come to your clone. ${why}${error instanceof CommitsGone ? '' : `\n${again}`}`;
