@@ -19,7 +19,7 @@ import { waitFor } from '../support/rig.ts';
 
 const REPO = 'https://github.com/octo/app';
 
-type Touch = { tool?: string; offset?: number; command?: string; fails?: boolean };
+type Touch = { tool?: string; offset?: number; command?: string; fails?: boolean; stops?: boolean };
 
 const skillFile = (name: string, description: string, more = '') =>
   `---\nname: ${name}\ndescription: ${description}\n${more}---\n\nHow to ${name}.\n`;
@@ -81,8 +81,12 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
   });
 
   /** Uses a tool, saves its result and says which instructions came with it: those it showed itself in brackets. */
-  async function touch(path: string | undefined, { tool = 'edit', offset, command, fails = false }: Touch = {}) {
-    const context = call();
+  async function touch(
+    path: string | undefined,
+    { tool = 'edit', offset, command, fails = false, stops = false }: Touch = {},
+  ) {
+    const stop = new AbortController();
+    const context = { ...call(), signal: stop.signal };
 
     const fileTool = defineTool({
       name: tool,
@@ -94,8 +98,9 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
       }),
       execute() {
         if (fails) throw new Error('No such file');
+        if (stops) stop.abort();
 
-        return { output: 'done' };
+        return { output: 'done', isError: stops };
       },
     });
 
@@ -106,6 +111,8 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     };
     const asked = { type: 'toolCall' as const, id: context.ref.callId, name: tool, arguments: args };
     const result = await runCall(guidance.guided(fileTool), asked, context);
+    // As the runner does.
+    if (stops) return [];
     transcript.append(conversationId, { kind: 'tool_result', call: context.ref, result });
 
     return (result.instructions ?? []).map(({ path: file, text }) => (text === undefined ? `(${file})` : file));
@@ -231,7 +238,8 @@ test('a file tool brings the instructions of the folders it is in, each only onc
   assert.deepEqual(await rig.touch('other/file.ts'), []);
   assert.deepEqual(await rig.touch('app/README'), []);
   assert.deepEqual(await rig.touch('app/server/src/db/state.ts', { fails: true }), []);
-  // Side by side, one of them brings a file. The one that failed before took nothing.
+  assert.deepEqual(await rig.touch('app/server/src/db/state.ts', { stops: true }), []);
+  // Side by side, one of them brings a file. The ones that failed or were stopped before took nothing.
   const both = await Promise.all([
     rig.touch('app/server/src/db/state.ts'),
     rig.touch(join(rig.root, 'app/server/x.ts')),

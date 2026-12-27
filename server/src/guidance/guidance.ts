@@ -294,6 +294,9 @@ export class Guidance {
           const output = await tool.run(asked, call);
           const instructions = await claim.found;
 
+          // The runner drops the result of a call that was stopped before it was done.
+          if (call.signal.aborted && output.isError) claim.release();
+
           return instructions.length > 0 ? { ...output, instructions } : output;
         } catch (error) {
           await claim.found;
