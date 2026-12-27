@@ -1,7 +1,16 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
-// `no_room`: our own server has no memory for the sandbox now. Nothing was made or woken, so asking again is safe.
-type Reason = 'configuration' | 'unavailable' | 'invalid_response' | 'uncertain' | 'expired' | 'refused' | 'no_room';
+type Reason =
+  | 'configuration'
+  | 'unavailable'
+  | 'invalid_response'
+  | 'uncertain'
+  | 'expired'
+  | 'refused'
+  /** The sandbox may hold logins of the account's owner, so it is not used. */
+  | 'has_logins'
+  /** Our own server has no memory for the sandbox now. Nothing was made or woken, so asking again is safe. */
+  | 'no_room';
 
 /** Why a call to the sandboxes' provider failed. */
 export class WorkspaceError extends Error {
@@ -34,5 +43,6 @@ export const WORKSPACE_API_ERROR = {
   uncertain: 'sandbox_creation_unconfirmed',
   expired: 'sandbox_creation_unconfirmed',
   refused: 'sandbox_refused',
+  has_logins: 'sandbox_refused',
   no_room: 'sandbox_no_room',
 } satisfies Record<Reason, ApiErrorCode>;

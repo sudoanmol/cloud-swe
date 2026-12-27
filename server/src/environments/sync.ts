@@ -11,7 +11,7 @@ import { sha256 } from '../lib/ids.ts';
 import { quote } from '../lib/text.ts';
 import { inspectWorkspace, openSandbox, platformPath, type Sandbox } from '../sandboxes/index.ts';
 import type { HostHeaders } from '../sandboxes/provider.ts';
-import { isGone, readWorkspace } from '../sandboxes/store.ts';
+import { hasOwnLimits, isGone, readWorkspace } from '../sandboxes/store.ts';
 import { networkHeaders, sandboxView } from './environments.ts';
 
 /** What the keys of a session's sandbox come from. */
@@ -170,7 +170,9 @@ async function apply(
 ): Promise<SandboxSync> {
   const { environment, ownToken, content, secrets } = wanted(host);
   const envFile = sha256(content);
-  const change = { environment, ownToken, secretsChanged: secrets !== known?.secrets };
+  // Lost headers are set again, as if all of them were new.
+  const secretsChanged = secrets !== known?.secrets || sandbox.hasHeaders?.() === false;
+  const change = { environment, ownToken, secretsChanged };
 
   // Before the headers are on their way: nothing would catch their failure while this waits.
   const path = envFile === known?.envFile ? undefined : await envFilePath(sandbox);
@@ -257,7 +259,7 @@ export async function pushKeys(host: KeysHost): Promise<boolean> {
   const { id } = host.store.requireSession().workspace;
   const workspace = readWorkspace(host.store.db, id);
 
-  if (workspace?.provider !== 'vm' || isGone(workspace)) return false;
+  if (!workspace || !hasOwnLimits(workspace.provider) || isGone(workspace)) return false;
 
   try {
     await syncInTurn(id, () => pushOnce(host, openSandbox(host.env, workspace)));

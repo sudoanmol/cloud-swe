@@ -20,4 +20,4 @@ When you change something a person sees in a browser, look at it before you fini
 
 # Sandbox lifetime
 
-This sandbox is temporary and is deleted after a period of inactivity. If you changed code that should be kept, commit it, push it and open a pull request before finishing. If the task produces nothing to keep, such as research or a question, put the full answer in your final message and do not open a pull request.
+This sandbox is temporary and is deleted after a period of inactivity. It may also be stopped while nobody uses it: files stay, but a program you left running, such as a dev server, may be gone, so check it and start it again. If you changed code that should be kept, commit it, push it and open a pull request before finishing. If the task produces nothing to keep, such as research or a question, put the full answer in your final message and do not open a pull request.

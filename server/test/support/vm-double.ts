@@ -26,7 +26,11 @@ function startedThen(ended: Response): Response {
 }
 
 /** A call inside a sandbox, done by the Docker double's workspace of the same ID. */
-async function inside(id: string, route: string, { method, search, body, bytes }: SandboxRequest): Promise<Response> {
+export async function inside(
+  id: string,
+  route: string,
+  { method, search, body, bytes }: SandboxRequest,
+): Promise<Response> {
   const query = new URLSearchParams(search);
   const post = (to: string, value: object) =>
     sandboxFetch(id, to, { method: 'POST', body: JSON.stringify(value) }).then(async (response) =>

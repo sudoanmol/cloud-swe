@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
+import { logOf } from '../commands/records.ts';
 import { type CommandEnd, runCommand } from '../commands/run.ts';
 import { commandParameters, MAX_WAIT_SECONDS, shellPlan } from '../commands/shell-input.ts';
-import { commandPrefix, type ShellProgress } from '../commands/supervisor.ts';
+import type { ShellProgress } from '../commands/supervisor.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { keepLines, OUTPUT_LIMITS, truncated } from '../harness/output.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
@@ -22,12 +23,13 @@ const bashParameters = commandParameters.extend({
 });
 
 /** The end of a command's output, and what the model is told of the rest, which is in a file in the sandbox. */
-function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress) {
+function shown(host: ToolHost, progress: ShellProgress) {
+  const { output, outputBytes, outputNewlines } = progress;
   const { text } = keepLines(output, 'tail');
   const lines = outputNewlines + (output !== '' && !output.endsWith('\n') ? 1 : 0);
 
   if (outputBytes <= OUTPUT_LIMITS.bytes && lines <= OUTPUT_LIMITS.lines) return { text, diagnostics: [] };
-  const path = `${commandPrefix(identity)}.log`;
+  const path = logOf(host, progress);
 
   return {
     text,
@@ -39,11 +41,11 @@ function shown({ identity, output, outputBytes, outputNewlines }: ShellProgress)
   };
 }
 
-const detailsOf = ({ identity, kind, outputBytes }: ShellProgress) => ({
-  operationId: identity.operationId,
-  status: kind,
-  outputBytes,
-  log: `${commandPrefix(identity)}.log`,
+const detailsOf = (host: ToolHost, progress: ShellProgress) => ({
+  operationId: progress.identity.operationId,
+  status: progress.kind,
+  outputBytes: progress.outputBytes,
+  log: logOf(host, progress),
 });
 
 const error = (message: string, code?: string): Diagnostic => ({ severity: 'error', ...(code && { code }), message });
@@ -84,18 +86,19 @@ export const bashTool = (host: ToolHost) =>
         // A script gets the end: what it leaves behind is stopped with it.
         ...(!call.inScript && { waitMs: args.wait * 1000 }),
         warn: (diagnostic) => warnings.push(diagnostic),
-        onProgress: (seen) => call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(seen) }),
+        onProgress: (seen) =>
+          call.progress({ output: keepLines(seen.output, 'tail').text, details: detailsOf(host, seen) }),
       });
 
       const { progress, handedOver } = end;
 
-      const { text, path, diagnostics } = progress ? shown(progress) : { text: '', diagnostics: [] };
+      const { text, path, diagnostics } = progress ? shown(host, progress) : { text: '', diagnostics: [] };
       const wrong = problem(end, args.timeout);
 
       return {
         output: text,
         isError: wrong !== undefined,
-        ...(progress && { details: detailsOf(progress) }),
+        ...(progress && { details: detailsOf(host, progress) }),
         ...(progress?.kind === 'exited' && {
           structuredOutput: {
             output: text,

@@ -43,8 +43,9 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. A call that runs again after a restart may have to wait until its
-  sandbox can be reached, which is a ToolRead that comes late. A silent verdict on a command nobody asked to stop
+  Last confirmed against the code on 2026-12-25. Where a sandbox keeps the records changes no step. A call that runs
+  again after a restart may have to wait until its sandbox can be reached, which is a ToolRead that comes late. A silent
+  verdict on a command nobody asked to stop
   is confirmed by watching for one more heartbeat: that is one more ToolRead before ToolSilent, and
   time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the

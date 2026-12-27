@@ -62,7 +62,7 @@ export function commandIdentity(body: string) {
 export async function commandProgress(
   identity: ReturnType<typeof CommandIdentity.parse>,
 ): Promise<ShellProgress | undefined> {
-  const text = await sandboxFile(identity.workspaceId, commandPrefix(identity) + '.json');
+  const text = await sandboxFile(identity.workspaceId, commandPrefix({ records: '/tmp' }, identity) + '.json');
 
   return text === undefined ? undefined : ShellProgress.parse(JSON.parse(text));
 }

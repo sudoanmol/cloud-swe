@@ -8,6 +8,8 @@ services:
     tmpfs:
       - /workspace:uid=1000,gid=1000,mode=0700
       - /tmp:uid=1000,gid=1000,mode=0700
+      # Where a sandbox at Boat keeps the records of its commands.
+      - /var/lib/cswe/commands:uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     # Every test shares this machine. A full run took about 155 MB on 11 CPUs, looked at every few seconds (24 Dec 2026).

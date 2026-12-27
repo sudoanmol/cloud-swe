@@ -47,9 +47,9 @@ export const SecretName = z
 /**
  * Domains, with every host under them, a network secret may never be sent to. GitHub's carry the GitHub App's token.
  * E2B's API returns a sandbox's headers, keys included, to whoever holds the key of the account it runs in, and a
- * sandbox's own port URLs would hand a key back to the agent.
+ * sandbox's own port URLs would hand a key back to the agent. Boat's API and its sandboxes' URLs are under one domain.
  */
-const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'e2b.app', 'e2b.dev'];
+const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'e2b.app', 'e2b.dev', 'boat.dev'];
 
 /** Package registries: they would get the key with every install. */
 const EXCLUDED_HOSTS = new Set([

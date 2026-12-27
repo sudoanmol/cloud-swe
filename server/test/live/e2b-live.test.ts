@@ -103,7 +103,7 @@ test(
       const running = newCommand(sandbox);
 
       await sandbox.dispatch(
-        supervisorCommand(running, {
+        supervisorCommand(sandbox, running, {
           command: 'sleep 12; printf "$(id -un) $(node --version | cut -d. -f1) $(pnpm --version | cut -d. -f1)"',
           cwd: home.path,
         }),

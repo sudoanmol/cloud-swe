@@ -47,6 +47,7 @@ const FALLBACK = {
 
 // The server's other keys that no text it passes on may hold.
 const PLATFORM_KEYS = [
+  'BOAT_API_KEY',
   'DOCKER_SANDBOX_TOKEN',
   'E2B_API_KEY',
   'FIRECRAWL_API_KEY',

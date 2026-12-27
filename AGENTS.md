@@ -34,7 +34,7 @@ Open a folder's rules yourself: not every tool loads them for you.
 - **Open work is in the [Cloud SWE project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033) on Linear** (team `ANM`, label `Feature`). **Todo** is wanted, **Backlog** is parked on purpose. Read both before proposing a feature. No issue is an instruction to build. Add one when work is deferred, and mark it Done when it ships.
 - **Reviews run at `xhigh` effort**: that goes for every reviewer agent, not for other workers.
 - **Commit atomically without asking,** docs included, and list the commits at the end. A pull request follows [its template](.github/pull_request_template.md).
-- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/package.json deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. If the protocol changed, the phone needs the new app too. Ask the owner for the host if you don't have it.
+- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/scripts server/package.json sandbox-host deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. If the protocol changed, the phone needs the new app too. Ask the owner for the host if you don't have it.
 
 **Before you delete code,** find what uses it and which test covers it. If it works and no test covers it, it is a feature, not dead code.
 
@@ -45,7 +45,7 @@ Open a folder's rules yourself: not every tool loads them for you.
 Never cross these.
 
 - **No platform credentials in a sandbox:** no Git or model credential enters its files, env vars, commands or template. Normal secrets from the session's chosen environment may. Sessions run on API keys, so no Claude credential enters a sandbox.
-- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or our own sandbox server sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
+- **Network-secret values never enter a sandbox:** the sandbox holds only placeholders, and E2B or a proxy of ours sets the real header outside it, from rules the server sends. A value never goes into a command, a file or a log.
 - **No blind re-execution:** an unknown command outcome is not success. A replayed shell tool may reattach to its saved job by ID, which is why the `bash` wrapper is `replay: 'safe'`; it must never run the command again. Never rerun a command because a request failed.
 - **One authority per engine session:** never let two runtimes drive the same conversation. Two servers must never share a data folder, so never point a local one at the data of one that is deployed.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.

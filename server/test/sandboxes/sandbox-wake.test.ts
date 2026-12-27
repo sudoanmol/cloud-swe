@@ -12,7 +12,7 @@ import { modelAnswer } from '../support/model-answer.ts';
 import { model, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 
-const { idle: IDLE_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120 }, 'docker');
+const { idle: IDLE_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120, BOAT_IDLE_MINUTES: 15 }, 'docker');
 
 const files = (rig: Rig, sessionId: string) => rig.api(`/v1/sessions/${sessionId}/files`);
 

@@ -15,16 +15,18 @@ import { openSandbox } from '../../src/sandboxes/index.ts';
 import { storedSession } from '../support/fakes.ts';
 import { waitFor } from '../support/rig.ts';
 
+const HERE = { records: '/tmp' };
+
 const newIdentity = () => CommandIdentity.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID() });
 
 function supervise(command: string, timeoutSeconds?: number, identity = newIdentity()) {
-  const run = spawnSync('bash', ['-c', supervisorCommand(identity, { command, cwd: '/tmp', timeoutSeconds })], {
+  const run = spawnSync('bash', ['-c', supervisorCommand(HERE, identity, { command, cwd: '/tmp', timeoutSeconds })], {
     timeout: 20_000,
   });
 
   assert.equal(run.status, 0, run.stderr.toString());
 
-  return ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(identity) + '.json', 'utf8')));
+  return ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(HERE, identity) + '.json', 'utf8')));
 }
 
 test('supervisor handles exit, timeout, and a background child holding stdout', () => {
@@ -69,9 +71,12 @@ test('a stop also ends what ignores SIGTERM in the background of a shell that is
 test('a supervisor that is asked to end stops its command, which is not deaf to signals itself', async () => {
   const identity = newIdentity();
   const command = "grep SigBlk /proc/self/status; trap 'echo asked; exit 7' TERM; while :; do sleep 0.1; done";
-  const supervisor = spawn('bash', ['-c', `exec ${supervisorCommand(identity, { command, cwd: '/tmp' })}`]);
-  const report = () => ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(identity) + '.json', 'utf8')));
-  await waitFor(() => existsSync(commandPrefix(identity) + '.json') && report().output.includes('SigBlk'), Boolean);
+  const supervisor = spawn('bash', ['-c', `exec ${supervisorCommand(HERE, identity, { command, cwd: '/tmp' })}`]);
+  const report = () => ShellProgress.parse(JSON.parse(readFileSync(commandPrefix(HERE, identity) + '.json', 'utf8')));
+  await waitFor(
+    () => existsSync(commandPrefix(HERE, identity) + '.json') && report().output.includes('SigBlk'),
+    Boolean,
+  );
   const ended = once(supervisor, 'exit');
   supervisor.kill('SIGTERM');
   await ended;
@@ -87,10 +92,10 @@ test('half an emoji in a command does not keep it from running', () => {
 
 test('a command dispatched twice runs once: the second supervisor finds the claim of the first and stops', () => {
   const identity = newIdentity();
-  const ran = commandPrefix(identity) + '.ran';
+  const ran = commandPrefix(HERE, identity) + '.ran';
   const command = `echo ran >> ${ran}`;
   supervise(command, undefined, identity);
-  const second = spawnSync('bash', ['-c', supervisorCommand(identity, { command, cwd: '/tmp' })]);
+  const second = spawnSync('bash', ['-c', supervisorCommand(HERE, identity, { command, cwd: '/tmp' })]);
   assert.equal(second.status, 1);
   assert.equal(readFileSync(ran, 'utf8'), 'ran\n');
 });
@@ -99,7 +104,7 @@ test('the output file of a command stops at 100 MB and says so', () => {
   const identity = newIdentity();
   const { outputBytes } = supervise('yes | head -c 101000000', undefined, identity);
   assert.equal(outputBytes, 101_000_000);
-  const path = commandPrefix(identity) + '.log';
+  const path = commandPrefix(HERE, identity) + '.log';
 
   try {
     const note = '\n[output truncated at 100 MB]\n';

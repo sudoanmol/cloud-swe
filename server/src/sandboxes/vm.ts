@@ -1,38 +1,17 @@
 // The client of our own sandbox server (sandbox-host/), which runs each sandbox in a VM of its own.
 
-import { Buffer } from 'node:buffer';
 import { setTimeout } from 'node:timers/promises';
 
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
-import { logCallFailed } from '../lib/errors.ts';
 import { WorkspaceError } from './errors.ts';
-import {
-  checkFileSize,
-  FileContent,
-  FileError,
-  fileLimit,
-  type CopyRequest,
-  type HostHeaders,
-  type Provider,
-  type ProviderKeys,
-  RemoteFileInfo,
-  type SandboxApi,
-  startHeard,
-  statusError,
-} from './provider.ts';
+import { checked, errorName, guestApi, type Method, query } from './guest.ts';
+import type { CopyRequest, HostHeaders, Provider, ProviderKeys, SandboxApi } from './provider.ts';
 
 const State = z.strictObject({ state: z.enum(['starting', 'running', 'stopped']) });
-const Refused = z.object({ error: z.string() });
 const Listed = z.array(z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }));
-// As large as the Docker double's, for the same callers.
-const ExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
-
-const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
-
-type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
 type Json =
   | { installationId: string; chat: string; id?: string }
@@ -61,9 +40,6 @@ async function send(env: ProviderKeys, method: Method, path: string, signal: Abo
 }
 
 const isGone = ({ status }: Response) => status === 404 || status === 410;
-
-/** What an answer of the server's own calls its error. One of what is in front of it has none. */
-const errorName = async (response: Response) => Refused.safeParse(await response.json().catch(() => null)).data?.error;
 
 /**
  * One call. After a reboot the server has no key for its disk and refuses everything with 423: then it gets the key, and
@@ -128,87 +104,13 @@ async function state(
   return State.parse(await response.json()).state;
 }
 
-/** Reads until the command's first line, which says that it started, and returns what reads the rest. */
-async function started({ body }: Response) {
-  const reader = (body as ReadableStream<Uint8Array> | null)?.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
-
-  while (reader && !text.includes('\n')) {
-    const { done, value } = await reader.read();
-
-    if (done) break;
-    text += decoder.decode(value, { stream: true });
-  }
-
-  if (!reader || !text.startsWith('{"started":true}\n')) throw statusError(500);
-
-  return reader;
-}
-
-async function readToEnd(reader: Awaited<ReturnType<typeof started>>) {
-  while (!(await reader.read()).done);
-}
-
 function open(env: ProviderKeys, sandboxId: string): SandboxApi {
-  async function request(method: Method, route: string, signal: AbortSignal, body?: Json | Uint8Array) {
-    // The query has a file's name in it.
-    const failed = (status: number) => logCallFailed('vm', { sandbox: sandboxId, call: route.split('?')[0], status });
-
-    const response = await call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body).catch((error) => {
-      // Whoever stopped waiting for it knows; a time limit is a failure.
-      if (!signal.aborted || (signal.reason instanceof Error && signal.reason.name === 'TimeoutError')) failed(0);
-      throw error;
-    });
-
-    if (isGone(response)) throw statusError(404);
-    if (response.status === 413) throw new FileError('invalid', 'It is too large');
-    // A file that can't be read or written is an answer for the agent, and so is a full disk in its sandbox.
-    if (!response.ok && response.status !== 400 && response.status !== 507) failed(response.status);
-    if (!response.ok) throw statusError(response.status);
-
-    return response;
-  }
-
-  const fileRoute = (path: string, limit: number) => `/file?${query({ path, maxBytes: String(limit) })}`;
-
-  async function readBytes(path: string, signal: AbortSignal, maxBytes?: number) {
-    const response = await request('GET', fileRoute(path, fileLimit(maxBytes)), signal);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-
-    // The file broke off on the way.
-    if (bytes.byteLength !== Number(response.headers.get('Content-Length'))) throw statusError(500);
-
-    return bytes;
-  }
+  const request = checked('vm', sandboxId, (method, route, signal, body) =>
+    call(env, method, `/sandboxes/${sandboxId}${route}`, signal, body),
+  );
 
   return {
-    readText: async (path, signal) =>
-      FileContent.parse({ content: Buffer.from(await readBytes(path, signal)).toString() }).content,
-    readBytes,
-    write: async (path, content, signal, maxBytes) => {
-      const limit = fileLimit(maxBytes);
-      checkFileSize(Buffer.byteLength(content), limit);
-      await request('PUT', fileRoute(path, limit), signal, Buffer.from(content));
-    },
-    mkdir: async (path, signal) => {
-      await request('POST', '/directory', signal, { path });
-    },
-    info: async (path, signal) =>
-      RemoteFileInfo.parse(await (await request('GET', `/info?${query({ path })}`, signal)).json()),
-    dispatch: async (command, signal, listener) => {
-      const start = async (until: AbortSignal) => started(await request('POST', '/commands', until, { command }));
-
-      if (!listener) return (await start(signal)).cancel();
-      const reader = await startHeard(signal, listener, start);
-
-      void readToEnd(reader).then(listener.ended, listener.ended);
-    },
-    exec: async (command, timeoutMs) => {
-      const response = await request('POST', '/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });
-
-      return ExecResult.parse(await response.json());
-    },
+    ...guestApi(request),
     setHeaders: async (headers) => {
       await request('PUT', '/headers', AbortSignal.timeout(10_000), { headers });
     },

@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 
-import {
-  CommandIdentity,
-  commandPrefix,
-  ShellProgress,
-  supervisorCommand,
-  tempPath,
-} from '../../src/commands/supervisor.ts';
+import { CommandIdentity, commandPrefix, ShellProgress, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
 import { deleteWorkspace, inspectWorkspace, listSandboxes, type Sandbox } from '../../src/sandboxes/index.ts';
 import { MAX_FILE_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
@@ -71,7 +65,7 @@ export async function checkSandboxListing(
 export async function commandExited(sandbox: Sandbox, identity: ReturnType<typeof CommandIdentity.parse>) {
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      const json = await sandbox.readText(commandPrefix(identity) + '.json', signal());
+      const json = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', signal());
       const progress = ShellProgress.parse(JSON.parse(json));
 
       if (progress.kind === 'exited') return progress;
@@ -98,7 +92,7 @@ async function checkEndListener(sandbox: Sandbox, home: string): Promise<void> {
     let ends = 0;
 
     await sandbox.dispatch(
-      supervisorCommand(identity, {
+      supervisorCommand(sandbox, identity, {
         command: `until [ -e '${gate}' ]; do sleep 0.1; done; printf on`,
         timeoutSeconds: 60,
         cwd: home,
@@ -186,7 +180,7 @@ export async function checkSandboxAdapter(sandbox: Sandbox): Promise<void> {
   assert.equal(await sandbox.readText(elsewhere, signal()), 'elsewhere');
 
   // Cancel markers and agents write under /tmp, and a retry writes the same path again.
-  const shared = tempPath(sandbox.id, 'live-' + crypto.randomUUID());
+  const shared = `/tmp/live-${crypto.randomUUID()}`;
   await sandbox.write(shared, 'first', signal());
   await sandbox.write(shared, 'second', signal());
   assert.equal(await sandbox.readText(shared, signal()), 'second');
@@ -194,7 +188,7 @@ export async function checkSandboxAdapter(sandbox: Sandbox): Promise<void> {
   const identity = newCommand(sandbox);
 
   await sandbox.dispatch(
-    supervisorCommand(identity, { command: 'printf live; exit 3', timeoutSeconds: 60, cwd: home.path }),
+    supervisorCommand(sandbox, identity, { command: 'printf live; exit 3', timeoutSeconds: 60, cwd: home.path }),
     signal(),
   );
   const done = await commandExited(sandbox, identity);
@@ -204,10 +198,10 @@ export async function checkSandboxAdapter(sandbox: Sandbox): Promise<void> {
   const slow = newCommand(sandbox);
 
   await sandbox.dispatch(
-    supervisorCommand(slow, { command: 'sleep 300', timeoutSeconds: 600, cwd: home.path }),
+    supervisorCommand(sandbox, slow, { command: 'sleep 300', timeoutSeconds: 600, cwd: home.path }),
     signal(),
   );
-  await sandbox.write(commandPrefix(slow) + '.cancel', '', signal());
+  await sandbox.write(commandPrefix(sandbox, slow) + '.cancel', '', signal());
   const cancelled = await commandExited(sandbox, slow);
   assert.equal(cancelled.kind === 'exited' && cancelled.termination, 'cancelled');
 

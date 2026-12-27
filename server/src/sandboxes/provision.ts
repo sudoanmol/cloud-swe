@@ -6,11 +6,19 @@ import { singleFlight } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { madeNothing, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
-import { openSandbox, provisionWorkspace, resumeWorkspace, type Sandbox, waitForWorkspace } from './index.ts';
+import {
+  deleteWorkspace,
+  openSandbox,
+  provisionWorkspace,
+  resumeWorkspace,
+  type Sandbox,
+  waitForWorkspace,
+} from './index.ts';
 import type { RoomLine } from './room.ts';
 import { sandboxTtls } from './settings.ts';
 import {
   adoptWorkspace,
+  hasOwnLimits,
   holdProvisioning,
   heldProvisioning,
   installationId,
@@ -29,14 +37,14 @@ const idsOf = ({ sessionId, workspaceId }: SessionCreation) => ({ chat: sessionI
 
 /**
  * Whether one more sandbox at `provider` would be over MAX_SANDBOXES, by stored state only, so it costs no provider call.
- * Our own server decides by its memory, when it is asked.
+ * Our own server and Boat decide by themselves, when they are asked.
  */
 export const atCapacity = (
   db: StateDb,
   env: Pick<Env, 'MAX_SANDBOXES'>,
   provider: WorkspaceProvider,
   except?: string,
-): boolean => provider !== 'vm' && runningCount(db, except) >= env.MAX_SANDBOXES;
+): boolean => !hasOwnLimits(provider) && runningCount(db, except) >= env.MAX_SANDBOXES;
 
 export const newCreation = (
   intent: Pick<z.input<typeof SessionCreation>, 'request' | 'template' | 'model'>,
@@ -220,7 +228,7 @@ export class Provisioner {
     if (!provider) return failure('sandbox_limit_reached', { limit: this.env.MAX_SANDBOXES });
 
     // An earlier create may still have made it, and then it keeps its hold.
-    if (provider === 'vm' && !this.room.mayAsk(workspaceId))
+    if (hasOwnLimits(provider) && !this.room.mayAsk(workspaceId))
       return this.landing.has(workspaceId) ? failure('sandbox_no_room') : this.noneMade(workspaceId, 'no_room');
     const wait = (this.landing.get(workspaceId) ?? 0) - Date.now();
 
@@ -251,10 +259,11 @@ export class Provisioner {
       return failure(WORKSPACE_API_ERROR[reason]);
     }
 
-    // Our own server may answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
+    // Our own server and Boat answer while the VM still starts. Until it runs it has no row, so a try that ends here leaves a
     // sandbox that the next one finds, and still sets up.
-    const failed =
-      provider === 'vm' ? await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId }) : undefined;
+    const failed = hasOwnLimits(provider)
+      ? await this.untilItRuns({ provider, sandboxId, id: workspaceId, sessionId })
+      : undefined;
 
     if (failed) {
       this.mayLand(workspaceId);
@@ -268,7 +277,7 @@ export class Provisioner {
     return success({ workspace, existed: false });
   }
 
-  /** Waits for a new sandbox on our own server, and wakes one that an earlier try made and nobody has used since. */
+  /** Waits for a new sandbox that still starts, and wakes one that an earlier try made and nobody has used since. */
   private async untilItRuns(made: Pick<WorkspaceEntry, 'provider' | 'sandboxId' | 'id' | 'sessionId'>) {
     let state = await waitForWorkspace(this.env, made);
 
@@ -278,6 +287,9 @@ export class Provisioner {
     }
 
     if (state === 'running') return undefined;
+
+    // Nobody has worked in it, so the next try makes another one. If this fails, the sweep deletes it.
+    if (state instanceof WorkspaceError && state.reason === 'has_logins') await deleteWorkspace(this.env, made);
 
     return failure(state instanceof WorkspaceError ? WORKSPACE_API_ERROR[state.reason] : 'sandbox_not_ready');
   }

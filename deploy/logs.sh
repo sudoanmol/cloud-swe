@@ -39,9 +39,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # A chat's own lines, and the ones that explain a gap in them: a server that started, ended or ran short.
-about="$chat|\"event\":\"(Server st|Memory is short|Listening|Unlocked)|(cloud-swe|cswe-host)\\.service"
+about="$chat|\"event\":\"(Server st|Memory is short|Listening|Unlocked)|(cloud-swe(-tunnels)?|cswe-host)\\.service"
 
-journal() { # <server> <its unit> <name>
+journal() { # <server> <its units> <name>
   # Through bash there too: the login shell may be another one.
   ssh "$1" bash -s <<<"sudo journalctl -u $2 -o json --output-fields=MESSAGE --no-pager --utc \
     ${since:+--since $(printf %q "$since")} ${chat:+--grep $(printf %q "$about")} </dev/null || [ \$? = 1 ]" |
@@ -86,7 +86,7 @@ for table, kind in [("commands", "call"), ("background_commands", "background")]
 PYTHON
 }
 
-journal "${hosts[0]}" cloud-swe app >"$work/app"
+journal "${hosts[0]}" 'cloud-swe -u cloud-swe-tunnels' app >"$work/app"
 [[ -z ${hosts[1]:-} ]] || journal "${hosts[1]}" cswe-host sandboxes >"$work/sandboxes"
 [[ -z $chat ]] || records "${hosts[0]}" >"$work/records" || echo "The database could not be read: no messages or commands below." >&2
 

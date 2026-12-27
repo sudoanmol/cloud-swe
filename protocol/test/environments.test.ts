@@ -84,6 +84,8 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
     'raw.githubusercontent.com',
     'api.e2b.app',
     '3000-sandbox.e2b.app',
+    'boat.dev',
+    'bx-sandbox-3000.boat.dev',
     'registry.npmjs.org',
     'pypi.org',
     'files.pythonhosted.org',

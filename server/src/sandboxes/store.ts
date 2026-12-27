@@ -18,9 +18,15 @@ const Model = z.object({ provider: ModelProvider, id: z.string() });
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
 const GrantedModel = Model.extend({ effort: ThinkingEffort });
-export const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm']);
+export const WorkspaceProvider = z.enum(['docker', 'e2b', 'vm', 'boat']);
 
 export type WorkspaceProvider = z.infer<typeof WorkspaceProvider>;
+
+/**
+ * Whether the provider says itself if there is room for a sandbox, and gives keys at once also to one that sleeps. For the
+ * others the server counts (MAX_SANDBOXES).
+ */
+export const hasOwnLimits = (provider: WorkspaceProvider): boolean => provider === 'vm' || provider === 'boat';
 
 export const SessionCreation = z.object({
   // What the client sent, so a retry with another body under the same operation ID is told apart.
@@ -238,14 +244,14 @@ export function releaseSession(db: StateDb, sessionId: string) {
 }
 
 /**
- * Sandboxes that run or are being created, but for those of our own server, which has no fixed number. Stored state only,
+ * Sandboxes that run or are being created, but for those of a provider with limits of its own (`hasOwnLimits`). Stored state only,
  * so it costs no provider call.
  */
 export function runningCount(db: StateDb, except = ''): number {
   const row = db.sql
     .query<{ running: number }, [string, number]>(
-      `SELECT (SELECT count(*) FROM workspaces WHERE state = 'running' AND id <> ? AND record ->> 'provider' <> 'vm')
-            + (SELECT count(*) FROM provisioning WHERE since > ? AND provider <> 'vm') AS running`,
+      `SELECT (SELECT count(*) FROM workspaces WHERE state = 'running' AND id <> ? AND record ->> 'provider' NOT IN ('vm', 'boat'))
+            + (SELECT count(*) FROM provisioning WHERE since > ? AND provider NOT IN ('vm', 'boat')) AS running`,
     )
     .get(except, Date.now() - PROVISIONING_MS);
 
