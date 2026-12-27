@@ -147,18 +147,10 @@ nonisolated extension SampleService {
         }
     }
 
-    /// Leaves the session compacting: nothing here ends it.
-    func compact(_ conversation: ConversationRef) async throws {
-        try await answer(.compact(conversation)) { box in
-            try require(try box.activeSession(conversation).compaction == nil, else: .compactionRunning)
-            try box.change(conversation.session) { $0.compaction = CompactionState() }
-        }
-    }
-
     func rewind(_ request: RewindRequest, in conversation: ConversationRef) async throws -> RewindReceipt {
         try await answerOnce(request.operationId, .rewind(request, conversation)) { box in
             let held = try box.activeSession(conversation)
-            let isIdle = held.goingRun == nil && held.pending.isEmpty && held.compaction == nil
+            let isIdle = held.goingRun == nil && held.pending.isEmpty
             try require(isIdle, else: .sessionNotIdle)
             let entries = box.state.entries[conversation] ?? []
             let cut = try require(entries.firstIndex { $0.id == request.before }, else: .entryNotFound)

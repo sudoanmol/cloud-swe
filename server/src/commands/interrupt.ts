@@ -1,8 +1,8 @@
-import type { Session } from '@cloud-swe/protocol';
 import { Effect } from 'effect';
 
-import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
+import { sandboxOfCommands } from './background.ts';
 import {
   type CommandOperation,
   isOpen,
@@ -12,7 +12,8 @@ import {
   pollCommand,
   writeCancelMarker,
 } from './records.ts';
-import { type CommandEvent, stoppingLimits, UNRESOLVED } from './state.ts';
+import { type CommandEvent, stoppingLimits } from './state.ts';
+import { isOrphan } from './unresolved.ts';
 
 type StoppedBy = Extract<CommandEvent, { kind: 'stop_asked' }>['by'];
 
@@ -52,43 +53,15 @@ export async function interruptCommands(host: ToolHost, by: StoppedBy, picked: (
   const commands = openCommands(host.store).filter(picked);
 
   if (commands.length === 0) return true;
-  const sandbox = await toolWorkspace(host);
+  const sandbox = await sandboxOfCommands(host);
+
+  if (!sandbox) return !openCommands(host.store).some(picked);
   const results = await Promise.all(commands.map((op) => interruptCommand(host, sandbox, op, by)));
 
   return results.every(Boolean);
 }
 
-/** What says how a session's commands stand. */
-export type CommandsHost = Pick<ToolHost, 'store' | 'transcript'>;
-
-/** Whether the call that started a command has its result, so nothing waits for the command any more. */
-const isOrphan = ({ transcript }: CommandsHost, { call }: OpenCommandOperation) => !transcript.unanswered(call);
-
-const isUnresolved = (host: CommandsHost, op: OpenCommandOperation) =>
-  op.record.kind === 'uncertain' || op.record.stoppedBy !== null || isOrphan(host, op);
-
-const commandBlocker = (host: CommandsHost) => openCommands(host.store).find((op) => isUnresolved(host, op));
-
-export const hasUnresolvedCommands = (host: CommandsHost): boolean => commandBlocker(host) !== undefined;
-
-/** Whether a tool call still waits for a command, which nobody stopped or gave up. */
-export const hasAwaitedCommand = (host: CommandsHost): boolean =>
-  openCommands(host.store).some((op) => !isUnresolved(host, op));
-
 /** Stops the commands nothing waits for. A replacement is never started. */
 export async function reconcileCommands(host: ToolHost): Promise<void> {
   await interruptCommands(host, 'server', (op) => isOrphan(host, op));
-}
-
-export function commandRunState(host: CommandsHost): Session['run'] | undefined {
-  const operation = commandBlocker(host);
-
-  return (
-    operation && {
-      kind: 'uncertain',
-      runId: operation.runId,
-      operationId: operation.messageOperationId,
-      reason: UNRESOLVED,
-    }
-  );
 }

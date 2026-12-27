@@ -90,7 +90,7 @@ for (const { provider, id, setting, host } of PROVIDERS) {
     const operationId = crypto.randomUUID();
     const provisional = 'hey so the session list';
     const store = storedSession(fakeSession({ title: provisional, titleFrom: operationId }));
-    registerRepo(store, 'https://github.com/sudoanmol/cloud-swe', 'cloud-swe', '0');
+    registerRepo(store, 'https://github.com/sudoanmol/cloud-swe', 'cloud-swe');
 
     const inputs = new Inputs(store.db, store.id, transcriptOf(store));
 

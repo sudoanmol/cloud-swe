@@ -144,7 +144,6 @@ actor OutboxTestService: CloudService {
     func updateSession(_ id: SessionID, _ request: UpdateSessionRequest) async throws -> Session { fatalError("Unused in Outbox") }
     func archiveSession(_ id: SessionID) async throws -> Session { fatalError("Unused in Outbox") }
     func unarchiveSession(_ id: SessionID) async throws -> Session { fatalError("Unused in Outbox") }
-    func compact(_ conversation: ConversationRef) async throws { fatalError("Unused in Outbox") }
     func answerQuestion(_ id: QuestionID, in session: SessionID, _ request: AnswerQuestionRequest) async throws -> Question { fatalError("Unused in Outbox") }
     func answerSecretRequest(_ id: SecretRequestID, in session: SessionID, _ request: AnswerSecretRequest) async throws -> SecretRequest { fatalError("Unused in Outbox") }
     func backgroundOutput(of command: BackgroundCommandID, in session: SessionID, from offset: Int) async throws -> BackgroundOutput { fatalError("Unused in Outbox") }

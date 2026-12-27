@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { cloneScript } from '../../src/git/clone.ts';
-import { registerRepo, setBaseRepo, settleRepo } from '../../src/git/repos.ts';
+import { dropRepo, keepRepo, registerRepo, setBaseRepo } from '../../src/git/repos.ts';
 import { sandboxReplacedNotice } from '../../src/sessions/workspace-ready.ts';
 import { baseRepo, storedSession } from '../support/fakes.ts';
 import { waitFor } from '../support/rig.ts';
@@ -18,50 +18,29 @@ test('the repo inventory keeps one base and refuses clashes', () => {
   const one = 'https://github.com/octo/one';
   const two = 'https://github.com/octo/two';
 
-  registerRepo(store, one, 'one', '1');
+  registerRepo(store, one, 'one');
   assert.equal(store.repos().baseUrl, one);
-  registerRepo(store, one, 'one', '2');
+  registerRepo(store, one, 'one');
   assert.equal(store.repos().repos.length, 1);
-  assert.throws(() => registerRepo(store, one, 'elsewhere', '2'), /already checked out/);
-  assert.throws(() => registerRepo(store, two, 'one', '2'), /already used/);
-  registerRepo(store, two, 'two', '2');
+  assert.throws(() => registerRepo(store, one, 'elsewhere'), /already checked out/);
+  assert.throws(() => registerRepo(store, two, 'one'), /already used/);
+  registerRepo(store, two, 'two');
   assert.throws(() => setBaseRepo(store, 'https://github.com/octo/never'), /not registered/);
   setBaseRepo(store, two);
   assert.equal(store.repos().baseUrl, two);
 });
 
-test('a failed clone takes back only the registration its own call made, also when that call is replayed', () => {
+test('only the call that registered a repository is told so, and one that is there stays registered', () => {
   const store = storedSession();
   const url = 'https://github.com/octo/one';
-  const urls = () => store.repos().repos.map((repo) => repo.url);
-
-  registerRepo(store, url, 'one', '1');
-  registerRepo(store, url, 'one', '2');
-  settleRepo(store, { url, path: 'one' }, '2', false);
-  assert.deepEqual(urls(), [url], 'another call registered it');
-
-  registerRepo(store, url, 'one', '1');
-  settleRepo(store, { url, path: 'one' }, '1', false);
-  assert.deepEqual(urls(), [], 'the replay still knows the registration is its own');
-
-  registerRepo(store, url, 'one', '3');
-  settleRepo(store, { url, path: 'one' }, '3', true);
-  settleRepo(store, { url, path: 'one' }, '3', false);
-  assert.deepEqual(store.repos(), baseRepo(url, 'one'), 'a finished clone stays');
-
-  const other = 'https://github.com/octo/two';
-  registerRepo(store, other, 'two', '4');
-  registerRepo(store, other, 'two', '5');
-  settleRepo(store, { url: other, path: 'two' }, '5', true);
-  settleRepo(store, { url: other, path: 'two' }, '4', false);
-  assert.deepEqual(urls(), [url, other], 'also when another call finished it first');
-
-  const last = 'https://github.com/octo/three';
-  registerRepo(store, last, 'three', '6');
-  registerRepo(store, last, 'three', '7');
-  settleRepo(store, { url: last, path: 'three' }, '6', false);
-  settleRepo(store, { url: last, path: 'three' }, '7', true);
-  assert.deepEqual(urls(), [url, other, last], 'and when the call that registered it failed before');
+  assert.equal(registerRepo(store, url, 'one'), true);
+  assert.equal(registerRepo(store, url, 'one'), false);
+  dropRepo(store, url);
+  assert.deepEqual(store.repos(), { baseUrl: null, repos: [] });
+  // Another chat's clone, which registered nothing, comes after that of the one that did has failed.
+  keepRepo(store, { url, path: 'one' });
+  keepRepo(store, { url, path: 'one' });
+  assert.deepEqual(store.repos(), baseRepo(url, 'one'));
 });
 
 test('when the base repository fails to clone, the next one becomes the base', () => {
@@ -70,10 +49,10 @@ test('when the base repository fails to clone, the next one becomes the base', (
   const two = 'https://github.com/octo/two';
 
   // Two clones asked for at once, the first of which fails.
-  registerRepo(store, one, 'one', '1');
-  registerRepo(store, two, 'two', '2');
-  settleRepo(store, { url: one, path: 'one' }, '1', false);
-  settleRepo(store, { url: two, path: 'two' }, '2', true);
+  registerRepo(store, one, 'one');
+  registerRepo(store, two, 'two');
+  dropRepo(store, one);
+  keepRepo(store, { url: two, path: 'two' });
   assert.deepEqual(store.repos(), baseRepo(two, 'two'));
 });
 

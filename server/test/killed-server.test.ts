@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -28,7 +28,7 @@ async function serve(dataDir: string, killAt = '') {
   return { child, base: new TextDecoder().decode(value).split('\n')[0] ?? '' };
 }
 
-for (const { killAt, title, runs, output } of [
+for (const { killAt, title, repo, runs, output } of [
   {
     killAt: 'before',
     title: 'before the sandbox gets a command never sends it again',
@@ -39,6 +39,13 @@ for (const { killAt, title, runs, output } of [
   {
     killAt: 'making',
     title: 'while a sandbox is being made goes on with it by itself, and the waiting command runs once',
+    runs: 'x',
+    output: /ran-x/,
+  },
+  {
+    killAt: 'set-up',
+    title: 'before the first clone in a new sandbox starts it, and the waiting command runs once',
+    repo: { url: 'https://github.com/octo/hello' },
     runs: 'x',
     output: /ran-x/,
   },
@@ -55,6 +62,7 @@ for (const { killAt, title, runs, output } of [
       const created = await callApi(running.base, '/v1/sessions', 'POST', {
         operationId: crypto.randomUUID(),
         model,
+        ...(repo && { repo }),
       });
 
       assert.equal(created.status, 201, await created.clone().text());
@@ -75,6 +83,7 @@ for (const { killAt, title, runs, output } of [
 
       assert.equal(settled.run.kind, 'completed');
       assert.equal(await sandboxFile(workspace.id, 'runs.txt'), runs);
+      if (repo) assert.equal(await readFile(join(dataDir, 'clones.txt'), 'utf8'), 'x');
       const snapshot = await readSnapshot(await callApi(running.base, `${path}/conversations/1/events`));
       const entries = JSON.stringify(snapshot.history.entries);
       assert.match(entries, output);

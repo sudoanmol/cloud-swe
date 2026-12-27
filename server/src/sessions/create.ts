@@ -14,10 +14,12 @@ import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
 import { startInCopy } from '../git/handover.ts';
-import { subagentBranch } from '../git/repos.ts';
+import { clonesIn, subagentBranch } from '../git/repos.ts';
+import { guidanceOf, learnAgain } from '../guidance/repo-files.ts';
 import { Inputs } from '../harness/inputs.ts';
 import { taskFrom } from '../harness/said.ts';
 import {
+  type RepoGuidance,
   SessionStore,
   type StoredRepo,
   type StoredRepos,
@@ -137,8 +139,13 @@ export function setUpSession(
   });
 }
 
-/** The sandbox of its own that a subagent got, and the commit its base repository is at there. */
-type Copied = { copy: WorkspaceEntry; commit: string };
+/** The sandbox of its own that a subagent got, the commit its base repository is at there, which clones of its parent's it has, and what they say. */
+type Copied = {
+  copy: WorkspaceEntry;
+  commit: string;
+  guidance: Record<string, RepoGuidance>;
+  cloned: StoredRepo[];
+};
 
 /** What was made for a new subagent. Nothing when it works in its parent's sandbox as it is. */
 type Ground = { worktree?: Worktree; copied?: Copied };
@@ -168,8 +175,6 @@ const NO_ROOM = {
   unavailable: 'the sandbox service does not answer',
 } satisfies Record<Blocked, string>;
 
-const isCloned = ({ cloning }: StoredRepo) => cloning === undefined;
-
 /**
  * Copies the parent's sandbox for a subagent, with the base repository on a branch of its own. Throws `NoSandbox` when
  * there certainly is none, and another error when nobody knows whether there is one now.
@@ -186,7 +191,9 @@ async function copyFor(
       'A sandbox of its own needs a base repository to take its work from: clone one with `git_clone` first',
     );
 
-  const cloned = repos.filter(isCloned);
+  const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
+  // It must be awake to be copied.
+  const cloned = await clonesIn(await workspaces.binding(from.sessionId, from.workspaceId, signal), repos);
   const path = cloned.find(({ url }) => url === baseUrl)?.path;
 
   if (path === undefined)
@@ -194,15 +201,12 @@ async function copyFor(
       `Your clone of ${baseUrl} isn't there yet. Wait for it, or make it with \`git_clone\`, and try again`,
     );
 
-  const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
   const ids = idsOf(above.id, operationId);
   const others = cloned.flatMap((repo) => (repo.path === path ? [] : [repo.path]));
   const branch = subagentBranch(title, ids.sessionId);
   let commit: string | undefined;
+  let guidance: Record<string, RepoGuidance> = {};
   let why = 'a copy of yours could not be made';
-
-  // It must be awake to be copied.
-  await workspaces.binding(from.sessionId, from.workspaceId, signal);
 
   const copy = await workspaces.copy(from, ids, {
     prepare: async (sandbox) => {
@@ -210,11 +214,12 @@ async function copyFor(
         if (error instanceof Error) why = error.message;
         throw error;
       });
+      guidance = await guidanceOf(sandbox, [path, ...others]);
     },
     signal,
   });
 
-  if (typeof copy !== 'string' && commit) return { copy, commit };
+  if (typeof copy !== 'string' && commit) return { copy, commit, guidance, cloned };
   signal.throwIfAborted();
 
   if (copy === 'unknown')
@@ -249,10 +254,10 @@ function requestFor(above: SessionStore, { operationId, model }: NewTask): Creat
 }
 
 /** The clones in a copy: its parent's, with the base repository on the subagent's branch. */
-function copiedRepos(above: SessionStore, title: string, { copy, commit }: Copied): StoredRepos {
-  const { baseUrl, repos } = above.repos();
+function copiedRepos(above: SessionStore, title: string, { copy, commit, cloned }: Copied): StoredRepos {
+  const { baseUrl } = above.repos();
   const start = { branch: subagentBranch(title, copy.sessionId), commit };
-  const found = repos.filter(isCloned).map(({ url, path }) => ({ url, path, ...(url === baseUrl && { start }) }));
+  const found = cloned.map(({ url, path }) => ({ url, path, ...(url === baseUrl && { start }) }));
 
   return { baseUrl, repos: found };
 }
@@ -278,9 +283,10 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
   const repos = copied ? copiedRepos(above, title, copied) : initialRepos(undefined);
   setUpSession({ store, transcript: new Transcript(db, id, () => []) }, creation, { title, repos, worktree });
 
-  if (copy) {
-    for (const [path, known] of Object.entries(above.guidance())) store.saveGuidance(path, known);
-    adoptWorkspace(db, copy);
+  if (copied) {
+    for (const [path, known] of Object.entries({ ...above.guidance(), ...copied.guidance }))
+      store.saveGuidance(path, known);
+    adoptWorkspace(db, copied.copy);
   }
 
   adopt(db, id, parent, copy ? WORKER : SUBAGENT);
@@ -362,6 +368,8 @@ export async function createSubagent(
       why = error.message;
     }
   }
+
+  await learnAgain({ store: above, workspaces: services.workspaces });
 
   if (!task.hasOwnSandbox && !task.hasWorktree) return begin(services, above, task, {}, prepare);
   const beside = { ...task, hasOwnSandbox: false, hasWorktree: true };

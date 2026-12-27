@@ -4,7 +4,7 @@ import test from 'node:test';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
-import { readWorkspace } from '../../src/sandboxes/store.ts';
+import { holdProvisioning, readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, newReport, toolResults } from '../support/provider-request.ts';
@@ -683,20 +683,48 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   await waitFor(() => !isRunning(), Boolean);
   await rig.run(child.id, 'Go', rig.bash('echo awake'));
   assert.equal(rig.lastOutput(), 'awake\n');
+
+  // Whoever reads its files probably reads on.
+  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  await rig.services().workspaces.whileActive(child.id, child.workspace.id, async () => undefined);
+  assert.match(renewed.at(-1) ?? '', /"idleSeconds":\d{3,}/);
 });
 
-test("a report comes and says why when its commits can't, because the parent's sandbox can't be woken", async () => {
+test('a clone that waits for its sandbox lists no repository yet, so a stop of the server leaves none', async () => {
   await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, workspace } = await rig.create();
+  vm.sleep(workspace.id);
+  vm.room = 0;
+  const clone = call('git_clone', { url: 'https://github.com/octo/none' });
+  await rig.accepted(await rig.send(id, 'go', undefined, clone));
+  await waits(rig, id);
+  assert.deepEqual((await rig.session(id)).repos, []);
+
+  await rig.restart(async () => rig.setIntercept(vm.intercept));
+  vm.room = Infinity;
+  await rig.settled(id);
+  assert.match(rig.lastOutput(), /Clone failed/);
+  assert.deepEqual((await rig.session(id)).repos, []);
+});
+
+test("a subagent's commits wait in line for the parent's sandbox, and the report says why when it can't be woken", async () => {
+  await using server = await ownServer({ ROOM_SILENT_MS: '1000' });
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
   await rig.run(id, 'Go', delegate('Fix it'));
   const child = await titled(rig, 'Fix it');
   await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
   vm.sleep(sandbox);
-  vm.room = 1;
+  vm.broken = sandbox;
   assert.match(await reportOf(rig, id, child.id), /did not come to your clone\. [^]*They are still in its sandbox/);
+  vm.broken = '';
+  vm.sleep(sandbox);
+  vm.room = 1;
+  const report = reportOf(rig, id, child.id);
+  await waits(rig, id);
   vm.room = Infinity;
-  assert.match(await reportOf(rig, id, child.id), / fixed\n 1 file changed/);
+  assert.match(await report, / fixed\n 1 file changed/);
 });
 
 test('a sandbox of its own needs a base repository', async () => {
@@ -951,13 +979,14 @@ test('a new sandbox that our server deleted before anybody used it is replaced, 
 });
 
 /** A chat with a repository whose sandbox still starts, and what of its clone the sandbox was asked to do. */
-async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>) {
+async function withRepository({ rig, vm }: Awaited<ReturnType<typeof ownServer>>, environment?: string) {
   vm.boots = true;
 
   const created = await rig.api('/v1/sessions', {
     operationId: crypto.randomUUID(),
     model,
     repo: { url: 'https://github.com/octo/app' },
+    ...(environment && { environment }),
   });
 
   assert.equal(created.status, 201, await created.clone().text());
@@ -977,6 +1006,32 @@ test('a look at a new sandbox that fails is made again, and its repository is st
   await rig.run(id, 'go', rig.bash('true'));
   assert.equal(clones(), 1);
 });
+
+for (const state of ['asleep', 'deleted'])
+  test(`a set-up that a stop of the server cut short goes on when the sandbox is ${state} since`, async () => {
+    await using server = await ownServer();
+    const { rig, vm } = server;
+    await rig.api('/v1/environments/dev', {}, 'PUT');
+    await rig.api('/v1/environments/dev/variables/STAGE', { value: 'now' }, 'PUT');
+    const { id, workspace, clones } = await withRepository(server, 'dev');
+    vm.boots = false;
+    vm.boot();
+    await rig.run(id, 'go', rig.bash('echo $STAGE'));
+    // As it stands before the set-up is done.
+    holdProvisioning(rig.services().db, workspace.id, 'vm');
+    await rig.restart(async () => {
+      rig.setIntercept(vm.intercept);
+      if (state === 'deleted') vm.boxes.delete(workspace.id);
+      else vm.sleep(workspace.id);
+      // It may have gone back to a save from before it had any variables.
+      await sandboxRun(workspace.id, 'rm -rf .cloud-swe');
+    });
+
+    await rig.run(id, 'go', rig.bash('echo $STAGE'));
+    assert.equal(rig.lastOutput(), 'now\n');
+    assert.equal((await rig.session(id)).workspace.id === workspace.id, state === 'asleep');
+    if (state === 'asleep') assert.equal(clones(), 2, 'its set-up is done again');
+  });
 
 test('a new sandbox that nobody saw running is set up by the next try, which wakes it when it sleeps', async () => {
   await using server = await ownServer({ SANDBOX_LANDING_MS: '50' });

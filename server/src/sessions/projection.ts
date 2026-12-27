@@ -3,12 +3,13 @@ import type { z } from 'zod';
 
 import { backgroundProjection } from '../commands/background.ts';
 import { secretRequests } from '../environments/secret-requests.ts';
+import type { Live } from '../harness/live.ts';
 import type { StoredActivity } from '../harness/session-store.ts';
 import { cutText } from '../lib/text.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
-import { compactionState, pendingMessages, type RunHost, runState } from './run-state.ts';
+import { pendingMessages, type RunHost, runState } from './run-state.ts';
 
 /**
  * What the full view and the list row both show, read in one place so the two cannot disagree: the run, the requests
@@ -31,7 +32,7 @@ function sessionCore(host: RunHost) {
 
 /** The session as clients see it. `workspace` is looked up before, since that may ask the sandbox's provider. */
 export function sessionProjection(
-  host: RunHost & { workspaces: Pick<Workspaces, 'waitOf'> },
+  host: RunHost & { live: Pick<Live, 'isSummarizing'>; workspaces: Pick<Workspaces, 'waitOf'> },
   workspace: WorkspaceState,
 ): Session {
   const { store, transcript } = host;
@@ -50,7 +51,7 @@ export function sessionProjection(
     archivedAt: saved.archivedAt,
     createdAt: saved.createdAt,
     ...sessionCore(host),
-    ...compactionState(host, conversationId),
+    compacting: host.live.isSummarizing,
     repos: store.checkouts().map(({ url, path }) => ({ url, path, base: url === baseUrl })),
     backgroundCommands: backgroundProjection(store),
     usage: transcript.usage(),

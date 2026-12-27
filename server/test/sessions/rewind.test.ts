@@ -158,13 +158,7 @@ test('a rewind cuts the conversation, and the model continues from just above th
     assert.deepEqual(await refusal(foreignCursor), { status: 400, code: 'invalid_cursor' });
 
     // One authority: the old conversation refuses work, stays readable, and a run in the fork never shows in it.
-    const oldPath = rig.conversation(session.id);
-
-    for (const response of [
-      await rig.send(session.id, 'not here'),
-      await rig.cancel(session.id, keep.runId),
-      await rig.api(oldPath + '/compact', {}),
-    ]) {
+    for (const response of [await rig.send(session.id, 'not here'), await rig.cancel(session.id, keep.runId)]) {
       assert.deepEqual(await refusal(response), { status: 409, code: 'conversation_not_active' });
     }
 

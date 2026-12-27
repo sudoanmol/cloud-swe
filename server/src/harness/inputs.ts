@@ -1,4 +1,4 @@
-import { type CompactionReason, MessageMode, OperationId, RunFailureCode, RunId, Timestamp } from '@cloud-swe/protocol';
+import { MessageMode, OperationId, RunFailureCode, RunId, Timestamp } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
@@ -9,12 +9,12 @@ import type { Transcript } from './store.ts';
 
 const Attachments = z.array(StoredAttachment);
 
-/** Why a run or a compaction failed, in the words a client shows. */
+/** Why a run failed, in the words a client shows. */
 const Failure = z.object({ code: RunFailureCode, message: z.string().min(1) });
 
 export type Failure = z.infer<typeof Failure>;
 
-/** How often in a row the model has failed for it, and while it waits, when it is asked again. */
+/** How often in a row the model has failed for the run, and while it waits, when it is asked again. */
 const Retry = z.object({ count: z.int(), at: Timestamp.nullable() });
 
 const InputStatus = z.enum(['queued', 'running', 'done', 'cancelled', 'failed']);
@@ -42,14 +42,6 @@ export type NewInput = Said &
     /** How many steps another chat's message is from a person's. */
     hops?: number;
   };
-
-export type Compaction = {
-  id: number;
-  reason: CompactionReason;
-  instructions: string | null;
-  retry: z.infer<typeof Retry>;
-  error: Failure | null;
-};
 
 type InputRow = {
   id: number;
@@ -85,20 +77,8 @@ const inputOf = (row: InputRow): Input =>
     createdAt: row.created_at,
   });
 
-type CompactionRow = {
-  id: number;
-  reason: CompactionReason;
-  instructions: string | null;
-  retry_count: number;
-  retry_at: string | null;
-  error_json: string | null;
-};
-
-/** What one model request is for, which its retries are counted on: a run's first input, or a compaction. */
-export type RetryOwner = { table: 'inputs' | 'compactions'; id: number };
-
 /**
- * One session's messages to the model and its compactions. The inputs `running` in a conversation are its run: they are
+ * One session's messages to the model. The inputs `running` in a conversation are its run: they are
  * answered together, and end together. Every method is one synchronous read or write.
  */
 export class Inputs {
@@ -207,57 +187,10 @@ export class Inputs {
     for (const { id } of inputs) update.run(status, error ? JSON.stringify(Failure.parse(error)) : null, id);
   }
 
-  /** Saves how often in a row the model has failed for `owner`, and the next try, if one is due. */
-  setRetry({ table, id }: RetryOwner, count: number, next?: { at: string; error: Failure }) {
+  /** Saves how often in a row the model has failed for the run that `first` began, and the next try, if one is due. */
+  setRetry({ id }: Pick<Input, 'id'>, count: number, next?: { at: string; error: Failure }) {
     this.#db.sql
-      .query(`UPDATE ${table} SET retry_count = ?, retry_at = ?, error_json = ? WHERE id = ?`)
+      .query(`UPDATE inputs SET retry_count = ?, retry_at = ?, error_json = ? WHERE id = ?`)
       .run(count, next?.at ?? null, next ? JSON.stringify(next.error) : null, id);
-  }
-
-  #compaction(where: string, conversation: number): Compaction | undefined {
-    const row = this.#db.sql
-      .query<CompactionRow, [number]>(
-        `SELECT id, reason, instructions, retry_count, retry_at, error_json FROM compactions
-         WHERE conversation_id = ? AND ${where}`,
-      )
-      .get(conversation);
-
-    if (!row) return undefined;
-
-    return {
-      id: row.id,
-      reason: row.reason,
-      instructions: row.instructions,
-      retry: { count: row.retry_count, at: row.retry_at },
-      error: row.error_json === null ? null : decode(Failure, row.error_json),
-    };
-  }
-
-  /** The compaction going on, if there is one. */
-  compaction(conversation: number): Compaction | undefined {
-    return this.#compaction("status = 'running'", conversation);
-  }
-
-  /** The newest compaction, if it failed. */
-  compactionFailure(conversation: number): Compaction | undefined {
-    return this.#compaction(
-      "status = 'failed' AND id = (SELECT max(id) FROM compactions same WHERE same.conversation_id = compactions.conversation_id)",
-      conversation,
-    );
-  }
-
-  startCompaction(conversation: number, reason: CompactionReason, instructions?: string) {
-    this.#db.sql
-      .query(
-        `INSERT INTO compactions (session_id, conversation_id, reason, instructions, status, created_at)
-         VALUES (?, ?, ?, ?, 'running', ?)`,
-      )
-      .run(this.#session, conversation, reason, instructions ?? null, new Date().toISOString());
-  }
-
-  endCompaction({ id }: Compaction, status: 'done' | 'cancelled' | 'failed', error?: Failure) {
-    this.#db.sql
-      .query('UPDATE compactions SET status = ?, retry_at = NULL, error_json = ? WHERE id = ?')
-      .run(status, error ? JSON.stringify(Failure.parse(error)) : null, id);
   }
 }

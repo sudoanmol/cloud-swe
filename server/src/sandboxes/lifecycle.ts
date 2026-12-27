@@ -2,7 +2,7 @@ import type { WorkspaceWait } from '@cloud-swe/protocol';
 
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { singleFlight, untilAborted } from '../lib/concurrency.ts';
+import { oneAtATime, singleFlight, untilAborted } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, renderMessage, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import {
@@ -28,7 +28,7 @@ import {
   waitForWorkspace,
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
-import { admitReplacement, type FirstSandbox, Provisioner } from './provision.ts';
+import { admitReplacement, type FirstSandbox, Provisioner, type Users } from './provision.ts';
 import { type Blocked, type Place, RoomLine, type TurnedAway } from './room.ts';
 import { OUTAGE_TTL_SECONDS, sandboxTtls } from './settings.ts';
 import {
@@ -106,13 +106,20 @@ export class Workspaces {
   private readonly looks = new Map<string, { moves: number; state: Promise<State> }>();
   // A line for each provider: one that is out of order must not hold up the chats at another.
   private readonly rooms: Record<WorkspaceProvider, RoomLine>;
+  private readonly inTurn = oneAtATime();
+  // When the app last read each sandbox. Whoever reads probably reads on.
+  private readonly readAt = new Map<string, number>();
+  // Those that went back to an older save, until one of the tries to start them works: each loss is told once.
+  private readonly lost = new Set<string>();
   private readonly provisioner: Provisioner;
+  private readonly users: Users;
   private readonly db: StateDb;
   private readonly env: Env;
 
-  constructor(db: StateDb, env: Env, first: FirstSandbox) {
+  constructor(db: StateDb, env: Env, first: FirstSandbox, users: Users) {
     this.db = db;
     this.env = env;
+    this.users = users;
 
     const room = (provider: WorkspaceProvider) =>
       new RoomLine({
@@ -134,6 +141,7 @@ export class Workspaces {
       env,
       {
         ...first,
+        starts: users.starts,
         prepare: (creation, sandbox) => {
           // It was made a moment ago, so whoever looks next needn't wait for the provider to say that it runs.
           this.checked.set(sandbox.id, { state: 'running', at: Date.now() });
@@ -160,7 +168,12 @@ export class Workspaces {
 
   /** Starts making a chat's first sandbox in the background, unless it was made or is being made. */
   start(creation: SessionCreation) {
-    if (!readWorkspace(this.db, creation.workspaceId)) void this.provisioner.make(creation);
+    if (!this.isMade(readWorkspace(this.db, creation.workspaceId))) void this.provisioner.make(creation);
+  }
+
+  /** Whether the sandbox is there and set up. */
+  private isMade(entry: WorkspaceEntry | undefined): entry is WorkspaceEntry {
+    return entry !== undefined && !this.provisioner.isMaking(entry.id) && !heldProvisioning(this.db, entry.id);
   }
 
   /**
@@ -191,7 +204,7 @@ export class Workspaces {
     const { creation, entry } = this.owned(sessionId, workspaceId);
     const isMaking = this.provisioner.isMaking(workspaceId);
 
-    if (entry && !isMaking) return success(entry);
+    if (this.isMade(entry)) return success(entry);
 
     if (
       isSpare &&
@@ -243,13 +256,32 @@ export class Workspaces {
     };
   }
 
+  /**
+   * Sets how long an awake sandbox stays so from now, by what its chats do at the moment it is set. Whatever changes that
+   * asks again, and takes its turn, so an older answer never comes last. It is meant for one that is awake: only our own
+   * server wakes one with it, when it fell asleep a moment ago and there is room.
+   */
+  private setDeadline(entry: WorkspaceEntry): Promise<WorkspaceError | void> {
+    return this.inTurn(entry.id, () => {
+      const use = this.users.use(entry.sessionId);
+      const ttls = this.ttls(entry.provider);
+      const readFor = ttls.idle - Math.floor((Date.now() - (this.readAt.get(entry.id) ?? 0)) / 1000);
+
+      // No longer than its run needs while there is one: until then our own server never puts it to sleep for another.
+      // The end of the run sets it again.
+      return use === 'active'
+        ? renewWorkspace(this.env, entry, ttls.active, true)
+        : renewWorkspace(this.env, entry, Math.max(ttls[use], readFor), false);
+    });
+  }
+
   /** Called once as an outage begins: every sandbox that is awake there stays so for longer. */
   private async keepAwake(provider: WorkspaceProvider) {
     const awake = listWorkspaces(this.db).filter((entry) => entry.provider === provider && entry.state === 'running');
 
     await Promise.all(
       awake.map(async (entry) => {
-        if ((await this.inspect(entry)) === 'running') await renewWorkspace(this.env, entry, OUTAGE_TTL_SECONDS);
+        if ((await this.inspect(entry)) === 'running') await this.setDeadline(entry);
       }),
     );
   }
@@ -276,9 +308,20 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      return await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, (wait) =>
-        this.rooms[entry.provider].aside(entry.id, wait),
-      );
+      const failed = await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, {
+        aside: (wait) => this.rooms[entry.provider].aside(entry.id, wait),
+        goesBack: (savedAt) => {
+          if (this.lost.has(entry.id)) return;
+          this.lost.add(entry.id);
+          const about = { chat: entry.sessionId, sandbox: entry.id, provider: entry.provider, saved: savedAt };
+          logEvent('Sandbox goes back to its last save', about, 'warn');
+          this.users.goesBack(entry.sessionId, savedAt);
+        },
+      });
+
+      if (!failed) this.lost.delete(entry.id);
+
+      return failed;
     } finally {
       flight.open--;
       flight.moves++;
@@ -410,14 +453,13 @@ export class Workspaces {
   /**
    * Work in a sandbox outside a run of its chat: what the app opens, or what the agent that made the chat takes from it. `isSpare`
    * as for `resumeEntry`.
-   * Waits for one still being made, wakes a stopped one, runs `work` on it, then sets its deadline to the
-   * TTL for that from now. Never starts a run, waits for room or replaces a deleted sandbox.
+   * Waits for one still being made, wakes a stopped one, runs `work` on it, then sets its deadline. Never starts a run, waits for room or replaces a deleted sandbox.
    */
   async whileActive<T>(
     sessionId: string,
     workspaceId: string,
     work: (sandbox: Sandbox) => Promise<T>,
-    { isSpare = true, after = 'idle' }: { isSpare?: boolean; after?: 'idle' | 'spent' } = {},
+    isSpare = true,
   ): Promise<{ ok: true; value: T } | { ok: false; refused: Refusal }> {
     const made = await this.made(sessionId, workspaceId, isSpare);
 
@@ -430,8 +472,9 @@ export class Workspaces {
     try {
       return { ok: true, value: await work(openSandbox(this.env, entry)) };
     } finally {
+      if (isSpare) this.readAt.set(entry.id, Date.now());
       // When this fails the sandbox keeps the deadline it had, and the answer doesn't depend on it.
-      await renewWorkspace(this.env, entry, this.ttls(entry.provider)[after]);
+      await this.setDeadline(entry);
     }
   }
 
@@ -443,7 +486,7 @@ export class Workspaces {
   async ready(sessionId: string, workspaceId: string): Promise<Refusal | undefined> {
     const { creation, entry } = this.owned(sessionId, workspaceId);
 
-    if (!entry || this.provisioner.isMaking(workspaceId)) {
+    if (!this.isMade(entry)) {
       this.start(creation);
 
       return undefined;
@@ -505,6 +548,7 @@ export class Workspaces {
 
       // The sweep may have claimed it while this resume was inspecting it.
       if (this.claim(entry.id)) return 'expired';
+      this.users.starts(entry.sessionId);
       const failed = await this.resumeAtProvider(entry);
       room.heard(entry.id, failed ?? undefined);
 
@@ -669,8 +713,7 @@ export class Workspaces {
   }
 
   /**
-   * One keep-alive step. `active` pushes the auto-stop deadline out and counts as activity. `finished` sets it to the
-   * idle TTL, and `spent` to the shorter one of a sandbox that probably nobody needs again.
+   * One keep-alive step, which sets the sandbox's deadline. That of an `active` chat counts as activity.
    * Returns the live state when the sandbox turns out to be stopped or deleted; any other failure throws for retry.
    * A sandbox can stop even mid-run, so an active run then resumes it instead of renewing it. When the provider can't
    * start it, this waits in line like a tool call, while `isNeeded`; one that waited for too long gets a new place with
@@ -680,7 +723,7 @@ export class Workspaces {
   async keepAlive(
     sessionId: string,
     workspaceId: string,
-    mode: 'active' | 'finished' | 'spent',
+    active: boolean,
     isNeeded: () => boolean,
     signal: AbortSignal,
   ): Promise<State> {
@@ -689,7 +732,6 @@ export class Workspaces {
     if (!entry || this.provisioner.isMaking(workspaceId)) return 'starting';
 
     if (isGone(entry)) return 'deleted';
-    const active = mode === 'active';
 
     const wakeInLine = async (): Promise<State> => {
       const refused = await this.rooms[entry.provider].ask(
@@ -710,13 +752,10 @@ export class Workspaces {
       const live = entry.state === 'stopped' ? 'stopped' : await this.inspect(entry);
 
       if (live === 'stopped') return wakeInLine();
-      // Going on would wake one that sleeps past the line.
       if (live === 'unreachable') throw new Error('Keep-alive failed');
     }
 
-    const failed = active
-      ? await this.resumeAtProvider(entry)
-      : await renewWorkspace(this.env, entry, this.ttls(entry.provider)[mode === 'spent' ? 'spent' : 'idle']);
+    const failed = await this.setDeadline(entry);
 
     if (failed) {
       const live = await this.inspect(entry);

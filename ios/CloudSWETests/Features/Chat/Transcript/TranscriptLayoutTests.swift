@@ -367,7 +367,7 @@ struct TranscriptLayoutTests {
             uncertain, S.retryEntries(last: .uncertain(.init(operationId: "op-2", reason: "restarted", output: nil))))
         #expect(uncertainRows.suffix(2) == [.uncertain(command: "pnpm --filter server test proxy"), .status(.checking)])
 
-        #expect(rows(S.retrySession(compaction: CompactionState()), S.retryEntries()).last == .status(.compacting))
+        #expect(rows(S.retrySession(compacting: true), S.retryEntries()).last == .status(.compacting))
 
         let waiting = RunState.waiting(.init(runId: "run-dark", for: Open(.subagents)))
         let waitingRows = rows(S.darkSession(run: waiting), S.darkEntries())

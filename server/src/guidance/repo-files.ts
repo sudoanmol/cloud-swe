@@ -2,6 +2,8 @@ import { Buffer } from 'node:buffer';
 import { posix } from 'node:path';
 
 import type { RepoGuidance, SessionStore } from '../harness/session-store.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
+import { waitAtMost } from '../lib/concurrency.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { parseSkill, SKILL_NAME } from './skill-file.ts';
@@ -21,6 +23,9 @@ const MOST_FOLDERS = 200;
 
 // A clone gets this many times 50 seconds: one command must not stay open for long.
 const CLONE_LOOKS = 12;
+
+// What is known already is used when a sandbox takes longer.
+const AGAIN_MS = 5_000;
 
 /** Files to read in a repository: a pattern as the shell takes it, how much of each file, and how many at most. */
 type Wanted = { pattern: string; bytes: number; most?: number };
@@ -91,7 +96,9 @@ export async function readRepoSkill(sandbox: Sandbox, repo: string, name: string
 /** The folders below a repository's top that have an `AGENTS.md`, by their path in it. */
 async function foldersWithInstructions(sandbox: Sandbox, repo: string): Promise<string[]> {
   const folder = quote(posix.join(await sandbox.root(), repo));
-  const { stdout } = await sandbox.exec(`git -C ${folder} ls-files -z -- ':(glob)*/**/AGENTS.md'`, 5_000);
+  const { exitCode, stdout } = await sandbox.exec(`git -C ${folder} ls-files -z -- ':(glob)*/**/AGENTS.md'`, 5_000);
+
+  if (exitCode !== 0) throw new Error('The folders with an AGENTS.md could not be listed');
 
   return stdout
     .split('\0')
@@ -100,8 +107,8 @@ async function foldersWithInstructions(sandbox: Sandbox, repo: string): Promise<
     .map((file) => posix.dirname(file));
 }
 
-/** Saves what a new checkout tells the agent: its `AGENTS.md` files, and which skills it has. */
-export async function learnRepo(store: SessionStore, sandbox: Sandbox, repo: string): Promise<RepoGuidance> {
+/** What a checkout tells the agent: its `AGENTS.md` files, and which skills it has. */
+async function readGuidance(sandbox: Sandbox, repo: string): Promise<RepoGuidance> {
   const [files, folders] = await Promise.all([
     readFiles(sandbox, repo, [
       { pattern: 'AGENTS.md', bytes: INSTRUCTIONS_BYTES },
@@ -112,7 +119,7 @@ export async function learnRepo(store: SessionStore, sandbox: Sandbox, repo: str
 
   const instructions = files.get('AGENTS.md')?.trim() ? files.get('AGENTS.md') : undefined;
 
-  const guidance: RepoGuidance = {
+  return {
     ...(instructions !== undefined && { instructions: cutTo(instructions, INSTRUCTIONS_BYTES) }),
     folders,
     skills: files
@@ -122,10 +129,36 @@ export async function learnRepo(store: SessionStore, sandbox: Sandbox, repo: str
       .map(([name, text]) => parseSkill(name, text))
       .toArray(),
   };
+}
 
-  store.saveGuidance(repo, guidance);
+/** Saves what a checkout tells the agent. */
+export async function learnRepo(store: SessionStore, sandbox: Sandbox, repo: string): Promise<void> {
+  store.saveGuidance(repo, await readGuidance(sandbox, repo));
+}
 
-  return guidance;
+/**
+ * Learns again what the chat's checkouts tell the agent, which a pull, an edit or another branch may have changed. What
+ * is known stands when the sandbox doesn't run, which this never wakes, or doesn't answer within a few seconds.
+ */
+export const learnAgain = ({ store, workspaces }: Pick<ToolHost, 'store' | 'workspaces'>): Promise<void> =>
+  waitAtMost(AGAIN_MS, async () => {
+    const place = store.place();
+    const { sandbox } = place ? await workspaces.running(place.sessionId, place.workspaceId) : {};
+
+    if (sandbox) await Promise.allSettled(store.checkouts().map(({ path }) => learnRepo(store, sandbox, path)));
+  });
+
+/** What the checkouts at `repos` tell the agent. One that can't be read within a few seconds is left out. */
+export async function guidanceOf(sandbox: Sandbox, repos: readonly string[]): Promise<Record<string, RepoGuidance>> {
+  const found: Record<string, RepoGuidance> = {};
+
+  const read = async (repo: string) => {
+    found[repo] = await readGuidance(sandbox, repo);
+  };
+
+  await waitAtMost(AGAIN_MS, () => Promise.allSettled(repos.map(read)));
+
+  return { ...found };
 }
 
 /** Waits for the clone a new chat starts with, which no tool call waits for, and then learns from it. */
@@ -135,7 +168,7 @@ export async function learnFirstRepo(store: SessionStore, sandbox: Sandbox, repo
     const wait = `for _ in $(seq 200); do [ -d ${checkout} ] && exit 0; sleep 0.25; done; exit 1`;
 
     for (let looks = 0; looks < CLONE_LOOKS && !signal.aborted; looks++)
-      if ((await sandbox.exec(wait, 60_000)).exitCode === 0) return void (await learnRepo(store, sandbox, repo));
+      if ((await sandbox.exec(wait, 60_000)).exitCode === 0) return await learnRepo(store, sandbox, repo);
   } catch {
     // The sandbox or the server stopped. The first file tool used in the repository learns it instead.
   }

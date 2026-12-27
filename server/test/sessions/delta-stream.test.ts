@@ -136,9 +136,14 @@ test('a snapshot, deltas, resume by entry ID, and rewind follow rebuild the serv
 test('compaction adds its marker to the stream and takes nothing away', async () => {
   await using rig = await lifecycleRig();
 
-  rig.setAnswer((body) =>
-    modelAnswer(model.id, [], { text: body.includes('structured context checkpoint summary') ? 'SUMMARY' : 'ok' }),
-  );
+  // The answer to the last long message says that the context is nearly full, so the next one has a summary before it.
+  rig.setAnswer((body) => {
+    if (body.includes('structured context checkpoint summary')) return modelAnswer(model.id, [], { text: 'SUMMARY' });
+
+    return modelAnswer(model.id, [], {
+      inputTokens: body.includes('three') && !body.includes('SUMMARY') ? 390_000 : 3,
+    });
+  });
 
   const session = await rig.create();
 
@@ -148,8 +153,7 @@ test('compaction adds its marker to the stream and takes nothing away', async ()
 
   const stream = await connect(rig, session.id, {});
   assert.equal((await stream.read()).event.kind, 'snapshot');
-  const compacted = await rig.api(rig.conversation(session.id) + '/compact', { instructions: 'Keep it short' });
-  assert.equal(compacted.status, 202);
+  await rig.run(session.id, 'four');
 
   const deadline = Date.now() + 10_000;
   const isMarker = (entry: Entry) => entry.kind === 'compaction';
@@ -163,8 +167,8 @@ test('compaction adds its marker to the stream and takes nothing away', async ()
   await stream.converge(() => rig.snapshot(session.id));
   assert.equal(stream.received.filter(({ event }) => event.kind === 'snapshot').length, 1, 'no reset');
   const { entries } = (await rig.snapshot(session.id)).history;
-  assert.equal(entries.filter((entry) => entry.kind === 'message').length, 6);
-  assert.equal(entries.findIndex(isMarker), entries.length - 1);
+  assert.equal(entries.filter((entry) => entry.kind === 'message').length, 8);
+  assert.equal(entries.findIndex(isMarker), entries.length - 2);
   await stream.close();
 });
 

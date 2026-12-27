@@ -1,6 +1,5 @@
 import {
   CancelRunRequest,
-  CompactRequest,
   ConversationParams,
   CreateSessionRequest,
   CreateSessionResponse,
@@ -115,15 +114,6 @@ export function sessionRoutes(app: Hono, services: Services): void {
     ConversationParams,
     CancelRunRequest,
     (session, { params, input }) => session.cancelRun(params.conversationId, input),
-    202,
-  );
-
-  route(
-    'POST',
-    `${CONVERSATION}/compact`,
-    ConversationParams,
-    CompactRequest,
-    (session, { params, input }) => session.compact(params.conversationId, input),
     202,
   );
 

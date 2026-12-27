@@ -8,12 +8,6 @@ const KEEP_RECENT_TOKENS = 20_000;
 
 // Kept free of the model's context window for its next answer, and for what an estimate gets wrong.
 export const RESERVE_TOKENS = 16_384;
-
-/**
- * The smallest conversation a compaction by hand accepts. Below twice what a summary keeps, it would replace less than
- * it keeps, and below once nothing at all.
- */
-const MIN_COMPACT_TOKENS = 2 * KEEP_RECENT_TOKENS;
 const NO_RESULT = 'Tool result unavailable: history ends before this call completed.';
 
 /** The entries as messages to the model. Providers want each answer followed by a result for every call it made. */
@@ -50,7 +44,9 @@ const estimate = (entry: Entry): number => {
   return message ? estimateMessageTokens(message) : 0;
 };
 
-const estimateAll = (entries: readonly Entry[]) => entries.reduce((tokens, entry) => tokens + estimate(entry), 0);
+/** About how many tokens the entries take as messages to the model. */
+export const estimateAll = (entries: readonly Entry[]) =>
+  entries.reduce((tokens, entry) => tokens + estimate(entry), 0);
 
 /**
  * How large a request over the context is: what the provider counted for the newest answer since the last summary, and
@@ -114,7 +110,3 @@ export function selectCut(entries: readonly Entry[]): number | undefined {
     .map((places) => places.find((at) => at >= index) ?? places.at(-1))
     .find((cut) => entries.slice(start, cut ?? start).some((entry) => !isRepeatable(entry) && modelMessage(entry)));
 }
-
-/** Whether a summary by hand would make the context noticeably smaller. */
-export const worthCompacting = (entries: readonly Entry[]) =>
-  estimateAll(entries) >= MIN_COMPACT_TOKENS && selectCut(entries) !== undefined;

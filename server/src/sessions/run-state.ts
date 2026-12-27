@@ -1,6 +1,6 @@
 import type { Session } from '@cloud-swe/protocol';
 
-import { type CommandsHost, commandRunState } from '../commands/interrupt.ts';
+import { type CommandsHost, commandRunState } from '../commands/unresolved.ts';
 import type { Inputs } from '../harness/inputs.ts';
 import { thread, waitsFor } from '../harness/threads.ts';
 
@@ -70,25 +70,3 @@ export const pendingMessages = ({ inputs }: Pick<RunHost, 'inputs'>, conversatio
       text,
       attachments: attachments.map(({ id }) => id),
     }));
-
-/** The conversation's compaction going on, and its newest one if that failed. */
-export function compactionState(
-  { inputs }: Pick<RunHost, 'inputs'>,
-  conversation: number,
-): Pick<Session, 'compaction' | 'compactionFailure'> {
-  const running = inputs.compaction(conversation);
-  const failed = inputs.compactionFailure(conversation);
-
-  return {
-    compaction: running
-      ? {
-          reason: running.reason,
-          // A run waits for the summary.
-          blocking: inputs.running(conversation).length > 0,
-          attempt: running.retry.count + 1,
-          ...(running.retry.at !== null && { nextAttemptAt: running.retry.at }),
-        }
-      : null,
-    compactionFailure: failed?.error ? { reason: failed.reason, ...failed.error } : null,
-  };
-}

@@ -270,11 +270,11 @@ export class Guidance {
       : { text, folder: this.#host.store.fromHome(repoSkillFolder(skill.repo, name)) };
   }
 
-  /** Repositories whose clone has ended, or was never a tool call's, and that weren't looked at yet. */
+  /** Repositories that weren't looked at yet. The clone of one may not be there: then a look finds nothing. */
   #unknownRepos() {
     const guidance = this.#host.store.guidance();
 
-    return this.#host.store.checkouts().filter(({ path, cloning }) => cloning === undefined && !guidance[path]);
+    return this.#host.store.checkouts().filter(({ path }) => !guidance[path]);
   }
 
   /**
@@ -293,6 +293,9 @@ export class Guidance {
         try {
           const output = await tool.run(asked, call);
           const instructions = await claim.found;
+
+          // The runner drops the result of a call that was stopped before it was done.
+          if (call.signal.aborted && output.isError) claim.release();
 
           return instructions.length > 0 ? { ...output, instructions } : output;
         } catch (error) {

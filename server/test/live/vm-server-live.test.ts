@@ -151,7 +151,7 @@ test(
     // Three intervals are the deadline of an active run.
     await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '2' });
     const { api } = it.server;
-    registerRepo(it.server.store(it.session.id), 'https://github.com/octo/live', 'repo', '0');
+    registerRepo(it.server.store(it.session.id), 'https://github.com/octo/live', 'repo');
     await it.say('Run the long command');
 
     // The long command runs, and has started its background process.

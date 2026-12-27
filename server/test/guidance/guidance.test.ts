@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -19,7 +19,7 @@ import { waitFor } from '../support/rig.ts';
 
 const REPO = 'https://github.com/octo/app';
 
-type Touch = { tool?: string; offset?: number; command?: string; fails?: boolean };
+type Touch = { tool?: string; offset?: number; command?: string; fails?: boolean; stops?: boolean };
 
 const skillFile = (name: string, description: string, more = '') =>
   `---\nname: ${name}\ndescription: ${description}\n${more}---\n\nHow to ${name}.\n`;
@@ -81,8 +81,12 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
   });
 
   /** Uses a tool, saves its result and says which instructions came with it: those it showed itself in brackets. */
-  async function touch(path: string | undefined, { tool = 'edit', offset, command, fails = false }: Touch = {}) {
-    const context = call();
+  async function touch(
+    path: string | undefined,
+    { tool = 'edit', offset, command, fails = false, stops = false }: Touch = {},
+  ) {
+    const stop = new AbortController();
+    const context = { ...call(), signal: stop.signal };
 
     const fileTool = defineTool({
       name: tool,
@@ -94,8 +98,9 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
       }),
       execute() {
         if (fails) throw new Error('No such file');
+        if (stops) stop.abort();
 
-        return { output: 'done' };
+        return { output: 'done', isError: stops };
       },
     });
 
@@ -106,6 +111,8 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     };
     const asked = { type: 'toolCall' as const, id: context.ref.callId, name: tool, arguments: args };
     const result = await runCall(guidance.guided(fileTool), asked, context);
+    // As the runner does.
+    if (stops) return [];
     transcript.append(conversationId, { kind: 'tool_result', call: context.ref, result });
 
     return (result.instructions ?? []).map(({ path: file, text }) => (text === undefined ? `(${file})` : file));
@@ -118,17 +125,22 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
       return { source: notice.source, text: String(modelMessage(entry)?.content) };
     });
 
+  const clone = () =>
+    void execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
+
   return {
     root,
     store,
     transcript,
     conversationId,
     used: () => used,
+    clone,
     learn: () => {
-      execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
+      clone();
 
       return learnRepo(store, sandbox, 'app');
     },
+    learnAgain: () => learnRepo(store, sandbox, 'app'),
     /** What the runner does before each request: adds the notices that are due. Gives the texts of all but the repository's. */
     due: () => add().flatMap(({ source, text }) => (source === 'repository' ? [] : [text])),
     /** The same, and gives the repository's. */
@@ -155,7 +167,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     summarize: (firstKept: number) =>
       transcript.append(conversationId, {
         kind: 'compaction',
-        compaction: { summary: 'Earlier work.', firstKept, reason: 'manual' },
+        compaction: { summary: 'Earlier work.', firstKept, reason: 'threshold' },
         usage: {
           input: 0,
           output: 0,
@@ -226,7 +238,8 @@ test('a file tool brings the instructions of the folders it is in, each only onc
   assert.deepEqual(await rig.touch('other/file.ts'), []);
   assert.deepEqual(await rig.touch('app/README'), []);
   assert.deepEqual(await rig.touch('app/server/src/db/state.ts', { fails: true }), []);
-  // Side by side, one of them brings a file. The one that failed before took nothing.
+  assert.deepEqual(await rig.touch('app/server/src/db/state.ts', { stops: true }), []);
+  // Side by side, one of them brings a file. The ones that failed or were stopped before took nothing.
   const both = await Promise.all([
     rig.touch('app/server/src/db/state.ts'),
     rig.touch(join(rig.root, 'app/server/x.ts')),
@@ -373,6 +386,7 @@ test('the other files of a skill are put in the sandbox, outside the repositorie
   }
 
   // Asked for before anyone looked at the repository.
+  rig.clone();
   const { text } = await rig.skill('local');
   assert.match(text, /folder="app\/\.agents\/skills\/local"/);
   assert.match(text, /How to local/);
@@ -411,8 +425,18 @@ test('a repository with far too many skills gets the first hundred listed', asyn
 
 test('a repository nobody could look at is looked at by the next tool, whatever it touches', async () => {
   await using rig = await guidanceRig({ 'app/AGENTS.md': 'Be brief.' });
+  rig.clone();
   await rig.runs('ls');
   await waitFor(rig.due, (told) => told.some((text) => text.includes('Be brief.')));
+});
+
+test('a look at a repository that fails leaves what is known of it', async () => {
+  await using rig = await guidanceRig({ 'app/lib/AGENTS.md': 'Be brief.' });
+  await rig.learn();
+  const known = rig.store.guidance();
+  await rename(join(rig.root, 'app/.git'), join(rig.root, 'away'));
+  await assert.rejects(rig.learnAgain());
+  assert.deepEqual(rig.store.guidance(), known);
 });
 
 test('a list that is too long keeps every name and says that it was cut', async () => {

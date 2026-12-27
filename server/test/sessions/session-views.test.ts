@@ -103,4 +103,5 @@ test('a run that ends for a fault of the server says so, in our words', async ()
   });
 
   assert.match(output, /A run failed/);
+  assert.equal(rig.store(id).isAwake(), false, 'and keeps no sandbox awake');
 });

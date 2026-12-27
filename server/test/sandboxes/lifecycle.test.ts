@@ -4,11 +4,12 @@ import { setTimeout } from 'node:timers/promises';
 
 import { branchSuffix } from '../../src/git/repos.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
+import { changeWorkspace, readWorkspace } from '../../src/sandboxes/store.ts';
 import { baseRepo } from '../support/fakes.ts';
-import { commandStarted, hold, lifecycleRig } from '../support/lifecycle-rig.ts';
+import { commandStarted, hold, lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { model, waitFor } from '../support/rig.ts';
-import { commandProgress } from '../support/sandbox-reader.ts';
+import { model, refusal, waitFor } from '../support/rig.ts';
+import { commandProgress, sandboxFile } from '../support/sandbox-reader.ts';
 import { DockerTtl } from '../support/sandbox-tools.ts';
 
 const KEEPALIVE = {
@@ -25,6 +26,15 @@ const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls(
   'docker',
 );
 
+/** The same with the server's own interval. */
+const { active: LONG_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120, BOAT_IDLE_MINUTES: 15 }, 'docker');
+
+/** Every time that a sandbox was given to stay awake, in seconds. */
+const deadlines = (rig: Rig, workspaceId: string) =>
+  rig
+    .requests('POST', new RegExp(`/${workspaceId}/ttl$`))
+    .map(({ body }) => DockerTtl.parse(JSON.parse(body)).ttlSeconds);
+
 const NOTICE = 'Your previous sandbox was deleted after a long period of inactivity';
 
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
@@ -35,7 +45,7 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   const session = await rig.create();
   const id = session.workspace.id;
 
-  // The double pauses a sandbox at its deadline. Only the run's resumes keep this one going past 2 s.
+  // The double pauses a sandbox at its deadline. Only the run's renewals keep this one going past 2 s.
   await rig.sandbox(id, '/ttl', JSON.stringify({ ttlSeconds: 2 }));
   let failed = false;
 
@@ -49,24 +59,62 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   await rig.run(session.id, 'run', rig.bash('sleep 4; printf alive'));
   assert.match(rig.lastOutput(), /alive/);
 
-  const ttls = async (route: RegExp) =>
-    rig.requests('POST', route).map(({ body }) => DockerTtl.parse(JSON.parse(body)).ttlSeconds);
-
-  const resumes = await ttls(/\/resume$/);
-  assert.ok(resumes.length >= 3 && resumes.every((ttl) => ttl === ACTIVE_TTL), 'resumed every second while active');
-
   // The final renewal fails once and is retried by the same job.
   await waitFor(
-    () => ttls(/\/ttl$/),
+    () => deadlines(rig, id),
     (list) => list.filter((ttl) => ttl === IDLE_TTL).length >= 2,
   );
-  const list = await ttls(/\/ttl$/);
+  const list = deadlines(rig, id);
+  const during = list.slice(0, -2);
+  assert.ok(during.length >= 3 && during.every((ttl) => ttl === ACTIVE_TTL), 'renewed every second while active');
   assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
 
   // A quiet period: the keep-alive job must not renew again.
   await setTimeout(1500);
-  assert.equal((await ttls(/\/ttl$/)).length, list.length, 'the job stops once the deadline is set');
-  assert.equal((await ttls(/\/resume$/)).length, resumes.length, 'and resumes nothing after the run');
+  assert.equal(deadlines(rig, id).length, list.length, 'the job stops once the deadline is set');
+  assert.deepEqual(rig.requests('POST', /\/resume$/), [], 'and no renewal is a wake');
+});
+
+test('a deadline goes by what every chat in the sandbox does as it is set, and work that begins meanwhile comes last', async () => {
+  await using rig = await lifecycleRig();
+  const { id, workspace } = await rig.create();
+  const { workspaces } = rig.services();
+  const isWorking = (awake: boolean) => rig.store(id).setAwake(awake);
+  const last = () => deadlines(rig, workspace.id).at(-1);
+  const tick = (active: boolean) =>
+    workspaces.keepAlive(id, workspace.id, active, () => true, AbortSignal.timeout(5000));
+
+  await workspaces.whileActive(id, workspace.id, async () => isWorking(true), false);
+  assert.equal(last(), LONG_TTL, 'the work began while something else was done in the sandbox');
+  // As when a subagent ends that shares it.
+  await tick(false);
+  assert.equal(last(), LONG_TTL);
+  // The app reads its files: until this time our own server never puts it to sleep for another chat.
+  await workspaces.whileActive(id, workspace.id, async () => undefined);
+  assert.equal(last(), LONG_TTL);
+
+  // The answer to an older renewal takes long, and work begins.
+  isWorking(false);
+  const slow = hold('request', ({ path }) => path.endsWith('/ttl'));
+  const set: string[] = [];
+  rig.setIntercept(async (request, forward) => {
+    const answer = (await slow.intercept(request, forward)) ?? (await forward());
+    if (request.path.endsWith('/ttl')) set.push(request.body);
+
+    return answer;
+  });
+  const ends = tick(false);
+  await slow.held();
+  isWorking(true);
+  const begins = tick(true);
+  // Long enough to pass the older one, if it could.
+  await setTimeout(100);
+  slow.release();
+  await Promise.all([ends, begins]);
+  assert.deepEqual(
+    set,
+    [IDLE_TTL, LONG_TTL].map((ttlSeconds) => JSON.stringify({ ttlSeconds })),
+  );
 });
 
 test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next tool call resumes it', async () => {
@@ -191,6 +239,38 @@ test('a deleted sandbox is replaced once, the model gets one notice that clients
   assert.equal(rig.creates().length, 2);
   assert.equal((await rig.history(session.id)).entries.filter((e) => e.kind === 'notice').length, 2);
 });
+
+for (const how of ['was deleted', 'is being deleted'])
+  test(`a replacement that ${how} before the chat got it is replaced as well`, async () => {
+    await using rig = await lifecycleRig();
+    const { db } = rig.services();
+    const { id, workspace } = await rig.create();
+    await rig.expire(workspace.id);
+
+    // The replacement is made and gets its row, and the look before the chat gets it finds it asleep.
+    let isLate = false;
+    rig.setIntercept(({ method, path }) => {
+      const [, , of = ''] = path.split('/');
+
+      if (isLate || method !== 'GET' || of === workspace.id || !readWorkspace(db, of)) return undefined;
+      isLate = true;
+
+      return Response.json({ state: 'stopped' });
+    });
+    assert.equal((await refusal(await rig.send(id, 'go'))).code, 'sandbox_not_ready');
+    assert.equal(rig.creates().length, 2);
+    const lost = rig.creates()[1]?.path.split('/')[2] ?? '';
+    assert.equal(readWorkspace(db, lost)?.state, 'running');
+    if (how === 'was deleted') await rig.sandbox(lost, '', undefined, 'DELETE');
+    // The sweep has claimed it, and the provider still has it.
+    else changeWorkspace(db, lost, (entry) => ({ ...entry, state: 'deleting' }));
+
+    await rig.run(id, 'again', rig.bash('echo here > made'));
+    const { workspace: now } = await rig.session(id);
+    assert.equal(rig.creates().length, 3);
+    assert.notEqual(now.id, lost);
+    assert.equal(await sandboxFile(now.id, 'made'), 'here\n');
+  });
 
 test('an orphaned command is stopped by the reconcile job after a restart, with no client request', async () => {
   await using rig = await lifecycleRig({

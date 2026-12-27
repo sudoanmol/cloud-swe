@@ -189,12 +189,14 @@ func (s *tunnels) open(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	chats.Store(id, request.Chat)
 	s.mu.Lock()
-	t := s.all[id]
-	if t == nil || t.address != request.Address || !t.pin(key) {
-		t = s.replace(id, request.Address)
-		t.pin(key)
-	}
+	// First, so that the sandbox never uses a tunnel without them.
 	s.proxy.book.replace(id, request.Headers)
+	hosts := s.proxy.book.hosts(id)
+	t := s.all[id]
+	if t == nil || t.address != request.Address || !t.pin(key, hosts) {
+		t = s.replace(id, request.Address)
+		t.pin(key, hosts)
+	}
 	s.mu.Unlock()
 	if err := t.setHosts(s.proxy.book); err != nil {
 		return err

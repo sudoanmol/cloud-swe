@@ -7,12 +7,12 @@ import { boat, BOAT_RECORDS } from './boat.ts';
 import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type {
-  Aside,
   CopyRequest,
   CreateStamp,
   ListedSandbox,
   Provider,
   ProviderKeys,
+  Resuming,
   SandboxApi,
   WorkspaceState,
 } from './provider.ts';
@@ -113,13 +113,17 @@ export const deleteCopy = (env: ProviderKeys, copy: Omit<Made, 'sandboxId'> & Pi
 export const inspectWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   call(made, '5 seconds', (provider, signal) => provider.inspect(env, made.sandboxId, signal));
 
-export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number) =>
-  call(made, '10 seconds', (provider, signal) => provider.renew(env, made.sandboxId, ttlSeconds, signal));
+export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, isWorking = false) =>
+  call(made, '10 seconds', (provider, signal) =>
+    ((isWorking && provider.work) || provider.renew)(env, made.sandboxId, ttlSeconds, signal),
+  );
+
+const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 
 /** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
-export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, aside: Aside = (wait) => wait()) =>
+export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, resuming: Resuming = ALONE) =>
   call(made, made.provider === 'boat' ? '10 minutes' : '30 seconds', (provider, signal) =>
-    provider.resume(env, made.sandboxId, ttlSeconds, signal, aside),
+    provider.resume(env, made.sandboxId, ttlSeconds, signal, resuming),
   );
 
 export const sleepWorkspace = (env: ProviderKeys, made: Made) =>

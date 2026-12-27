@@ -51,6 +51,17 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
   const faux = fauxProvider({ provider: MODEL.provider, models: [{ id: MODEL.id, contextWindow: 200_000 }] });
   const scripted = createModels();
   scripted.setProvider(faux.provider);
+  const all = models ?? scripted;
+  let mostTokens = Infinity;
+
+  const sized: RunnerHost['models'] = {
+    getModel: (provider, id) => {
+      const model = all.getModel(provider, id);
+
+      return model && { ...model, contextWindow: Math.min(model.contextWindow, mostTokens) };
+    },
+    streamSimple: (...asked) => all.streamSimple(...asked),
+  };
 
   const live = new Live();
 
@@ -61,10 +72,11 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
         transcript,
         inputs,
         live,
-        models: models ?? scripted,
+        models: sized,
         tools: () => tools,
         systemPrompt: 'Be brief.',
         notices: () => [],
+        learnAgain: () => Promise.resolve(),
         keepImages: async (result) => result,
         trace: new SessionTrace(store.id, () => []),
         runEnded: () => {},
@@ -95,6 +107,10 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     /** How often the model has been asked. */
     asked: () => faux.state.callCount,
     answer: (...steps: FauxResponseStep[]) => faux.setResponses(steps),
+    /** From here on the model takes only this much, so that a chat with more in it needs a summary. */
+    shrink: (tokens: number) => {
+      mostTokens = tokens;
+    },
     now: () => clock.currentTimeMillisUnsafe(),
     /** Moves the clock, which ends the waits that are over by then. */
     pass: (ms: number) => Effect.runPromise(clock.adjust(ms)),
@@ -115,9 +131,7 @@ export async function runnerRig(tools: Tool[] = [], { models }: { models?: Runne
     idle: () => waitFor(() => !runner.active, Boolean),
     /** Waits until a failed request is planned again, and says in how many milliseconds. */
     retryIn: async () => {
-      const at = await waitFor(
-        () => (inputs.compaction(conversationId) ?? inputs.running(conversationId)[0])?.retry.at ?? undefined,
-      );
+      const at = await waitFor(() => inputs.running(conversationId)[0]?.retry.at ?? undefined);
 
       return Date.parse(at) - rig.now();
     },

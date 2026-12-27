@@ -1,7 +1,7 @@
-import { sandboxState, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
 import { Job } from '../lib/job.ts';
 import { dueCommands } from './background-store.ts';
-import { endCommandsOfDeletedSandbox, refreshBackgrounds } from './background.ts';
+import { refreshBackgrounds, sandboxOfCommands } from './background.ts';
 import { reconcileCommands } from './interrupt.ts';
 import { openCommands } from './records.ts';
 
@@ -11,15 +11,9 @@ async function lookAtDue(host: ToolHost): Promise<boolean> {
 
   if (due.length === 0) return false;
 
-  try {
-    return await refreshBackgrounds(host, await toolWorkspace(host), due);
-  } catch (error) {
-    const place = host.store.place();
+  const sandbox = await sandboxOfCommands(host);
 
-    if ((await sandboxState(host)) !== 'deleted') throw error;
-
-    return endCommandsOfDeletedSandbox(host, place?.workspaceId);
-  }
+  return sandbox ? refreshBackgrounds(host, sandbox, due) : true;
 }
 
 /**

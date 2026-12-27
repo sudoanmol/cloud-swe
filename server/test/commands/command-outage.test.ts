@@ -31,8 +31,9 @@ async function orphanedCommand() {
   stopWrites = false;
 
   const progress = () => commandProgress(found);
+  const deleteSandbox = () => session.sandbox(found.workspaceId, '', undefined, 'DELETE');
 
-  return { session, progress };
+  return { session, progress, runId: active.runId, deleteSandbox };
 }
 
 test('an orphaned command is stopped by its own schedule, with no client reading the session', async () => {
@@ -55,6 +56,21 @@ test('a message sent right after an orphan appears is accepted, not refused as b
 
   await session.send();
   assert.equal((await session.settled()).run.kind, 'completed');
+});
+
+test('a command that could not be stopped ends when its sandbox is deleted, and the stop is confirmed', async () => {
+  const { session, runId, deleteSandbox } = await orphanedCommand();
+  await using _ = session;
+  await deleteSandbox();
+  assert.equal((await session.cancel(runId)).status, 202);
+  assert.equal((await session.run()).kind, 'cancelled');
+});
+
+test('nobody has to ask for a command to end with its deleted sandbox', async () => {
+  const { session, deleteSandbox } = await orphanedCommand();
+  await using _ = session;
+  await deleteSandbox();
+  await waitFor(session.listedRun, (run) => run?.kind === 'cancelled', 5_000);
 });
 
 test('a command whose sandbox is deleted ends as deleted, not as silent', async () => {

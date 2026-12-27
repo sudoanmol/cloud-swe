@@ -10,6 +10,7 @@ import { listSandboxes } from '../../src/sandboxes/index.ts';
 import { RoomLine } from '../../src/sandboxes/room.ts';
 import { installationId, readWorkspace, sessionCreation } from '../../src/sandboxes/store.ts';
 import { boatDouble } from '../support/boat-double.ts';
+import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { call, printed, refusal, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
@@ -202,10 +203,42 @@ test('a sandbox that Boat lost goes on from its last save, and the log says so',
   await rig.run(id, 'go', rig.bash('echo mine > kept'));
   double.sleep(workspace.id, 'error');
   const lines = await printed(async () => {
-    await rig.run(id, 'go', rig.bash('cat kept'));
+    double.refuses = 'no_ready_machine';
+    await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('cat kept')));
+    const tries = double.starts.length;
+    await waitFor(
+      () => double.starts.length,
+      (count) => count > tries + 1,
+    );
+    double.refuses = '';
+    await rig.settled(id);
   });
   assert.match(rig.lastOutput(), /mine/);
-  assert.match(lines, /Sandbox went back to its last save/);
+  assert.equal(lines.match(/Sandbox goes back to its last save/g)?.length, 1, 'however many tries the start takes');
+});
+
+test('after going back to an older save, commands get the variables of now, and the agent is told', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  await rig.api('/v1/environments/dev', {}, 'PUT');
+  await rig.api('/v1/environments/dev/variables/STAGE', { value: 'old' }, 'PUT');
+  const { id, workspace } = await rig.create('dev');
+  await rig.run(id, 'go', rig.bash('echo $STAGE'));
+  assert.match(rig.lastOutput(), /old/);
+  await sandboxRun(workspace.id, 'cp -a . /tmp/saved');
+  await rig.api('/v1/environments/dev/variables/STAGE', { value: 'new' }, 'PUT');
+  await rig.run(id, 'go', rig.bash('echo $STAGE; echo mine > later'));
+  assert.match(rig.lastOutput(), /new/);
+
+  await sandboxRun(workspace.id, 'rm later && cp -a /tmp/saved/. .');
+  double.sleep(workspace.id, 'error');
+  await rig.run(id, 'go', rig.bash('echo $STAGE; ls'));
+  assert.match(rig.lastOutput(), /new/);
+  assert.doesNotMatch(rig.lastOutput(), /later/);
+  assert.match(rig.bodies.at(-1) ?? '', /went back to its last save/);
+  double.sleep(workspace.id);
+  await rig.run(id, 'go', rig.bash('echo $STAGE'));
+  assert.equal(rig.bodies.at(-1)?.match(/went back to its last save/g)?.length, 1, 'told once, and only of a loss');
 });
 
 test('a start goes on while Boat does not answer for some seconds', async () => {
@@ -526,7 +559,7 @@ test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, u
   assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_unreachable');
   const failed = Promise.allSettled([
     workspaces.binding(id, workspace.id, signal),
-    workspaces.keepAlive(id, workspace.id, 'active', () => true, signal),
+    workspaces.keepAlive(id, workspace.id, true, () => true, signal),
   ]);
   const { wait } = (await waits(rig, id)).workspace;
   assert.equal(wait?.for, 'sandbox');
@@ -746,7 +779,7 @@ test('a look that Boat gives no answer to starts no sandbox that rests', async (
     return new Response('', { status: 502 });
   });
   const { signal } = new AbortController();
-  const tick = rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => true, signal);
+  const tick = rig.services().workspaces.keepAlive(id, workspace.id, true, () => true, signal);
   await assert.rejects(tick, /Keep-alive failed/);
   assert.equal(double.starts.length, 1, 'only the create');
 });
@@ -936,7 +969,7 @@ test('keeping a chat awake takes a place in line, for as long as its run needs i
   const kept = [];
 
   for (const { id, workspace } of chats) {
-    kept.push(rig.services().workspaces.keepAlive(id, workspace.id, 'active', () => isNeeded, signal));
+    kept.push(rig.services().workspaces.keepAlive(id, workspace.id, true, () => isNeeded, signal));
     await waits(rig, id);
   }
 
@@ -1069,15 +1102,39 @@ test('a tunnel that is gone is opened again with its headers, and the command th
   assert.equal(await sandboxFile(workspace.id, 'made'), 'once\n');
   assert.deepEqual(box.inboundAllow, ['192.0.2.99']);
   assert.match(headers(), /the-key/);
+  assert.equal(double.starts.length, 1);
 
   // Both restarted, so nobody knows the headers. This forgets them as a new process would.
   rig.setIntercept(() => Response.json({}));
   await boat.delete({ ...double.settings, ...NO_KEYS }, box.id, AbortSignal.timeout(5000));
   rig.setIntercept(double.intercept);
   double.tunnels.clear();
+  const opened = () => rig.requests('PUT', new RegExp(`/sandboxes/${box.id}$`));
+  const before = opened().length;
+  double.sleep(workspace.id);
   await rig.run(id, 'once more', rig.bash('true'));
   assert.match(headers(), /the-key/);
-  assert.equal(double.starts.length, 1);
+  assert.match(opened()[before]?.body ?? '', /the-key/, 'a wake never opens it without them');
+});
+
+test('a key that changes while a tunnel opens is the one it has then', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create(await withKey(rig));
+  await rig.run(id, 'go', rig.bash('true'));
+  const box = double.of(workspace.id)?.id ?? '';
+  const asked = (path: string) => rig.requests('PUT', new RegExp(`/sandboxes/${box}${path}$`)).length;
+  double.tunnels.clear();
+  double.connectMs = 400;
+  const [opens, sets] = [asked(''), asked('/headers')];
+  const run = rig.run(id, 'again', rig.bash('true'));
+  await waitFor(() => asked('') > opens, Boolean);
+  const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
+  setNetworkSecret(rig.services().db, 'dev', 'KEY', { value: 'newer-one', ...access });
+  await waitFor(() => asked('/headers') > sets, Boolean);
+  assert.equal(double.tunnels.has(box), false, 'it still opens');
+  await run;
+  assert.match(JSON.stringify(double.tunnels.get(box)?.headers), /newer-one/);
 });
 
 test('headers that nobody knows any more go in again with any change to the environments, before a command', async () => {
@@ -1354,7 +1411,8 @@ test('a subagent waits for no clone, and gets no sandbox before there is one', a
   await using server = await atBoat();
   const { rig, double } = server;
   const { id } = await rig.create();
-  rig.store(id).saveRepos({ baseUrl: HELLO, repos: [] });
+  // As the chat's first clone is while it is under way, or after a stop cut it off.
+  rig.store(id).saveRepos(baseRepo(HELLO, 'hello'));
   await rig.run(id, 'Go', delegate);
   assert.equal(rig.lastResult()?.isError, true);
   assert.match(rig.lastOutput(), /Your clone of .* isn't there yet/);

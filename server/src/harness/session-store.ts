@@ -51,13 +51,11 @@ export const StoredSession = z.object({
 
 export type StoredSession = z.infer<typeof StoredSession>;
 
-// `cloning` names the git_clone call that registered it, until that call ends: when it runs again it then knows the
-// registration is its own. `start` is for a subagent with a sandbox of its own: the branch its clone is on, and the commit
+// Whether its clone is there, only the sandbox can say. `start` is for a subagent with a sandbox of its own: the branch its clone is on, and the commit
 // of its parent's it begins at.
 export const StoredRepo = z.object({
   url: z.string(),
   path: z.string(),
-  cloning: z.string().optional(),
   start: z.object({ branch: z.string(), commit: z.string() }).optional(),
 });
 
@@ -304,7 +302,11 @@ export class SessionStore {
     this.setColumn('activity', encode(StoredActivity, activity));
   }
 
-  /** Whether there may be work left, for a restarted server to go on with. */
+  /** Whether the harness may have work, also for a restarted server to go on with. */
+  isAwake(): boolean {
+    return this.db.sql.query('SELECT 1 FROM sessions WHERE id = ? AND awake').get(this.id) !== null;
+  }
+
   setAwake(awake: boolean) {
     this.db.sql.query('UPDATE sessions SET awake = ? WHERE id = ?').run(awake, this.id);
   }
@@ -323,7 +325,12 @@ export class SessionStore {
     return this.requireSession().worktree ? `~/${path}` : path;
   }
 
-  /** Takes the notice for the model's next request, set when the session's sandbox is replaced. */
+  /** Queues a notice, unless one waits: it tells of a loss too, and the model has done nothing since. */
+  addNotice(notice: string) {
+    if (this.column('pending_notice') === null) this.setColumn('pending_notice', notice);
+  }
+
+  /** Takes the notice for the model's next request, set when the session's sandbox lost files or was replaced. */
   takeNotice(): string | null {
     const notice = this.column('pending_notice') ?? null;
     if (notice !== null) this.setColumn('pending_notice', null);

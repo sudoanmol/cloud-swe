@@ -1,7 +1,6 @@
 import {
   type CancelRunRequest,
   type CancelRunResponse,
-  type CompactRequest,
   OperationId,
   type OperationReceipt,
   type PageQuery,
@@ -16,16 +15,13 @@ import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 
 import { fitsModel } from '../account/models.ts';
 import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
-import { dueCommands } from '../commands/background-store.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
-import { openCommands } from '../commands/records.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
 import { startInitialClone } from '../git/clone.ts';
 import { bringCommits, leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
-import { worthCompacting } from '../harness/context.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
 import { asRead, isPersons, PERSON, type Sender } from '../harness/said.ts';
 import type { Worktree } from '../harness/session-store.ts';
@@ -55,7 +51,7 @@ import { admitCancellation, dismissWork, executeCancellation } from './cancellat
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
-import { admitMessage, repeatedMessage } from './messages.ts';
+import { admitMessage, isShut, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
@@ -73,7 +69,7 @@ const RECONCILE_BEFORE_ADMISSION_MS = 10_000;
 const CLOSE_WITHIN_MS = 10_000;
 
 /**
- * One application session. Only its active conversation takes messages, cancellations and compactions; any can be read.
+ * One application session. Only its active conversation takes messages and cancellations; any can be read.
  * Whatever a request waits for comes before the one synchronous write that decides it, so no two requests can disagree
  * about the session.
  */
@@ -100,19 +96,13 @@ export class SessionController {
     this.followUps = {
       store,
       deliver: (request, sender) => this.deliverFollowUp(request, sender),
-      armDelivery: () => this.delivery.watch(),
+      armDelivery: () => this.takeWaiting(),
       changed,
     };
 
     this.keepAlive = new Job({
       name: 'keep-alive',
-      step: () =>
-        keepAlive(
-          host,
-          host.runner.active || openCommands(store).length > 0 || dueCommands(store).length > 0,
-          changed,
-          this.closing.signal,
-        ),
+      step: () => keepAlive(host, changed, this.closing.signal),
       everyMs: env.KEEPALIVE_INTERVAL_SECONDS * 1000,
       firstAfterMs: 0,
     });
@@ -122,6 +112,7 @@ export class SessionController {
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
+        if (store.session()?.archivedAt) return false;
         const owed = [await questions.deliverAll(this.followUps), await secretRequests.deliverAll(this.followUps)];
 
         return owed.some(Boolean);
@@ -150,11 +141,16 @@ export class SessionController {
     this.host.runner.wake();
     this.keepAlive.watch();
     this.host.reconciler.watch();
-    this.delivery.watch();
-    this.arrivals.watch();
+    this.takeWaiting();
     this.handover.watch();
     void this.carryOutStops();
     this.publish();
+  }
+
+  /** Goes on with what is on its way to the session. In the archive nothing is taken in, so it is looked for again after that. */
+  private takeWaiting() {
+    this.delivery.watch();
+    this.arrivals.watch();
   }
 
   /** Gives the session's sandbox the keys that changed. Returns whether to try again. */
@@ -295,6 +291,7 @@ export class SessionController {
 
     if (repeated) return repeated;
     if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
+    if (isShut(host, sender)) return failure('session_not_idle');
     const provider = await readyProvider(host.models, model);
 
     if (!provider.ok) return provider;
@@ -316,6 +313,7 @@ export class SessionController {
       if (replay) return success(receipt);
       admitted = true;
       host.runner.wake();
+      if (isPersons(sender)) this.takeWaiting();
       // Each new user message tries once while the title is provisional, beside the run and never in its way.
       if (isPersons(sender)) void writeTitle({ ...host, provider: provider.value, changed: () => this.publish() });
 
@@ -368,27 +366,6 @@ export class SessionController {
       };
 
       return success(events(source, after, this.host.env.SSE_HEARTBEAT_MS));
-    });
-  }
-
-  /** Starts a summary, which waits for the run's current step; clients follow it in `Session.compaction`. */
-  compact(conversationId: string, { instructions }: CompactRequest): Promise<Result<null>> {
-    return this.useConversation(conversationId, (conversation) => {
-      const { store, inputs, transcript, runner } = this.host;
-
-      if (store.requireSession().conversationId !== conversation) return failure('conversation_not_active');
-      if (inputs.compaction(conversation)) return failure('compaction_running');
-      if (!worthCompacting(transcript.context(conversation))) return failure('nothing_to_compact');
-
-      store.transaction(() => {
-        inputs.startCompaction(conversation, 'manual', instructions);
-        store.setAwake(true);
-      });
-
-      runner.wake();
-      this.publish();
-
-      return success(null);
     });
   }
 
@@ -451,6 +428,7 @@ export class SessionController {
   private async takeArrivals(): Promise<boolean> {
     const { store, transcript } = this.host;
     let isLeft = false;
+    if (store.requireSession().archivedAt) return false;
 
     for (const delivery of arriving(store.db, store.id)) {
       if (delivery.isAwaited) {
@@ -532,6 +510,7 @@ export class SessionController {
       });
 
       if (!isChanged) return failure('session_not_idle');
+      if (archived === false) this.takeWaiting();
       this.publish();
 
       return success(await this.view());

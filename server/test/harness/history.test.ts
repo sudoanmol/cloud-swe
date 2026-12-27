@@ -59,7 +59,7 @@ function written() {
       }).id;
     },
     summarize: () => {
-      const summary = { summary: 'We ran something.', firstKept: chat.user('Go on'), reason: 'manual' as const };
+      const summary = { summary: 'We ran something.', firstKept: chat.user('Go on'), reason: 'threshold' as const };
       transcript.append(conversation, { kind: 'compaction', compaction: summary, usage: says('').usage });
     },
     setModel: (model: typeof MODEL | typeof GEMINI) => transcript.setModel(conversation, model),

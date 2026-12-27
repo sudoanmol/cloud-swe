@@ -117,6 +117,11 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
   };
 }
 
+async function markWorking(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal) {
+  if ((await state(env, 'POST', sandboxId, signal, '/resume', { workingSeconds: ttlSeconds })) === 'deleted')
+    throw new WorkspaceError('expired');
+}
+
 export const vm: Provider = {
   // The sandbox's ID is the workspace's own, so creating it again finds the one an earlier try made.
   recover: async () => null,
@@ -139,10 +144,10 @@ export const vm: Provider = {
     if ((await state(env, 'POST', sandboxId, signal, '/renew', { idleSeconds: ttlSeconds })) === 'deleted')
       throw new WorkspaceError('expired');
   },
-  async resume(env, sandboxId, ttlSeconds, signal) {
-    if ((await state(env, 'POST', sandboxId, signal, '/resume', { workingSeconds: ttlSeconds })) === 'deleted')
-      throw new WorkspaceError('expired');
-  },
+  // The server never puts one to sleep for another while it is marked. It has one call for the mark and the wake, so one
+  // that fell asleep in the moment since somebody looked wakes, if the server has room.
+  work: markWorking,
+  resume: markWorking,
   async sleep(env, sandboxId, signal) {
     await state(env, 'POST', sandboxId, signal, '/pause');
   },

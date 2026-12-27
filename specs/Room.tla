@@ -42,8 +42,9 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. Nothing on this server is counted before a create, so every refusal
-  is the provider's.
+  Last confirmed against the code on 2026-12-26. Nothing on this server is counted before a create, so every refusal
+  is the provider's. A chat whose sandbox is made has what it waited for. That the server may still have to set it up is
+  not a matter of room.
 *)
 EXTENDS Naturals, FiniteSets
 

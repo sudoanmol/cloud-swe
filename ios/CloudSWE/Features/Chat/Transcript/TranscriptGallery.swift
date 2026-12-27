@@ -72,13 +72,10 @@ extension GalleryCatalog {
                     expanded: ["u-4"])
             },
             GalleryEntry("chat", state: "compacting") {
-                GalleryChat(S.retrySession(compaction: CompactionState()), S.retryEntries())
+                GalleryChat(S.retrySession(compacting: true), S.retryEntries())
             },
             GalleryEntry("chat", state: "compacted") {
                 GalleryChat(S.darkSession(), S.darkEntries() + [S.compactionMarker] + S.darkFollowUp)
-            },
-            GalleryEntry("chat", state: "compaction-failed") {
-                GalleryChat(S.darkSession(compactionFailure: CompactionFailure()), S.darkEntries())
             },
             GalleryEntry("chat", state: "outcome-unknown") {
                 let reason = "The sandbox restarted."

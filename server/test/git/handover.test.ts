@@ -8,7 +8,7 @@ import { GITHUB_TOKEN_MARGIN_MS } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
 import { createSession, getSession, gitServer } from '../support/git-env.ts';
 import { FakeGitHub } from '../support/github-fake.ts';
-import { newReport } from '../support/provider-request.ts';
+import { isSubagents, newReport } from '../support/provider-request.ts';
 import { type Call, call, waitFor } from '../support/rig.ts';
 import { sandboxFetch, sandboxFile, sandboxRun, sandboxSleeps, wakeSandbox } from '../support/sandbox-reader.ts';
 
@@ -162,6 +162,19 @@ test("a subagent's next commits come beside a branch that its parent has open or
   await shell(`git merge -q --no-edit ${branch}-2 && git branch -qD ${branch}-2`);
   assert.match(await rig.report(child), /Your checkout ~\/hello has all that it committed\.$/);
   assert.equal(await shell('git branch --list "*-2"'), '');
+});
+
+test("a subagent with a sandbox of its own gets the parent's AGENTS.md as it was last committed", async () => {
+  await using rig = await onRepository();
+  const write = (text: string) => `echo '${text}' > AGENTS.md && git add AGENTS.md`;
+  await rig.shell(`${write('Use tabs.')} && git commit -qm rules 2>/dev/null`);
+  await rig.server.agent(rig.id, 'bash', { command: 'ls' });
+  await rig.shell(`${write('Use spaces.')} && git commit -qm rules 2>/dev/null && ${write('Not decided yet.')}`);
+  const { length } = rig.bodies;
+  await rig.delegate('Look');
+  const first = rig.bodies.slice(length).find(isSubagents) ?? '';
+  assert.match(first, /<project_instructions path=\\"hello\/AGENTS\.md\\">\\nUse spaces\./);
+  assert.doesNotMatch(first, /Use tabs|Not decided/);
 });
 
 test('a call that waits gets the commits with the report', async () => {

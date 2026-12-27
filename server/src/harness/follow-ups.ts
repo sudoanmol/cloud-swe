@@ -138,7 +138,15 @@ export function followUps<I extends Item>(kind: {
         const decided = decision(filed.item);
 
         if (!decided.ok) return decided;
-        filed = write(host.store, { ...filed, item: decided.value });
+        const now = { ...filed, item: decided.value };
+
+        // As a message of the person's would, it takes the chat out of the archive.
+        filed = host.store.transaction(() => {
+          host.store.changeSession({ archived: false });
+
+          return write(host.store, now);
+        });
+
         host.armDelivery();
         host.changed();
       }

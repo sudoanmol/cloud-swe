@@ -58,7 +58,8 @@
   Last confirmed against the code on 2026-12-26. What the controller says of a sandbox that is waited for, and why there
   can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then.
   Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
-  for the report.
+  for the report. While a chat is archived nothing is delivered to it, which is a delivery that comes late. A subagent's
+  commits wait in line for P's sandbox, which is no step either.
 *)
 EXTENDS Naturals, Sequences, FiniteSets
 

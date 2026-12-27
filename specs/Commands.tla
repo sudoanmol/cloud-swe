@@ -49,6 +49,7 @@
   one more heartbeat: that is one more ToolRead before ToolSilent, and time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
   reconciler share one read, of the open records and then of their calls' results.
+  A stop that finds its sandbox deleted ends the record at once: nothing runs there any more, so it is no step of the sandbox.
   Hearing that a command ended only brings the next ToolRead forward: the progress file still says how it ended.
   The keep-alive reads the records too, to wait for room only for a command that a call waits for, or that is to
   wake the agent.

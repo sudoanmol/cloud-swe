@@ -7,7 +7,6 @@ import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { handOver } from './background.ts';
-import { hasUnresolvedCommands } from './interrupt.ts';
 import {
   CommandOperation,
   isOpen,
@@ -22,6 +21,7 @@ import {
 import type { Planned } from './shell-input.ts';
 import { lostReason, prepared, UNRESOLVED } from './state.ts';
 import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
+import { hasUnresolvedCommands } from './unresolved.ts';
 import { awaitSteer } from './wakes.ts';
 
 /** How a command ended: what its supervisor last reported, or why nobody knows. `progress` is the last report seen. */

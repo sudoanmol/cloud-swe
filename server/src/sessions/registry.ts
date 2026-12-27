@@ -124,7 +124,6 @@ export class Sessions implements Threads {
     const unfinished = this.deps.db.sql
       .query<{ id: string }, []>(
         `SELECT id FROM sessions WHERE awake
-           OR EXISTS (SELECT 1 FROM compactions WHERE session_id = sessions.id AND status = 'running')
            OR EXISTS (SELECT 1 FROM commands WHERE session_id = sessions.id AND open)
            OR EXISTS (SELECT 1 FROM background_commands
                       WHERE session_id = sessions.id AND (record ->> 'wakeAt' IS NOT NULL

@@ -1,49 +1,63 @@
+import { posix } from 'node:path';
+
 import type { SessionStore, StoredRepo } from '../harness/session-store.ts';
+import { quote } from '../lib/text.ts';
+import type { Sandbox } from '../sandboxes/index.ts';
 
 /**
- * Adds a repo, claimed by `call`, the git_clone call that asks. The first becomes the base; registering the same URL and
- * path again is a no-op, and a different path for a known URL or a taken path is refused.
+ * Adds a repo, before it is cloned: the base says which account the clone acts for. The first becomes the base. Registering
+ * the same URL and path again changes nothing, and a different path for a known URL or a taken path is refused. Returns
+ * whether it is new.
  */
-export function registerRepo(store: SessionStore, url: string, path: string, call: string): void {
-  store.transaction(() => {
+export function registerRepo(store: SessionStore, url: string, path: string): boolean {
+  return store.transaction(() => {
     const { baseUrl, repos } = store.repos();
     const known = repos.find((repo) => repo.url === url);
 
     if (known) {
       if (known.path !== path) throw new Error(`${url} is already checked out at ${known.path}`);
 
-      return;
+      return false;
     }
 
     if (repos.some((repo) => repo.path === path)) throw new Error(`Path ${path} is already used by another repo`);
 
     if (repos.length >= 50) throw new Error('Too many repositories');
-    store.saveRepos({ baseUrl: baseUrl ?? url, repos: [...repos, { url, path, cloning: call }] });
+    store.saveRepos({ baseUrl: baseUrl ?? url, repos: [...repos, { url, path }] });
+
+    return true;
   });
 }
 
-/**
- * Ends the claim of the git_clone call `call` on the repo it registered. A failed clone takes the repo back, and the first
- * one left becomes the base in its place. One that is there stays, whichever chat in the sandbox claimed it: the other
- * one's clone may fail, because this one got there first, or have failed before.
- */
-export function settleRepo(store: SessionStore, { url, path }: StoredRepo, call: string, cloned: boolean): void {
+/** Registers a repo whose clone is there, unless it is. Another chat's clone of it may have failed meanwhile. */
+export function keepRepo(store: SessionStore, { url, path }: StoredRepo): void {
   store.transaction(() => {
-    const isClaimed = (repo: StoredRepo) => repo.url === url && repo.cloning === call;
     const { baseUrl, repos } = store.repos();
-
-    if (cloned) {
-      const settled = repos.map((repo) => (repo.url === url && repo.cloning !== undefined ? { url, path } : repo));
-      const isKnown = repos.some((repo) => repo.url === url);
-
-      return store.saveRepos({ baseUrl: baseUrl ?? url, repos: isKnown ? settled : [...repos, { url, path }] });
-    }
-
-    const left = repos.filter((repo) => !isClaimed(repo));
-    const hasBase = left.some((repo) => repo.url === baseUrl);
-
-    return store.saveRepos({ baseUrl: hasBase ? baseUrl : (left[0]?.url ?? null), repos: left });
+    if (!repos.some((repo) => repo.url === url))
+      store.saveRepos({ baseUrl: baseUrl ?? url, repos: [...repos, { url, path }] });
   });
+}
+
+/** Forgets a repo that has no clone. The first one left becomes the base in its place. */
+export function dropRepo(store: SessionStore, url: string): void {
+  store.transaction(() => {
+    const { baseUrl, repos } = store.repos();
+    const left = repos.filter((repo) => repo.url !== url);
+    const hasBase = left.some((repo) => repo.url === baseUrl);
+    store.saveRepos({ baseUrl: hasBase ? baseUrl : (left[0]?.url ?? null), repos: left });
+  });
+}
+
+/** Those of the repos whose clone is in the sandbox. One that is still being made isn't: it is moved into place whole. */
+export async function clonesIn(sandbox: Sandbox, repos: readonly StoredRepo[]): Promise<StoredRepo[]> {
+  const home = await sandbox.root();
+  const looks = repos.map(({ path }, at) => `[ ! -d ${quote(posix.join(home, path, '.git'))} ] || echo "clone ${at}"`);
+  const { exitCode, stdout } = await sandbox.exec([...looks, 'exit 0'].join('\n'), 10_000);
+
+  if (exitCode !== 0) throw new Error('The clones could not be looked for');
+  const said = new Set(stdout.split('\n'));
+
+  return repos.filter((_, at) => said.has(`clone ${at}`));
 }
 
 /** The base repository's owner is the account the sandbox acts for on GitHub, from the next sync on (environments/sync.ts). */

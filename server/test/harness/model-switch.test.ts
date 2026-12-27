@@ -121,8 +121,9 @@ test('a chat moves between Claude, Gemini and GPT and keeps its calls, results, 
 
   // Gemini writes a summary, and goes on from it.
   rig.switchTo('google');
-  rig.inputs.startCompaction(rig.conversationId, 'manual');
+  rig.shrink(130_000);
   assert.equal((await rig.ask('After the summary'))?.status, 'done', rig.refused.join());
+  rig.shrink(Infinity);
   assert.match(rig.asked.at(-1)?.body ?? '', /The summary/);
   const [six, three] = rig.asked.at(-1)?.results.slice(-2) ?? [];
   assert.equal(six, 'saw six');

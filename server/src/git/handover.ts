@@ -222,10 +222,7 @@ function isAtWork({ store: { db } }: ToolHost, id: string): boolean {
 /** Packs what a subagent committed since it began, in its own sandbox, which is woken for it. */
 async function packSubagent(host: ToolHost, id: string, given: Given, signal: AbortSignal) {
   const packed = await untilAborted(
-    host.workspaces.whileActive(id, workspaceOf(host, id), (sandbox) => pack(sandbox, given, signal), {
-      isSpare: false,
-      after: isAtWork(host, id) ? 'idle' : 'spent',
-    }),
+    host.workspaces.whileActive(id, workspaceOf(host, id), (sandbox) => pack(sandbox, given, signal), false),
     signal,
   );
 
@@ -328,7 +325,7 @@ async function unpack(
   path: string,
   signal: AbortSignal,
 ) {
-  const sandbox = await untilAborted(toolWorkspace(host), signal);
+  const sandbox = await toolWorkspace(host, signal);
   // A login shell's profile may have printed something first.
   const answer = (await inClone(sandbox, path, findPlace(branch, packed.commit), signal)).split('\n').at(-1) ?? '';
   const [, merged, found, name] = PLACE.exec(answer) ?? [];

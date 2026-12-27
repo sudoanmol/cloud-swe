@@ -25,7 +25,6 @@ const IDLE_RUNS: ReadonlySet<Session['run']['kind']> = new Set(['idle', 'waiting
 const isIdle = (host: SessionHost, conversation: number) =>
   IDLE_RUNS.has(runState(host, conversation).kind) &&
   pendingMessages(host, conversation).length === 0 &&
-  !host.inputs.compaction(conversation) &&
   !requestsWorking(host.store);
 
 /** Moves the session to a new conversation that holds what the old one has above an entry, as one write. */

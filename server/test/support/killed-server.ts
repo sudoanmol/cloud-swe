@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
@@ -38,6 +40,18 @@ answerFetch(async (request) => {
     await answered.promise;
     await setTimeout(500);
     die();
+  }
+
+  // The first clone, which ends the set-up of a chat's sandbox.
+  if (pathname.endsWith('/commands') && (await request.clone().text()).includes('git clone')) {
+    if (KILL_AT === 'set-up') {
+      await answered.promise;
+      die();
+    }
+
+    await appendFile(join(DATA_DIR, 'clones.txt'), 'x');
+
+    return realFetch(request);
   }
 
   const command = pathname.endsWith('/commands');

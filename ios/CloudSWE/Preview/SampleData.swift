@@ -99,7 +99,7 @@ nonisolated enum Sample {
         activeConversationId: ConversationID = "1", model: SessionModel = Sample.model(),
         workspace: Workspace.State = .running, wait: Workspace.Wait? = nil,
         environment: String? = "staging", run: RunState = .idle,
-        compaction: CompactionState? = nil, compactionFailure: CompactionFailure? = nil, pending: [PendingInput] = [],
+        compacting: Bool = false, pending: [PendingInput] = [],
         repos: [Repo] = [Sample.repo()], questions: [Question] = [], secretRequests: [SecretRequest] = [],
         backgroundCommands: [BackgroundCommand] = [], usage: SessionUsage = Sample.usage(),
         archivedAt: Date? = nil, createdAt: Date? = nil, updatedAt: Date = Sample.now
@@ -108,7 +108,7 @@ nonisolated enum Sample {
         return Session(
             id: id, title: title, activeConversationId: activeConversationId, model: model,
             workspace: Workspace(id: WorkspaceID(uuid(for: "workspace \(id)")), state: Open(workspace), wait: wait),
-            environment: environment, run: run, compaction: compaction, compactionFailure: compactionFailure,
+            environment: environment, run: run, compacting: compacting,
             pending: pending, repos: repos, questions: questions, secretRequests: secretRequests,
             backgroundCommands: backgroundCommands, usage: usage, archivedAt: archivedAt,
             createdAt: createdAt ?? updatedAt, updatedAt: updatedAt)

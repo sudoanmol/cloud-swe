@@ -176,15 +176,17 @@ test('a chat that its command is to wake is kept warm until then, and is not at 
 });
 
 test('a summary ends it, because the next request begins another way', async () => {
-  await using rig = await building();
+  const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
+  await using rig = await building(PROMPT, { text: 'Built' }, { text: 'Done' }, { text }, { status: 401 });
   rig.owesWake(true);
   await rig.finish();
   rig.send(PROMPT);
   await rig.idle();
-  rig.inputs.startCompaction(rig.conversationId, 'manual');
-  rig.wake();
+  rig.shrink(60_000);
+  const { operationId } = rig.send('Go on');
   await rig.idle();
   assert.ok(rig.transcript.newest(rig.conversationId, 'compaction'), 'a summary was made');
+  assert.equal(rig.input(operationId)?.status, 'failed', 'and no request came after it');
   const { length } = rig.sent();
   await rig.wait(5 * MINUTE);
   assert.equal(rig.sent().length, length);

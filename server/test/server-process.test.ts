@@ -205,7 +205,7 @@ test('a stopped server ends its streams and exits, and the next one takes up its
   assert.equal((await rig.api(`/v1/sessions/${expired}`)).status, 404);
 });
 
-test('only this machine reaches the server, and a second one on its port stops before it touches a chat', async () => {
+test('only this machine reaches the server, and a second one on its data stops before it touches a chat', async () => {
   await using rig = await processRig();
 
   await rig.first();
@@ -219,9 +219,9 @@ test('only this machine reaches the server, and a second one on its port stops b
 
   const { id } = await rig.create();
   const request = await rig.send(id);
-  const second = rig.spawn();
+  const second = rig.spawn({ PORT: String(PORT + 1) });
   assert.notEqual(await second.exited, 0);
-  assert.match(await new Response(second.stderr).text(), /EADDRINUSE/);
+  assert.match(await new Response(second.stderr).text(), /Another server runs on/);
   assert.equal(rig.heard.has(second.pid), false, 'it asked nothing of the model or the sandboxes');
 
   request.answer();
@@ -266,7 +266,7 @@ test('a stop waits ten seconds for sandboxes that never answer', async () => {
   const never = Promise.withResolvers<Response>().promise;
   let asleep = false;
 
-  // The look for sandboxes nobody uses, which every start makes, and a resume by the keep-alive are never answered.
+  // The look for sandboxes nobody uses, which every start makes, and a wake are never answered.
   rig.setIntercept((path, method) => {
     const [, , id = '', action = ''] = path.split('/');
 
@@ -279,10 +279,10 @@ test('a stop waits ten seconds for sandboxes that never answer', async () => {
     return asleep && method === 'GET' && !action ? Response.json({ state: 'stopped' }) : undefined;
   });
 
-  const server = await rig.first({ KEEPALIVE_INTERVAL_SECONDS: '1' });
+  const server = await rig.first();
   const { id } = await rig.create();
-  await rig.send(id);
   asleep = true;
+  void rig.api(`/v1/sessions/${id}/files`).catch(() => undefined);
   await Promise.all([listed.promise, resuming.promise]);
   const took = await stopped(server, 'SIGINT');
   assert.ok(took > 9_000 && took < 15_000, `it took ${took} ms`);

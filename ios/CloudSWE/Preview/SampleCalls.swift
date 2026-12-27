@@ -5,7 +5,7 @@ import Synchronization
 /// One method of `CloudService`, for the knobs that change how a call to it goes. Named as its `SampleCall`.
 nonisolated enum SampleRoute: String, Sendable {
     case createSession, sessions, searchSessions, session, updateSession, archiveSession, unarchiveSession
-    case submitMessage, cancelRun, compact, rewind, history, events
+    case submitMessage, cancelRun, rewind, history, events
     case answerQuestion, answerSecretRequest, backgroundOutput, stopBackgroundCommand
     case files, searchFiles, fileContent, changes, gitRefs, uploadAttachment, attachment
     case environments, putEnvironment, deleteEnvironment
@@ -25,7 +25,6 @@ nonisolated enum SampleCall: Hashable, Sendable {
     case unarchiveSession(SessionID)
     case submitMessage(SubmitMessageRequest, ConversationRef)
     case cancelRun(CancelRunRequest, ConversationRef)
-    case compact(ConversationRef)
     case rewind(RewindRequest, ConversationRef)
     case history(ConversationRef, before: Cursor)
     case events(ConversationRef, StreamResume)
