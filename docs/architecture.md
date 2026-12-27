@@ -186,7 +186,7 @@ Off by default. With `AGENT_SCRIPTS=true` in the server's settings the agent has
 
 The server is the client of every MCP server, with the official SDK, over HTTP (`server/src/mcp/`). [`deploy/README.md`](../deploy/README.md#mcp-servers) says how to add one.
 
-- **Two tools reach them all:** `mcp_search` finds tools and their arguments, and `mcp_call` runs one. A chat has them while there is a server. A call never wakes the sandbox.
+- **Two tools reach them all:** `mcp_search` finds tools and their arguments, and `mcp_call` runs one. Every chat has them, also while there is no server. A call never wakes the sandbox.
 - **The catalog** (`Mcp.catalog`) is what a chat is told once, and again after a summary, in 4 KB: each server says as much as fits, from its number of tools to their whole schemas. It is made from the stored lists and waits for nothing.
 - **Connections** are made on first use and closed after 5 idle minutes. A server has 10 seconds to answer (`MCP_CONNECT_MS`), and one that failed isn't asked for its tools again for 30. A list of tools is stored, and asked for again in the background once it is 10 minutes old.
 - **A call is sent once.** It ends after 2 minutes (`MCP_CALL_MS`) or with the run. When a failure leaves open whether the tool ran, the agent is told so. After a restart it isn't run again.

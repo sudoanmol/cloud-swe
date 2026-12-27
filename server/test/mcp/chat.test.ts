@@ -18,39 +18,17 @@ const add = async (rig: Rig, url: string) => {
 const use = (tool: string, args = {}) => call('mcp_call', { server: 'tracker', tool, arguments: args });
 // With its description, so that an earlier call in the chat doesn't count.
 const told = (rig: Rig) => rig.bodies.at(-1)?.match(/MCP servers are connected/g)?.length ?? 0;
-const offered = (rig: Rig) => /"name":"mcp_(search|call)","description"/.test(rig.bodies.at(-1) ?? '');
 
-test('a chat has the two tools and the catalog while there is a server, also one that was open before', async () => {
+test('a chat is told of the servers with the first one, also a chat that was open before', async () => {
   await using remote = mcpServer({ key: KEY });
   await using rig = await lifecycleRig();
   const { id } = await rig.create();
   await rig.run(id, 'before');
-  assert.deepEqual([offered(rig), told(rig)], [false, 0]);
+  assert.equal(told(rig), 0);
   await add(rig, remote.url);
   await rig.run(id, 'after', call('mcp_search', { query: 'issue' }));
-  assert.deepEqual([offered(rig), told(rig)], [true, 1]);
+  assert.equal(told(rig), 1);
   assert.match(rig.lastOutput(), /"name":"create_issue"/);
-  await rig.api('/v1/mcp/servers/tracker', {}, 'DELETE');
-  await rig.run(id, 'off');
-  assert.equal(offered(rig), false);
-});
-
-test("the web tools point to Firecrawl's own server, and to no other", async () => {
-  await using other = mcpServer({ key: KEY });
-  await using firecrawl = mcpServer({ key: KEY, extra: 'firecrawl_search' });
-  await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fc-test' });
-  const { id } = await rig.create();
-  const pointers = () => rig.bodies.at(-1)?.match(/The Firecrawl MCP server can do more/g)?.length ?? 0;
-
-  for (const [remote, expected] of [
-    [other, 0],
-    [firecrawl, 2],
-  ] as const) {
-    await add(rig, remote.url);
-    assert.equal((await rig.api('/v1/mcp/servers/tracker/test', {})).status, 200);
-    await rig.run(id, 'hello');
-    assert.deepEqual([offered(rig), pointers()], [true, expected]);
-  }
 });
 
 test('a key that a server repeats is in no request to the model, transcript, log, trace or table', async () => {

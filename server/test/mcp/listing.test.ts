@@ -105,6 +105,11 @@ test('the catalog says as much as fits in 4 KB, and names every server whatever 
   assert.equal(full?.match(/: 500 tools$/gm)?.length, 20);
 });
 
+test("beside Firecrawl's own server the agent is told which web tools to use, and beside no other", () => {
+  const told = (name: string) => /use your own web_search/.test(catalogText([server('web', [tool(name)])]) ?? '');
+  assert.deepEqual([told('firecrawl_search'), told('search')], [true, false]);
+});
+
 test('orders in a description stay on one line of data, after the warning not to follow them', () => {
   const wordy = many(12, `${ORDERS} ${'Long. '.repeat(100)}`);
 

@@ -108,15 +108,6 @@ export class McpServers {
       .map((row) => this.#open(row));
   }
 
-  /** Whether the agent has no server to use. Read before each model request, so it opens none. */
-  isEmpty = (): boolean => this.#db.sql.query('SELECT 1 FROM mcp_servers').get() === null;
-
-  /** Whether a server is known to offer a tool of this name. Opens none either. */
-  offers = (tool: string): boolean =>
-    this.#db.sql
-      .query("SELECT 1 FROM mcp_servers, json_each(mcp_servers.tools) WHERE json_extract(value, '$.name') = ?")
-      .get(tool) !== null;
-
   named(name: string): McpServer | undefined {
     const row = this.#db.sql.query<Row, [string]>('SELECT * FROM mcp_servers WHERE name = ?').get(name);
 

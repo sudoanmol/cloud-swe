@@ -20,4 +20,6 @@ export const TOOL_NAMES = [
   'thread_read',
   'thread_send',
   'pull_subagent_commits',
+  'mcp_search',
+  'mcp_call',
 ];

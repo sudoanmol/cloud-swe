@@ -21,7 +21,6 @@ import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import { SessionTrace } from '../telemetry.ts';
 import { scriptTool } from '../tools/codemode.ts';
 import { toolsOf } from '../tools/registry.ts';
-import { besideFirecrawl } from '../tools/web/web-tools.ts';
 import { sessionModels } from './pi-models.ts';
 
 /** What a session shares with the rest of the server. */
@@ -71,17 +70,11 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
   const guidance = new Guidance(tools);
   const own = toolsOf(tools, guidance);
-  const withMcp = [...own, ...mcpTools(tools)];
-  const withFirecrawl = besideFirecrawl(withMcp);
-
-  // Read for each request, so a chat that is open gets the tools with the first server that is added.
-  const offered = () => {
-    if (mcp.servers.isEmpty()) return own;
-
-    return mcp.servers.offers('firecrawl_search') ? withFirecrawl : withMcp;
-  };
-
-  const scripts = env.AGENT_SCRIPTS ? [scriptTool({ ...tools, tools: offered, models, trace })] : [];
+  const listed = [...own, ...mcpTools(tools)];
+  const scripts = env.AGENT_SCRIPTS ? [scriptTool({ ...tools, tools: () => listed, models, trace })] : [];
+  // The same for the whole chat, whatever is added or changed meanwhile: a request begins with them, so one byte of
+  // difference would lose the model's cache (server/test/sessions/prompt-cache.test.ts).
+  const all = [...listed, ...scripts];
 
   const runner = new Runner({
     store,
@@ -89,7 +82,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     inputs,
     live,
     models,
-    tools: () => [...offered(), ...scripts],
+    tools: () => all,
     systemPrompt: systemPrompt(id),
     notices: (conversation, context) => {
       const waiting = store.takeNotice();
