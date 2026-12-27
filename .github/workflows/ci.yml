@@ -69,6 +69,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo sandbox-host/test/up.sh "$(sandbox-host/guest/build.sh)"
+      # The other end of the tunnel, as systemd runs it on the server.
+      - run: CGO_ENABLED=0 go build -C sandbox-host/host -o "$RUNNER_TEMP/cswe-host" . && sudo deploy/test.sh "$RUNNER_TEMP/cswe-host"
 
   # One small sandbox on a sandbox server installed right here. GitHub's runners can run VMs, but don't promise it.
   sandbox-vm:

@@ -29,14 +29,15 @@ The app server's client is `server/src/sandboxes/vm.ts`. [`specs/SandboxHost.tla
 
 ## Checks
 
-| Command                                                   | Does                                                                                                                                               |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                      |
-| `sudo sandbox-host/test/up.sh <cswe-exec>`                | Which connections go into a tunnel. On a machine that is thrown away: it changes the firewall. CI runs it                                          |
-| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings, the reboot script and which disk is refused, in a container                                      |
-| `bun run verify`                                          | The model, with the others                                                                                                                         |
-| `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH |
-| `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                  |
+| Command                                                   | Does                                                                                                                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandbox-host/host/test.sh`, `sandbox-host/guest/test.sh` | The unit tests, in containers                                                                                                                                  |
+| `sudo sandbox-host/test/up.sh <cswe-exec>`                | Which connections go into a tunnel. On a machine that is thrown away: it changes the firewall. CI runs it                                                      |
+| `sudo deploy/test.sh <cswe-host>`                         | The tunnels' service under its real systemd unit, whose rules the unit tests don't have. On a machine that is thrown away: it installs the service. CI runs it |
+| `sandbox-host/deploy/test.sh`                             | The firewall's limits, the DNS server's settings, the reboot script and which disk is refused, in a container                                                  |
+| `bun run verify`                                          | The model, with the others                                                                                                                                     |
+| `bun run test --vm [file]`                                | The app server's side against a test server: `server/test/live/vm-*.test.ts`. Without a file also everything else, and `torture.py quick` over SSH             |
+| `sudo python3 torture.py <what>`, on a test server        | Crashes at every step, memory and disk used up, an hour of everything. The crashes need a deploy with `GOFLAGS=-tags=crashpoints`                              |
 
 After a change to sleep, wake or memory, run the crashes and the memory cases, not only the unit tests.
 

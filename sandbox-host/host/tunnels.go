@@ -71,6 +71,11 @@ func runTunnels(folder, socket string) error {
 		return errors.New("the SSH key can't be read")
 	}
 
+	// Without them every address is refused.
+	if _, err := net.InterfaceAddrs(); err != nil {
+		return errors.New("this server's own addresses can't be read")
+	}
+
 	x := &proxy{authority: authority, allowed: public}
 	x.connect = x.dial
 	s := newTunnels(x, key, string(certificate))
