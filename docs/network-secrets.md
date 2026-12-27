@@ -19,7 +19,7 @@ The sandbox never gets your real key. Its environment variable holds a **placeho
 4. **Before each new command,** `syncSandbox` (`server/src/environments/sync.ts`) compares what the sandbox should hold with what it holds. It writes the variables and placeholders to a file the command reads as it starts, and sends the proxy the finished headers. Nothing changed means no call. The file is also written again after each start of the sandbox, which may have gone back to an older one. If it fails, the command still runs, with a warning. What failed may still have arrived, so until a call succeeds the server takes nothing for granted, and sends it again even when the key is as it was before.
 5. **The proxy answers for a host with a rule** with a certificate of its own, sets the header and makes the real request. Other hosts are untouched. The sandbox is set up so that programs that keep their own certificate list trust the proxy's, Docker containers included.
 
-The same sync runs every 2 minutes during a run, so a deleted key stops being sent. A key you change or delete in Settings reaches every sandbox at once. One that sleeps at Boat gets the change as it wakes.
+The same sync runs every 2 minutes during a run, so a deleted key stops being sent. A key you change or delete in Settings reaches every sandbox at once. One that sleeps at Boat gets the change as it wakes. `specs/Variables.tla` checks the order of these steps at Boat.
 
 ## The format
 
