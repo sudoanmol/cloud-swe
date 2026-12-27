@@ -7,7 +7,6 @@ import {
   EventsQuery,
   ListSessionsQuery,
   ListSessionsResponse,
-  OperationParams,
   PageQuery,
   RewindRequest,
   SessionParams,
@@ -132,10 +131,6 @@ export function sessionRoutes(app: Hono, services: Services): void {
     session.rewind(params.conversationId, input),
   );
 
-  route('GET', `${CONVERSATION}/snapshot`, ConversationParams, NOTHING, (session, { params }) =>
-    session.snapshot(params.conversationId),
-  );
-
   route('GET', `${CONVERSATION}/history`, ConversationParams, PageQuery, (session, { params, input }) =>
     session.history(params.conversationId, input),
   );
@@ -143,11 +138,6 @@ export function sessionRoutes(app: Hono, services: Services): void {
   // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
   route('GET', `${CONVERSATION}/events`, ConversationParams, EventsQuery, (session, { params, input, c }) =>
     session.events(params.conversationId, c.req.header('Last-Event-ID') || input.after),
-  );
-
-  // A receipt of any conversation of the session; the receipt names which.
-  route('GET', `${SESSION}/operations/:operationId`, OperationParams, NOTHING, (session, { params }) =>
-    session.receipt(params.operationId),
   );
 
   route(

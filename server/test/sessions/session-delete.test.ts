@@ -35,7 +35,6 @@ function sessionRoutes(id: string): Array<[method: string, path: string, body?: 
   return [
     ['GET', `/v1/sessions/${id}`],
     ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
-    ['GET', `${conversation}/snapshot`],
     ['GET', `${conversation}/events`],
     ['GET', `/v1/sessions/${id}/attachments/${operationId}`],
   ];

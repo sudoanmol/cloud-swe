@@ -313,9 +313,8 @@ export const UpdateSessionRequest = z
 
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
-export const OperationParams = SessionParams.extend({ operationId: OperationId });
 
-// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,snapshot,events,history}.
+// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,events,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
 export const PageQuery = z.strictObject({
@@ -411,7 +410,7 @@ export const RewindReceipt = z.strictObject({
 
 /**
  * A conversation's state for a client that holds none of it: the session, the newest committed entries (older ones
- * through history, from `history.nextCursor`) and the live layer. GET .../snapshot returns it; `snapshot` events carry it.
+ * through history, from `history.nextCursor`) and the live layer. `snapshot` events carry it.
  */
 export const Snapshot = z.strictObject({
   conversationId: ConversationId,

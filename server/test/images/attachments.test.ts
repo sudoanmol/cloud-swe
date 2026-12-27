@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
 
-import { type Entry, HistoryResponse, Snapshot } from '@cloud-swe/protocol';
+import { type Entry, HistoryResponse, type Snapshot } from '@cloud-swe/protocol';
 import { ATTACHMENT_LIMITS } from '@cloud-swe/protocol/attachments';
 import { z } from 'zod';
 
@@ -117,9 +117,8 @@ test('a message with images reaches the model with their bytes, every client see
 
   assert.deepEqual(userOf(streamed.history.entries), blocks);
 
-  const snapshotResponse = await rig.api(rig.conversation(session.id) + '/snapshot');
-  const snapshotText = await snapshotResponse.text();
-  assert.deepEqual(userOf(Snapshot.parse(JSON.parse(snapshotText)).history.entries), blocks);
+  const snapshot = await rig.snapshot(session.id);
+  assert.deepEqual(userOf(snapshot.history.entries), blocks);
 
   const historyResponse = await rig.api(rig.conversation(session.id) + '/history?limit=100');
   const historyText = await historyResponse.text();
@@ -150,9 +149,9 @@ test('a message with images reaches the model with their bytes, every client see
   assert.deepEqual(repeated?.slice(1), [sentImages[2]]);
 
   responses.push(
-    snapshotText,
+    JSON.stringify(snapshot),
     historyText,
-    await (await rig.api(rig.conversation(session.id) + '/snapshot')).text(),
+    JSON.stringify(await rig.snapshot(session.id)),
     await (await rig.api(rig.conversation(session.id) + '/history?limit=100')).text(),
     await (await rig.api(`/v1/sessions/${session.id}`)).text(),
     await (await rig.api('/v1/sessions')).text(),

@@ -285,7 +285,7 @@ test('the images `read` returns become attachments: the model gets their bytes o
     );
 
     assert.equal((await readdir(join(rig.dataDir, 'attachments', session.id))).length, 2);
-    await read(rig.conversation(session.id) + '/snapshot');
+    payloads.push(JSON.stringify(await rig.snapshot(session.id)));
     await read(`/v1/sessions/${session.id}`);
     await read('/v1/sessions');
     payloads.push(JSON.stringify(stream.received.map(({ event }) => event)));

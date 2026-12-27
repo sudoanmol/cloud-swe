@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { ListSessionsResponse, OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
+import { ListSessionsResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
@@ -11,6 +11,7 @@ import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/prot
 import { registerRepo } from '../../src/git/repos.ts';
 import { deleteWorkspace, openSandbox, renewWorkspace } from '../../src/sandboxes/index.ts';
 import { installationId } from '../../src/sandboxes/store.ts';
+import { readSnapshot } from '../support/event-stream.ts';
 import { allowSecret, createSession, getSession, gitServer, settled } from '../support/git-env.ts';
 import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -155,7 +156,7 @@ test(
 
     // The long command runs, and has started its background process.
     await waitFor(
-      async () => Snapshot.parse(await it.read('conversations/1/snapshot')),
+      async () => readSnapshot(await api(`/v1/sessions/${it.session.id}/conversations/1/events`)),
       ({ live: state }) =>
         state.tools.some(({ toolCallId, outcome }) => toolCallId === 'long' && outcome.kind === 'running'),
       60_000,

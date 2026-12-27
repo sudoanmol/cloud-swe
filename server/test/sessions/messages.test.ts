@@ -49,7 +49,6 @@ test('durable HTTP message admission, retries, run state and sanitized provider 
 
   try {
     const session = await rig.create();
-    const path = `/v1/sessions/${session.id}`;
     const getSession = () => rig.session(session.id);
     const submit = (body: Parameters<Rig['submit']>[1] & { token?: string }) => rig.submit(session.id, body);
     const input = { operationId: crypto.randomUUID(), text: 'Say hello' };
@@ -71,16 +70,10 @@ test('durable HTTP message admission, retries, run state and sanitized provider 
     assert.deepEqual(receipts, [receipt, receipt, receipt]);
     const active = await getSession();
     assert.deepEqual(active.run, { kind: 'running', runId: receipt.runId });
-    assert.deepEqual(
-      OperationReceipt.parse(await (await rig.api(path + `/operations/${input.operationId}`)).json()),
-      receipt,
-    );
     const changed = await submit({ ...input, text: 'different intent' });
     assert.deepEqual(await refusal(changed), { status: 409, code: 'operation_conflict' });
     const busy = await submit({ ...input, operationId: crypto.randomUUID() });
     assert.deepEqual(await refusal(busy), { status: 409, code: 'session_busy' });
-    assert.equal((await rig.api(path + `/operations/${crypto.randomUUID()}`)).status, 404);
-    assert.equal((await rig.api(path + '/operations/not-an-id')).status, 400);
 
     (await waitFor(async () => release))();
     const completed = await rig.settled(session.id);
@@ -131,11 +124,6 @@ test('durable HTTP message admission, retries, run state and sanitized provider 
       await rig.boxState(session.workspace.id),
       'stopped',
       'a message refused for its model never wakes the sandbox',
-    );
-    assert.equal(
-      (await rig.api(path + `/operations/${noKey.operationId}`)).status,
-      404,
-      'missing auth reserves no admission',
     );
     assert.equal(rig.bodies.length, 1);
 

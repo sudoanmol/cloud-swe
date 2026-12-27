@@ -1,6 +1,6 @@
 import Foundation
 
-/// A conversation for a client that holds none of it: `GET …/snapshot`, and the `snapshot` event.
+/// A conversation for a client that holds none of it, from the `snapshot` event.
 nonisolated struct Snapshot: Hashable, Sendable, Decodable {
     let conversationId: ConversationID
     let session: Session

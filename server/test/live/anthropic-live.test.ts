@@ -267,7 +267,7 @@ test(
 
     const responses = [
       JSON.stringify(failed),
-      await (await rig.api(rig.conversation(session.id) + '/snapshot')).text(),
+      JSON.stringify(await rig.snapshot(session.id)),
       await (await rig.api(rig.conversation(session.id) + '/history?limit=100')).text(),
       stored,
     ];

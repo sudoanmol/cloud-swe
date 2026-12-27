@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CancelRunResponse } from '@cloud-swe/protocol';
-
 import { hold, type Intercept, lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, streamedAnswer } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -27,7 +25,6 @@ async function running(command: string, intercept: Intercept) {
     id,
     runId,
     cancel: () => rig.cancel(id, runId, operationId),
-    receipt: () => rig.api(`/v1/sessions/${id}/operations/${operationId}`),
   };
 }
 
@@ -69,7 +66,7 @@ test('a cancelled run shows as cancelling until it has ended, needs no model key
 test('until a command is known to have stopped, its cancel stays unconfirmed and new messages are held back', async () => {
   let unreachable = true;
 
-  const { rig, id, cancel, receipt } = await running('printf started; sleep 30', ({ path, body }) =>
+  const { rig, id, cancel } = await running('printf started; sleep 30', ({ path, body }) =>
     unreachable && path.endsWith('/file') && body.includes('.cancel') ? new Response('no', { status: 503 }) : undefined,
   );
 
@@ -77,19 +74,13 @@ test('until a command is known to have stopped, its cancel stays unconfirmed and
   const dispatched = await waitFor(() => rig.dispatches()[0]);
   const progress = () => commandProgress(commandIdentity(dispatched.body));
   await waitFor(progress);
-
-  for (const ask of [cancel, receipt]) {
-    const response = await ask();
-    assert.deepEqual(await refusal(response), { status: 503, code: 'cancel_unconfirmed' });
-  }
-
+  assert.deepEqual(await refusal(await cancel()), { status: 503, code: 'cancel_unconfirmed' });
   assert.equal((await rig.session(id)).run.kind, 'uncertain');
   const early = await rig.send(id, 'Too early');
   assert.deepEqual(await refusal(early), { status: 409, code: 'session_settling' });
 
   unreachable = false;
-  assert.equal((await cancel()).status, 202, 'the same cancel is sent again');
-  assert.equal(CancelRunResponse.parse(await (await receipt()).json()).action, 'cancel_run');
+  assert.equal((await rig.cancelled(await cancel())).action, 'cancel_run', 'the same cancel is sent again');
   const ended = await progress();
   assert.equal(ended?.kind === 'exited' && ended.termination, 'cancelled');
   await rig.run(id, 'Now it is taken');

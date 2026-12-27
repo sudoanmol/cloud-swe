@@ -39,7 +39,7 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 
 ## What a client does with the stream
 
-The same rules the server tests apply in `server/test/support/event-stream.ts`, where applying every event to the first snapshot must give exactly what `GET .../snapshot` returns.
+The same rules the server tests apply in `server/test/support/event-stream.ts`, where applying every event to the first snapshot must give exactly the snapshot that a new connection gets.
 
 1. Keep the session, the conversation's committed entries in order, `history.nextCursor`, the live layer, and `lastId`: the last SSE `id:` received (empty means none).
 2. After applying an event that has an `id:` line (`snapshot` and `entries`), set `lastId` to it. An event without one leaves it unchanged.

@@ -9,13 +9,12 @@ import {
   OperationReceipt,
   RewindReceipt,
   Session,
-  Snapshot,
 } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
-import { sessionEvents } from './event-stream.ts';
+import { readSnapshot, sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { providerOf } from './providers.ts';
@@ -288,7 +287,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
     settled: (id: string) => waitFor(() => session(id), runEnded),
     snapshot: async (id: string, conversationId?: string) =>
-      Snapshot.parse(await (await api(conversation(id, conversationId) + '/snapshot')).json()),
+      readSnapshot(await api(conversation(id, conversationId) + '/events')),
     history: async (id: string, conversationId?: string) =>
       HistoryResponse.parse(await (await api(conversation(id, conversationId) + '/history?limit=100')).json()),
     /** Goes back in a conversation (the first unless another is named): `before` and every entry after it are cut. */

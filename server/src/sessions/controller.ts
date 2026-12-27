@@ -44,7 +44,7 @@ import { admitCancellation, dismissWork, executeCancellation } from './cancellat
 import { setUpSession } from './create.ts';
 import { events } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
-import { admitMessage, messageReceipt, repeatedMessage } from './messages.ts';
+import { admitMessage, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
 import { saveActivity, sessionProjection } from './projection.ts';
 import { rewind } from './rewind.ts';
@@ -335,12 +335,6 @@ export class SessionController {
       conversationState(host, sessionProjection(host, workspace), conversation, window.read());
   }
 
-  snapshot(conversationId: string): Promise<Result<Snapshot>> {
-    return this.useConversation(conversationId, async (conversation) =>
-      success(this.reader(conversation)(await this.workspaceState()).snapshot()),
-    );
-  }
-
   /** The conversation's event stream, resumed after the entry `after` names when it can be. */
   events(conversationId: string, after?: string): Promise<Result<Response>> {
     return this.useConversation(conversationId, (conversation) => {
@@ -479,10 +473,6 @@ export class SessionController {
 
   sandboxRead(read: SandboxRead) {
     return this.use(() => sandboxRead(this.host, read));
-  }
-
-  receipt(operationId: string) {
-    return this.use(() => messageReceipt(this.host, operationId));
   }
 
   /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */

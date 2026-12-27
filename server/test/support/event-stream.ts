@@ -51,6 +51,24 @@ export const sameState = (held: Snapshot | undefined, server: Snapshot) =>
     { ...server, history: { ...server.history, nextCursor: null } },
   );
 
+/** The conversation as it is now: what a new connection to its events begins with. */
+export async function readSnapshot(events: Response): Promise<Snapshot> {
+  assert.equal(events.status, 200, events.ok ? '' : await events.clone().text());
+  assert.ok(events.body);
+  let text = '';
+
+  // Leaving the loop closes the connection.
+  for await (const chunk of events.body.pipeThrough(new TextDecoderStream())) {
+    text += chunk;
+    if (text.includes('\n\n')) break;
+  }
+
+  const event = SessionEvent.parse(JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? ''));
+  assert.ok(event.kind === 'snapshot', `the first event is ${event.kind}`);
+
+  return event.snapshot;
+}
+
 /** Reads a conversation's events for up to `timeoutMs`. A resumed client passes what it held from its last connection. */
 export async function sessionEvents(
   url: URL,

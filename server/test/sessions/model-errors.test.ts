@@ -115,6 +115,6 @@ test('real generations retry, fail and report their code without saving provider
   assert.equal(stored.includes(rawDetail), false);
   assert.equal(stored.includes(secret), false);
 
-  const everything = await (await rig.api(`${rig.conversation(session.id)}/snapshot`)).text();
+  const everything = JSON.stringify(await rig.snapshot(session.id));
   assert.equal(everything.includes(rawDetail), false);
 });

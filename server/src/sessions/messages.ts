@@ -1,5 +1,4 @@
 import {
-  CancelRunResponse,
   OperationReceipt,
   PENDING_INPUTS_LIMIT,
   RunId,
@@ -111,18 +110,4 @@ export function admitMessage(
 
     return success({ receipt: receiptOf(host, input), replay: false });
   });
-}
-
-/** The receipt of a message or cancellation in any conversation of the session. */
-export function messageReceipt(host: Host, id: string): Result<OperationReceipt | CancelRunResponse> {
-  const input = host.inputs.find(id);
-
-  if (input) return success(receiptOf(host, input));
-  const cancellation = host.store.cancellation(id);
-
-  if (!cancellation) return failure('operation_not_found');
-
-  return cancellation.state === 'accepted'
-    ? success(CancelRunResponse.parse(cancellation.receipt))
-    : failure('cancel_unconfirmed');
 }

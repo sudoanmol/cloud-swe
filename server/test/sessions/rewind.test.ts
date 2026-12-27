@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { type Entry, HistoryResponse, OperationReceipt } from '@cloud-swe/protocol';
+import { type Entry, HistoryResponse } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
@@ -128,7 +128,7 @@ test('a rewind cuts the conversation, and the model continues from just above th
       const path = rig.conversation(session.id, unknown);
 
       for (const response of [
-        await rig.api(path + '/snapshot'),
+        await rig.api(path + '/events'),
         await rig.send(session.id, 'hello', undefined, undefined, unknown),
         await rig.rewindResponse(session.id, cutAt, undefined, unknown),
       ]) {
@@ -146,8 +146,7 @@ test('a rewind cuts the conversation, and the model continues from just above th
     const foreignReplay = await rig.send(session.id, 'KEEP-ONE', keep.operationId, undefined, fork);
     assert.deepEqual(await refusal(foreignReplay), { status: 409, code: 'operation_conflict' });
 
-    const receiptCheck = await rig.api(`/v1/sessions/${session.id}/operations/${keep.operationId}`);
-    assert.equal(OperationReceipt.parse(await receiptCheck.json()).conversationId, rig.firstConversation(session.id));
+    assert.equal(keep.conversationId, rig.firstConversation(session.id));
 
     // A cursor is scoped to its conversation.
     const activePath = rig.conversation(session.id, fork);
