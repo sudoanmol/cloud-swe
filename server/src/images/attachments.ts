@@ -240,6 +240,13 @@ export class Attachments {
     return { note: 'This image is no longer available.' };
   }
 
+  /** How many characters `modelImage` gives for an attachment, without reading its file. */
+  modelLength(id: string): number {
+    const saved = this.get(id);
+
+    return saved?.model && !saved.withheld ? Math.ceil(saved.model.bytes / 3) * 4 : 0;
+  }
+
   /** Deletes every file of the session. Its rows go with the session's own. */
   async removeAll(): Promise<void> {
     await rm(this.folder, { recursive: true, force: true });

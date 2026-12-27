@@ -35,8 +35,7 @@ nonisolated struct ToolDetailSample {
 }
 
 /// One step of each kind, shaped like what the server sends: the `read`/`edit`/`write` arguments and details, the web
-/// tools' structured output, code mode's `code` and nested calls, and the Git and environment tools' arguments and
-/// replies.
+/// tools' structured output, and the Git and environment tools' arguments and replies.
 nonisolated enum ToolDetailSamples {
     static let proxyPath = "server/src/git/proxy.ts"
     static let databaseURL = "postgres://app:hunter2@db.internal:5432/app"
@@ -112,17 +111,10 @@ nonisolated enum ToolDetailSamples {
             outcome: .succeeded(output: fetchText)),
         seconds: 2.4)
 
-    static let script = ToolDetailSample(
+    static let runningFetch = ToolDetailSample(
         tool: Sample.toolActivity(
-            "execute", arguments: ["code": .string(code)],
-            outcome: .succeeded(output: #"{ "lines": [214, 61], "passed": true }"#),
-            nestedCalls: scriptCalls + [test(.succeeded, durationMs: 2_840)]),
-        seconds: 3.1)
-
-    static let runningScript = ToolDetailSample(
-        tool: Sample.toolActivity(
-            "execute", arguments: ["code": .string(code)], outcome: .running(output: nil), callID: "toolu_script",
-            nestedCalls: scriptCalls + [test(.running)]),
+            "web_fetch", arguments: ["urls": .array([.string(rateLimitsURL)])], outcome: .running(output: nil),
+            callID: "toolu_fetch"),
         seconds: 4, isLive: true)
 
     static let git = ToolDetailSample(
@@ -285,33 +277,11 @@ nonisolated enum ToolDetailSamples {
         present, you should not retry your request until after that many seconds has elapsed.
         """
 
-    private static let code = """
-        const files = ['server/src/git/proxy.ts', 'server/src/retry.ts'];
-        const texts = await Promise.all(files.map((path) => tools.read({ path })));
-        const test = await tools.bash({ command: 'pnpm --filter server test proxy' });
-        return { lines: texts.map((t) => t.split('\\n').length), passed: test.exitCode === 0 };
-        """
-
     private static let cloneOutput = """
         Cloned https://github.com/sudoanmol/bubbles into bubbles.
         Cloning into 'bubbles'...
         Resolving deltas: 100% (412/412), done.
         """
-
-    private static let scriptCalls = [
-        NestedCallSummary(
-            localId: 1, name: "read", argumentsPreview: #"{"path":"server/src/git/proxy.ts"}"#,
-            status: Open(.succeeded), durationMs: 42, error: nil),
-        NestedCallSummary(
-            localId: 2, name: "read", argumentsPreview: #"{"path":"server/src/retry.ts"}"#,
-            status: Open(.succeeded), durationMs: 38, error: nil),
-    ]
-
-    private static func test(_ status: NestedCallSummary.Status, durationMs: Double? = nil) -> NestedCallSummary {
-        NestedCallSummary(
-            localId: 3, name: "bash", argumentsPreview: #"{"command":"pnpm --filter server test proxy"}"#,
-            status: Open(status), durationMs: durationMs, error: nil)
-    }
 
     /// A small scoreboard screenshot for the images state, drawn with the design system's colours.
     @MainActor private static func screenshot(_ scheme: ColorScheme) -> Data? {

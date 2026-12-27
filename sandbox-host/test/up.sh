@@ -24,27 +24,27 @@ tunnel 61101
 tunnel 61102
 up() { printf '{"port":%s,"hosts":[%s]}\n' "$1" "$2" | cswe-exec up >/dev/null; }
 # Nobody has this address, so an answer means that the connection was turned.
-in_slice() { systemd-run --quiet --pipe --wait --collect --slice="$1" timeout 8 curl -sk --connect-timeout 5 "${@:2}" || true; }
+in_slice() { systemd-run --quiet --pipe --wait --collect --slice="$1" timeout 8 curl -sSk --connect-timeout 5 "${@:2}" || true; }
 key=(--resolve 'key.test:443:192.0.2.1' https://key.test/name)
 agents=user-test.slice
 
-check 'nothing is turned before' '' "$(in_slice "$agents" "${key[@]}")"
+check 'nothing is turned before' '' "$(in_slice "$agents" "${key[@]}" 2>/dev/null)"
 [[ ! -e /run/cswe/exec ]] || check 'the helper before' none there
 
 began=$(date +%s%N)
 up 61101 '"key.test"'
 echo "up took $((($(date +%s%N) - began) / 1000000)) ms"
 check 'the agent reaches a host with a key' 'tunnel 61101' "$(in_slice "$agents" "${key[@]}")"
-check 'a service of the system does not' '' "$(in_slice system.slice "${key[@]}")"
-check 'the agent reaches others as before' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -s -o /dev/null -w '%{http_code}' https://github.com/)"
+check 'a service of the system does not' '' "$(in_slice system.slice "${key[@]}" 2>/dev/null)"
+check 'the agent reaches others as before' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -sS -o /dev/null -w '%{http_code}' https://github.com/)"
 # Without a route, the kernel refuses the connection before the firewall sees it.
 if ip -6 route get 2001:db8::1 >/dev/null 2>&1; then
-  check 'others by an IPv6 address where nobody is' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -s -o /dev/null -w '%{http_code}' --resolve 'github.com:443:[2001:db8::1]' https://github.com/)"
+  check 'others by an IPv6 address where nobody is' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -sS -o /dev/null -w '%{http_code}' --resolve 'github.com:443:[2001:db8::1]' https://github.com/)"
 fi
 if command -v docker >/dev/null; then
   image=curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
   check 'so does a container' 'tunnel 61101' \
-    "$(docker run --rm --add-host key.test:192.0.2.1 "$image" -sk --connect-timeout 5 https://key.test/name || true)"
+    "$(docker run --rm --add-host key.test:192.0.2.1 "$image" -sSk --connect-timeout 5 https://key.test/name || true)"
 fi
 
 call() {
@@ -58,7 +58,7 @@ PY
 }
 check "a command's place" '0::/user.slice/cswe user 0' "$(call 'echo $(cat /proc/self/cgroup) $(id -un) $(cat /proc/self/oom_score_adj)')"
 check 'open files' 1048576 "$(call 'ulimit -n')"
-check 'a command reaches a host with a key' 'tunnel 61101' "$(call "curl -sk --resolve key.test:443:192.0.2.1 https://key.test/name")"
+check 'a command reaches a host with a key' 'tunnel 61101' "$(call "curl -sSk --resolve key.test:443:192.0.2.1 https://key.test/name 2>&1")"
 check 'the sockets' 'root:root 600 root:user 660' "$(stat -c '%U:%G %a' /run/cswe/control /run/cswe/exec | xargs)"
 if [[ -e /sys/fs/cgroup/user.slice/memory.swap.max ]]; then
   check 'swap for the agent' max "$(cat /sys/fs/cgroup/user.slice/memory.swap.max)"

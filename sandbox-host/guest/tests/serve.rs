@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener};
+use std::net::Shutdown;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -447,44 +447,6 @@ fn exec_kills_everything_at_its_timeout() {
 }
 
 #[test]
-fn a_port_passes_bytes_and_half_closes() {
-    let helper = Helper::start();
-
-    for address in ["127.0.0.1:0", "[::1]:0"] {
-        let Ok(listener) = TcpListener::bind(address) else {
-            assert!(address.starts_with('['), "no {address}");
-            continue;
-        };
-        let port = listener.local_addr().unwrap().port();
-        // Answers only once the caller has finished sending.
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut body = Vec::new();
-            stream.read_to_end(&mut body).unwrap();
-            body.reverse();
-            stream.write_all(&body).unwrap();
-        });
-
-        let body: Vec<u8> = (0..500_000_u32).map(|n| (n % 251) as u8).collect();
-        let mut stream = helper.connect(&json!({ "op": "port", "port": port }));
-        stream.get_mut().write_all(&body).unwrap();
-        stream.get_mut().shutdown(Shutdown::Write).unwrap();
-        assert_eq!(read_line(&mut stream), json!({ "ok": true }));
-        let mut echo = Vec::new();
-        stream.read_to_end(&mut echo).unwrap();
-        echo.reverse();
-        assert!(echo == body);
-        server.join().unwrap();
-
-        // Nobody listens there any more. Not at once: a program that another test is just starting holds a copy of the
-        // listener until its exec.
-        wait_for("refusal", || {
-            helper.call(json!({ "op": "port", "port": port }))["error"] == "not_found"
-        });
-    }
-}
-
-#[test]
 fn a_bad_request_gets_an_answer_and_harms_nobody() {
     let helper = Helper::start();
     let send = |line: &[u8]| {
@@ -497,7 +459,6 @@ fn a_bad_request_gets_an_answer_and_harms_nobody() {
         "nonsense\n",
         "{\"op\":\"fly\"}\n",
         "{\"op\":\"read\",\"path\":\"/etc/passwd\"}\n",
-        "{\"op\":\"port\",\"port\":65536}\n",
         "{\"op\":\"clock\",\"ns\":\"-1\"}\n",
     ] {
         assert_eq!(error_of(&send(line.as_bytes())), "invalid", "{line}");

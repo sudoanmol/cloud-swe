@@ -14,7 +14,7 @@ nonisolated extension SampleState {
         // A running chat where every field is at its longest, with a transcript to match.
         let long = Sample.session(
             title: Worst.unbrokenTitle, run: .running("run-worst"), repos: [Sample.repo(url: Worst.repoURL)],
-            secretRequests: [Worst.secretRequest], todos: Worst.todos, backgroundCommands: Worst.backgroundCommands,
+            secretRequests: [Worst.secretRequest], backgroundCommands: Worst.backgroundCommands,
             usage: Sample.usage(totalTokens: 1_234_567_890, cost: 12_345.67), updatedAt: Sample.ago(minutes: 1))
         state.add(long, preview: Worst.paragraph, entries: Worst.entries)
         state.live[ConversationRef(session: long.id, conversation: long.activeConversationId)] = Sample.live(
@@ -143,13 +143,6 @@ private nonisolated enum Worst {
                         ("王秀英", "نور الهدى عبد الرحمن"),
                     ], multiSelect: true)
             ])
-    }
-
-    static var todos: [Todo] {
-        [
-            Sample.todo(1, "Move \(unbrokenTitle) behind the coordinator and delete the old path", status: .inProgress),
-            Sample.todo(2, "x", status: .pending),
-        ] + (3...24).map { Sample.todo($0, "Migrate preference screen \($0)", status: .pending) }
     }
 
     static var backgroundCommands: [BackgroundCommand] {

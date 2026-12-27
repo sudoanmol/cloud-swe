@@ -6,7 +6,7 @@ import { MessageAttachments } from './attachments.ts';
 import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
 import { InitialRepo, Repo } from './git.ts';
-import { Question, Todo, TODO_LIMITS } from './interaction.ts';
+import { Question } from './interaction.ts';
 import { ModelChoice, ThinkingEffort } from './models.ts';
 import {
   ConversationId,
@@ -241,7 +241,7 @@ export const SessionUsage = z.strictObject({
 
 export type SessionUsage = z.infer<typeof SessionUsage>;
 
-// `run`, `compaction`, `compactionFailure`, `pending` and `todos` describe the active conversation.
+// `run`, `compaction`, `compactionFailure` and `pending` describe the active conversation.
 export const Session = z.strictObject({
   id: SessionId,
   // Null until the first user message, then its first line until a model's title or a rename (which wins) replaces it.
@@ -283,7 +283,6 @@ export const Session = z.strictObject({
   // Open requests for network secrets plus the most recent decided ones. Never a value.
   secretRequests: z.array(SecretRequest).max(FOLLOW_UP_LIMIT),
   // The agent's task list, as of the conversation's current point.
-  todos: z.array(Todo).max(TODO_LIMITS.tasks),
   // The agent's running background commands plus the most recent ended ones, newest first. A command that a tool call
   // handed over counts towards no limit.
   backgroundCommands: z.array(BackgroundCommand),
@@ -314,9 +313,8 @@ export const UpdateSessionRequest = z
 
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
-export const OperationParams = SessionParams.extend({ operationId: OperationId });
 
-// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,snapshot,events,history}.
+// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,compact,rewind,events,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
 export const PageQuery = z.strictObject({
@@ -412,7 +410,7 @@ export const RewindReceipt = z.strictObject({
 
 /**
  * A conversation's state for a client that holds none of it: the session, the newest committed entries (older ones
- * through history, from `history.nextCursor`) and the live layer. GET .../snapshot returns it; `snapshot` events carry it.
+ * through history, from `history.nextCursor`) and the live layer. `snapshot` events carry it.
  */
 export const Snapshot = z.strictObject({
   conversationId: ConversationId,

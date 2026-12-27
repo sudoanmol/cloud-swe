@@ -7,7 +7,7 @@ import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environ
 import { readWorkspace } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { isSubagents, toolResults } from '../support/provider-request.ts';
+import { isSubagents, newReport, toolResults } from '../support/provider-request.ts';
 import { call, model, refusal, runEnded, waitFor } from '../support/rig.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 import { vmDouble } from '../support/vm-double.ts';
@@ -412,6 +412,14 @@ test('a sandbox that still starts when its create is answered is waited for', as
 const HELLO = 'https://github.com/octo/hello';
 const delegate = (title: string) => call('delegate_task', { title, task: 'Work', isolation: 'sandbox', wait: true });
 
+/** Has a subagent end another task, and returns its report as the parent's agent reads it. */
+async function reportOf(rig: Rig, id: string, child: string) {
+  const { length } = rig.bodies;
+  await rig.run(id, 'Go', call('thread_send', { session: child, message: 'Report again' }));
+
+  return (await waitFor(() => rig.bodies.slice(length).map(newReport).find(Boolean))) ?? '';
+}
+
 /** The newest subagent with this title. */
 const titled = async (rig: Rig, title: string) => {
   const found = (await rig.list()).sessions.find((one) => one.title === title);
@@ -504,17 +512,10 @@ test("a subagent on our own server gets a copy at its parent's last commit, whos
     'no merge goes on',
   );
 
-  const pull = async () => {
-    await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
-    assert.equal(rig.lastResult()?.isError, false, rig.lastOutput());
-
-    return rig.lastOutput();
-  };
-
   // Not even the branch that is checked out counts as its work.
-  assert.match(await pull(), /has committed nothing new/);
+  assert.match(rig.lastOutput(), /It committed nothing new/);
   await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> deleted && git commit -qam fixed'));
-  const first = await pull();
+  const first = await reportOf(rig, id, child.id);
   assert.match(first, / fixed\n/);
   assert.doesNotMatch(first, /other branches/);
   await waitFor(() => vm.boxes.get(copy)?.state === 'stopped', Boolean);
@@ -543,8 +544,7 @@ test('a subagent starts also when nobody can say what it lacks, and a changed su
   assert.doesNotMatch(rig.lastOutput(), /worktree/);
   const child = await titled(rig, 'Fix it');
   await rig.run(child.id, 'Go', rig.bash('cd hello && git commit -q --allow-empty -m fixed'));
-  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
-  assert.match(rig.lastOutput(), / fixed$/m);
+  assert.match(await reportOf(rig, id, child.id), / fixed$/m);
 
   // Its files are in the copy, so they aren't missing there.
   rig.setIntercept(vm.intercept);
@@ -612,8 +612,45 @@ test('a copy is found again when the server died before its chat was written', a
   assert.deepEqual([...vm.boxes.keys()].sort(), [sandbox, child.workspace.id].sort());
 
   await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
-  await rig.run(id, 'Go', call('pull_subagent_commits', { session: child.id }));
-  assert.match(rig.lastOutput(), / fixed\n 1 file changed/);
+  assert.match(await reportOf(rig, id, child.id), / fixed\n 1 file changed/);
+});
+
+test('a server that dies while commits are on their way brings them, and the report, once', async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox, shell } = await midMerge(rig);
+  await rig.run(id, 'Go', delegate('Fix it'));
+  const child = await titled(rig, 'Fix it');
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
+  let isLoaded = false;
+
+  rig.setIntercept(async (request, forward) => {
+    if (!request.body.includes('git fetch -q --no-tags --no-write-fetch-head')) return vm.intercept(request);
+    await ((await vm.intercept(request)) ?? forward());
+    isLoaded = true;
+
+    // The commits are there, and the server never hears of it.
+    return new Promise(() => {});
+  });
+  const { length } = rig.bodies;
+  await rig.accepted(
+    await rig.send(id, 'Go', undefined, call('thread_send', { session: child.id, message: 'Report again' })),
+  );
+  await waitFor(() => isLoaded, Boolean);
+  assert.equal((await rig.session(id)).run.kind, 'waiting');
+  assert.equal((await rig.archiveRefusal(id)).code, 'session_not_idle');
+  assert.deepEqual(rig.bodies.slice(length).map(newReport).filter(Boolean), []);
+
+  await rig.restart(async () => rig.setIntercept(vm.intercept));
+  await waitFor(() => rig.bodies.slice(length).map(newReport).find(Boolean));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  const reports = rig.bodies.slice(length).map(newReport).filter(Boolean);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0] ?? '', / fixed\n 1 file changed/);
+  assert.equal(
+    await shell(sandbox, 'git branch --list "subagent/*" | wc -l && ls ../.cloud-swe | grep -c bundle || true'),
+    '1\n0',
+  );
 });
 
 test("a subagent's sandbox sleeps once its work was taken, never while it works, and wakes in the middle of it", async () => {
@@ -630,24 +667,36 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   await rig.run(id, 'Go', delegate('Fix it'));
   await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
   const child = await titled(rig, 'Fix it');
-  const pull = call('pull_subagent_commits', { session: child.id });
+  const isRunning = () => vm.boxes.get(child.workspace.id)?.state === 'running';
+  await waitFor(() => !isRunning(), Boolean);
 
+  // The person has it do something while its report is on its way.
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
   await rig.accepted(await rig.send(child.id, 'Go', undefined, rig.bash('sleep 2; echo slept')));
   await waitFor(() => vm.commands.some((command) => command.includes('sleep 2')), Boolean);
-  await rig.run(id, 'Go', pull);
-  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running');
-  assert.equal((await rig.settled(child.id)).run.kind, 'completed');
+  assert.match(await reportOf(rig, id, child.id), / fixed\n/);
+  assert.match(JSON.stringify(rig.bodies), /slept/);
 
   vm.sleepMs = 1000;
-  await rig.run(id, 'Go', pull);
-  assert.equal(vm.boxes.get(child.workspace.id)?.state, 'running', 'it still falls asleep');
-  await waitFor(() => vm.boxes.get(child.workspace.id)?.state !== 'running', Boolean);
-  vm.room = 1;
-  await rig.run(id, 'Go', pull);
-  assert.match(rig.lastOutput(), /no memory left/);
-  vm.room = Infinity;
+  await reportOf(rig, id, child.id);
+  assert.ok(isRunning(), 'it still falls asleep');
+  await waitFor(() => !isRunning(), Boolean);
   await rig.run(child.id, 'Go', rig.bash('echo awake'));
   assert.equal(rig.lastOutput(), 'awake\n');
+});
+
+test("a report comes and says why when its commits can't, because the parent's sandbox can't be woken", async () => {
+  await using server = await ownServer();
+  const { rig, vm } = server;
+  const { id, sandbox } = await midMerge(rig);
+  await rig.run(id, 'Go', delegate('Fix it'));
+  const child = await titled(rig, 'Fix it');
+  await rig.run(child.id, 'Go', rig.bash('cd hello && echo fixed >> changed && git commit -qam fixed'));
+  vm.sleep(sandbox);
+  vm.room = 1;
+  assert.match(await reportOf(rig, id, child.id), /did not come to your clone\. [^]*They are still in its sandbox/);
+  vm.room = Infinity;
+  assert.match(await reportOf(rig, id, child.id), / fixed\n 1 file changed/);
 });
 
 test('a sandbox of its own needs a base repository', async () => {

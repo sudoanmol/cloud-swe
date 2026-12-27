@@ -3,6 +3,7 @@ import { branchSuffix } from '../git/repos.ts';
 import type { Entry, Notice } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import { isSubagent } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import environmentNotes from './environment.md' with { type: 'text' };
 import system from './system.md' with { type: 'text' };
 import title from './title.md' with { type: 'text' };
@@ -27,7 +28,7 @@ function environmentSection(store: SessionStore): string | undefined {
 
   const howToSet = isSubagent(store)
     ? 'only the agent that gave you your task can set or remove one.'
-    : 'set or remove a normal variable with `set_environment_variable`, which applies to commands started after it.';
+    : `set or remove a normal variable with ${through('set_environment_variable', { name: '…', value: '…' })}, which applies to commands started after it.`;
 
   const lines = [
     `This session uses the environment \`${name}\`. Its values are env vars in commands you start; ${howToSet}`,

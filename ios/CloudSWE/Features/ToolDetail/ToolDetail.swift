@@ -42,7 +42,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
     struct Section: Hashable, Sendable {
         enum Body: Hashable, Sendable {
             case code(String), prose(String), markdown(String), nothing(String)
-            case matches([Match]), links([Link]), fields([Field]), calls([NestedCallSummary])
+            case matches([Match]), links([Link]), fields([Field])
         }
 
         let label: String
@@ -154,7 +154,7 @@ nonisolated struct ToolDetail: Hashable, Sendable {
         note = Self.note(tool.outcome, output: output, isDrawn: true)
 
         switch tool.name {
-        case "bash", "bash_background", "bash_output", "bash_stop":
+        case "bash", "bash_output", "bash_stop":
             let command = tool.argument("command") ?? tool.argument("id").map { "\(tool.name) \($0)" } ?? tool.name
             title = "Command"
             headline = Headline(text: command, style: .shell)
@@ -224,17 +224,6 @@ nonisolated struct ToolDetail: Hashable, Sendable {
             }
             sections.append(Section("Text", output.map(Section.Body.prose) ?? .nothing("No output")))
             copyText = output ?? urls.map(\.absoluteString).joined(separator: "\n")
-
-        case "execute":
-            let code = tool.argument("code")
-            title = "Script"
-            if let code { sections.append(Section("Script", .code(code))) }
-            if !tool.nestedCalls.isEmpty {
-                tag = Self.count(tool.nestedCalls.count, "call")
-                sections.append(Section("Calls", .calls(tool.nestedCalls)))
-            }
-            sections.append(Section("Result", code: output, else: isRunning ? "Not finished" : "No output"))
-            copyText = code ?? output ?? ""
 
         case "delegate_task":
             let answer = output.map(AgentNote.report)

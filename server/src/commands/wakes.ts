@@ -6,6 +6,7 @@ import { Inputs } from '../harness/inputs.ts';
 import { keepLines } from '../harness/output.ts';
 import type { Said } from '../harness/said.ts';
 import { awaitWake, timesTold, unwake, wake } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { cutText } from '../lib/text.ts';
 import {
@@ -69,7 +70,7 @@ function wakeWords({ env, store }: Host, row: Row, view: BackgroundCommand): Omi
     before: `${start}\n\n${text ? 'The end of its output:\n' : 'It has written nothing.'}`,
     text,
     ...(isOpenRow(row) && {
-      after: `\n\n${again}. If it looks stuck, find out why, or stop it with bash_stop.`,
+      after: `\n\n${again}. If it looks stuck, find out why, or stop it: ${through('bash_stop', { id: row.id })}.`,
     }),
   };
 }

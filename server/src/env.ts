@@ -100,10 +100,6 @@ const Env = z.object({
   SSE_HEARTBEAT_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
-  // Whether the agent may write scripts that call its tools (tools/codemode.ts).
-  AGENT_SCRIPTS: z.stringbool().default(false),
-  // How long a script of the agent's may compute in all (tools/script-sandbox.ts); waiting on its tools doesn't count.
-  SCRIPT_COMPUTE_MS: positive(30_000),
   // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, and
   // the headers, which hold the service's key: `name=value,name=value`, percent-encoded.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),

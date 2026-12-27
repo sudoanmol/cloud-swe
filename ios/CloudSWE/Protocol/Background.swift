@@ -2,7 +2,7 @@ import Foundation
 
 typealias BackgroundCommandID = Identifier<BackgroundCommand>
 
-/// A command that runs without a tool call: started with `bash_background`, or still going when its `bash` call returned.
+/// A command that runs without a tool call: started with `bash` in the background, or still going when its `bash` call returned.
 /// Unless the agent is to be woken for it, the server learns of a change only when something reads the sandbox, so
 /// `checkedAt` says how old the state is; a sleeping sandbox keeps its commands `running`.
 nonisolated struct BackgroundCommand: Hashable, Sendable, Decodable, Identifiable {

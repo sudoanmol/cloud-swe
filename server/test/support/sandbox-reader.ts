@@ -20,6 +20,13 @@ export const wakeSandbox = (workspaceId: string) =>
     return DockerWorkspaceInfo.parse(await response.json()).state === 'running' || undefined;
   });
 
+/** Waits until a sandbox sleeps. */
+export const sandboxSleeps = (workspaceId: string) =>
+  waitFor(
+    async () => DockerWorkspaceInfo.parse(await (await sandboxFetch(workspaceId, '')).json()).state,
+    (state) => state === 'stopped',
+  );
+
 /** A file in the Docker sandbox double, read past the server; undefined when it can't be read. */
 export async function sandboxFile(workspaceId: string, path: string): Promise<string | undefined> {
   const response = await sandboxFetch(workspaceId, '/file?path=' + encodeURIComponent(path));
@@ -70,7 +77,8 @@ export async function commandProgress(
 /** Runs a script in the session's sandbox (outside any tool) and returns its output and exit code. */
 export async function sandboxRun(workspaceId: string, script: string, timeoutMs = 30_000) {
   const name = crypto.randomUUID();
-  const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.rc`;
+  // Moved into place, or the code could be read before it is written.
+  const command = `( ${script} ) > .${name}.out 2>&1; echo $? > .${name}.new; mv .${name}.new .${name}.rc`;
 
   const started = await sandboxFetch(workspaceId, '/commands', { method: 'POST', body: JSON.stringify({ command }) });
 

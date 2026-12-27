@@ -9,15 +9,15 @@ import {
   OperationReceipt,
   RewindReceipt,
   Session,
-  Snapshot,
 } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
-import { sessionEvents } from './event-stream.ts';
+import { readSnapshot, sessionEvents } from './event-stream.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
+import { providerOf } from './providers.ts';
 import {
   type Call,
   call,
@@ -52,7 +52,7 @@ export type Intercept = (
   forward: () => Promise<Response>,
 ) => Response | undefined | Promise<Response | undefined>;
 
-/** Answers a model request, given its body. */
+/** Answers a model request, given its body. The request itself has been read. */
 export type Answer = (body: string, request: Request) => Response | Promise<Response>;
 
 /**
@@ -93,7 +93,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   const outbound = async (request: Request): Promise<Response | undefined> => {
     const url = new URL(request.url);
 
-    if (url.hostname === 'api.anthropic.com') return answerModel(request);
+    if (providerOf(request.url)) return answerModel(request);
     const bytes = new Uint8Array(await request.arrayBuffer());
     const body = new TextDecoder().decode(bytes);
 
@@ -287,7 +287,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     },
     settled: (id: string) => waitFor(() => session(id), runEnded),
     snapshot: async (id: string, conversationId?: string) =>
-      Snapshot.parse(await (await api(conversation(id, conversationId) + '/snapshot')).json()),
+      readSnapshot(await api(conversation(id, conversationId) + '/events')),
     history: async (id: string, conversationId?: string) =>
       HistoryResponse.parse(await (await api(conversation(id, conversationId) + '/history?limit=100')).json()),
     /** Goes back in a conversation (the first unless another is named): `before` and every entry after it are cut. */

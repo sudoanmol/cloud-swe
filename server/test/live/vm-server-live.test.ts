@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { ListSessionsResponse, OperationReceipt, Session, Snapshot } from '@cloud-swe/protocol';
+import { ListSessionsResponse, OperationReceipt, Session } from '@cloud-swe/protocol';
 import { BackgroundCommand, BackgroundOutput } from '@cloud-swe/protocol/background';
 import { Changes, GitRefs } from '@cloud-swe/protocol/changes';
 import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/protocol/files';
@@ -11,6 +11,7 @@ import { DirectoryListing, FileContent, FileSearchResult } from '@cloud-swe/prot
 import { registerRepo } from '../../src/git/repos.ts';
 import { deleteWorkspace, openSandbox, renewWorkspace } from '../../src/sandboxes/index.ts';
 import { installationId } from '../../src/sandboxes/store.ts';
+import { readSnapshot } from '../support/event-stream.ts';
 import { allowSecret, createSession, getSession, gitServer, settled } from '../support/git-env.ts';
 import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -155,7 +156,7 @@ test(
 
     // The long command runs, and has started its background process.
     await waitFor(
-      async () => Snapshot.parse(await it.read('conversations/1/snapshot')),
+      async () => readSnapshot(await api(`/v1/sessions/${it.session.id}/conversations/1/events`)),
       ({ live: state }) =>
         state.tools.some(({ toolCallId, outcome }) => toolCallId === 'long' && outcome.kind === 'running'),
       60_000,
@@ -273,7 +274,7 @@ test(
   { skip: !live, timeout: 300_000 },
   async () => {
     const ticker = 'echo $$ > /tmp/ticker.pid; i=0; while true; do echo tick-$i; i=$((i+1)); sleep 1; done';
-    const calls = [[tool('start', 'bash_background', { command: ticker })]];
+    const calls = [[tool('start', 'bash', { command: ticker, background: true })]];
     await using it = await chat(calls, [], { KEEPALIVE_INTERVAL_SECONDS: '3' });
     const { api } = it.server;
 
@@ -294,7 +295,7 @@ test(
     assert.equal(saved.live, false);
     assert.equal(await stateOf(it.sandboxId), 'stopped', 'reading never woke it');
 
-    calls.push([tool('read', 'bash_output', { id: started.id })]);
+    calls.push([tool('read', 'tool_call', { tool: 'bash_output', arguments: { id: started.id } })]);
     await (
       await it.say('Read the ticker')
     )();
@@ -359,8 +360,8 @@ test(
 const HELLO = 'https://github.com/octo/hello';
 
 /** A chat with a commit, a package that Git ignores, and changes in no commit, and what its subagents need to be found. */
-async function withRepo() {
-  const it = await chat([], []);
+async function withRepo(bodies: string[] = []) {
+  const it = await chat([], bodies);
   const { api } = it.server;
 
   const sh = async (command: string, to = it.session.id) => {
@@ -395,7 +396,8 @@ test(
   "a subagent with a sandbox of its own works in a copy of its parent's, and its commits come back",
   { skip: !live, timeout: 300_000 },
   async () => {
-    await using it = await withRepo();
+    const bodies: string[] = [];
+    await using it = await withRepo(bodies);
     const child = await it.delegate('Fix it', 'sandbox');
     assert.notEqual(child.workspace.id, it.sandboxId);
     assert.equal(
@@ -408,8 +410,12 @@ test(
     assert.equal(await it.sh('cat untracked'), 'draft');
 
     await it.sh('git commit -q --allow-empty -m fixed', child.id);
-    const pulled = await it.use('pull_subagent_commits', { session: child.id });
-    assert.match(pulled.output, / fixed$/m);
+    // It reports again, and its commits come with that. The report starts a run of its own, maybe before the end of the
+    // one that asked is seen, so that end isn't waited for.
+    it.calls.push([tool('again', 'thread_send', { session: child.id, message: 'Report again' })]);
+    await it.say('Go');
+    await waitFor(() => bodies.some((body) => body.includes('What it committed is on the branch')) || undefined);
+    await settled(it.server.api, it.session.id);
     assert.equal(await it.sh(`git log -1 --format=%s ${branch}`), 'fixed');
 
     // A file where Git wants to put the copied branches: this one can't be set up, and gives way to a worktree.

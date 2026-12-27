@@ -28,6 +28,7 @@ export const writeTool = (host: ToolHost) =>
       path: z.string().describe('Path to the file to write (relative or absolute)'),
       content: z.string().describe('Content to write to the file'),
     }),
+    changesFiles: true,
     async execute({ path, content }, { signal }) {
       assertCommandsResolved(host);
       const sandbox = await toolWorkspace(host, signal);

@@ -17,8 +17,8 @@ import {
   allowSubagent,
   firstReport,
   isSent,
-  isSubagent,
   leftBehind,
+  letGo,
   sees,
   send,
   silenced,
@@ -26,8 +26,10 @@ import {
   type Thread,
   thread,
   visible,
+  waitOf,
   writesTo,
 } from './threads.ts';
+import { through } from './tool-call.ts';
 import type { ToolHost } from './tool-host.ts';
 import { defineTool, type Tool } from './tools.ts';
 
@@ -51,8 +53,8 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
   if (why) throw new Error(why);
 }
 
-/** The model a subagent or a script's question runs at: the agent's own, unless the call names another. */
-export function modelFor(
+/** The model a subagent runs at: the agent's own, unless the call names another. */
+function modelFor(
   host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
   asked: { model?: string; effort?: ThinkingEffort },
 ): RunModel {
@@ -72,32 +74,45 @@ export function modelFor(
   return { ...choice, effort: asked.effort ?? nearestEffort(choice, own.effort) };
 }
 
-/** Waits for a subagent's first report. It has none to give once its task was closed. */
+/**
+ * Waits for a subagent's first report. It has none to give once its task was closed. When the person writes meanwhile the
+ * call returns without it, or the agent would read their message only after the subagent has ended.
+ */
 async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): Promise<string> {
-  const { db } = host.store;
+  const { store, transcript } = host;
+  const { db } = store;
+  const inputs = new Inputs(db, store.id, transcript);
 
   for (;;) {
+    const wait = waitOf(db, child);
     const report = firstReport(db, child);
 
-    if (report) return asRead(report);
-    if (!thread(db, child)?.owesReport) return `Subagent ${child} was stopped before it reported.`;
+    if (wait === 'open' && report && report !== 'held') return asRead(report);
+    if (wait === 'stopped' || (!report && !thread(db, child)?.owesReport))
+      return `Subagent ${child} was stopped before it reported.`;
+
+    if (wait === 'open' && inputs.hasSteer(store.requireSession().conversationId)) letGo(db, child);
+    // Also in a call that runs again after a restart: the report may have come as a message by now.
+    if (waitOf(db, child) === 'let go')
+      return `Subagent ${child} goes on with its task: the user sent a message, so this call no longer waits. The report comes to you as a message.`;
+
     await sleep(REPORT_POLL_MS, undefined, { signal });
   }
 }
 
-const delegateTool = (host: ToolHost) =>
+export const delegateTool = (host: ToolHost) =>
   defineTool({
     name: 'delegate_task',
-    description: `Give a task to a subagent: an agent like you, with a session of its own, with your tools. Use one for a piece of work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation, and knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
+    description: `Give a task to a subagent: an agent like you, with your tools and a session of its own. Use one for work that stands on its own and takes many steps, such as a search through much code, a review or a change, or for several at once. Do small things yourself: a subagent costs a whole conversation. It knows only what \`task\` says, so give it the goal, what you already know, the files that matter, and what to report.
 
 \`isolation\` says where it works:
-- \`shared\`: on your own files as they are, in your sandbox. For one that changes nothing, as in a search or a review: say so in the task.
-- \`sandbox\`: in a sandbox of its own, a copy of yours in which nothing runs yet. For one that changes files. Take its commits with \`pull_subagent_commits\`: it can't push. If no sandbox can be started now, it works in a worktree, and you are told so.
-- \`worktree\`: in your sandbox, in a Git worktree of your base repository, with a copy of the files Git ignores. For a small, quick change, because a sandbox takes some seconds to start, or for work that needs something that runs in yours, such as a dev server or a database. Its report names the branch and how to take the work from it. Pushing stays with you, unless the task says otherwise.
+- \`shared\`: in your sandbox, on your files as they are. For one that changes nothing, as in a search or a review: say so in the task.
+- \`sandbox\`: in a copy of your sandbox, in which nothing runs yet. For one that changes files. It can't push: its commits come into your clone as a branch, with its report. If no sandbox can be started, it works in a worktree.
+- \`worktree\`: in your sandbox, in a Git worktree of your base repository. For a small, quick change, or for work that needs something that runs in yours, such as a dev server. Its report says how to take its commits. Pushing stays with you, unless the task says otherwise.
 
-One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
+One that changes files begins at your last commit, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
 
-It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead. Read its state with \`task_status\`.`,
+Its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns it instead, unless the user writes first.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),
@@ -127,14 +142,17 @@ It works beside you and its report comes to you as a message, also after you end
       const { id, instead, leftOut } = made.value;
       const more = [instead, leftOut].flatMap((said) => (said ? [`\n\n${said}`] : [])).join('');
 
-      if (!wait) return text(`Subagent ${id} ("${title}") is working on it. Its report will come to you.${more}`);
+      if (!wait)
+        return text(
+          `Subagent ${id} ("${title}") is working on it. Its report will come to you. To look in between, use ${through('task_status', { session: id })}.${more}`,
+        );
 
       return text(`${await awaitReport(host, id, signal)}${more}`);
     },
   });
 
 /** One of the chat's own subagents. */
-export function ownSubagent({ store }: ToolHost, id: string): Thread {
+function ownSubagent({ store }: ToolHost, id: string): Thread {
   const found = thread(store.db, id);
 
   if (found?.parent !== store.id) throw new Error(`You have no subagent ${id}`);
@@ -162,7 +180,7 @@ function status(host: ToolHost, { id, owesReport }: Thread): string {
   ].join('\n');
 }
 
-const taskTools = (host: ToolHost) => [
+export const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_status',
     description:
@@ -178,7 +196,7 @@ const taskTools = (host: ToolHost) => [
   defineTool({
     name: 'task_cancel',
     description:
-      'Stop a subagent, and its commands that went on after bash returned. What it started with bash_background goes on. It keeps its session and its work, sends no report, and goes on if you send it a message.',
+      'Stop a subagent, and its commands that went on after bash returned. What it started in the background goes on. It keeps its session and its work, sends no report, and goes on if you send it a message.',
     parameters: z.object({ session: SessionId }),
     replay: 'safe',
     execute({ session }) {
@@ -274,10 +292,4 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
       return text(`Sent to ${titled(host, session)}.`);
     },
   }),
-];
-
-/** What the agent of a chat gets to work with others. A subagent makes none of its own. */
-export const orchestrationTools = (host: ToolHost): Tool[] => [
-  ...(isSubagent(host.store) ? [] : [delegateTool(host), ...taskTools(host)]),
-  ...threadTools(host),
 ];

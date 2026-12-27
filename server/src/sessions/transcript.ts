@@ -21,12 +21,12 @@ import {
   callKey,
   type Entry as StoredEntry,
   isAssistant,
-  isNested,
   toolCalls,
   type ToolResult,
 } from '../harness/entries.ts';
 import type { Live, LiveCall } from '../harness/live.ts';
 import type { Transcript } from '../harness/store.ts';
+import { innerCall } from '../harness/tool-call.ts';
 import { toolImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import type { SessionHost } from './session-host.ts';
@@ -67,8 +67,11 @@ function shownBlock(block: AssistantMessage['content'][number]) {
       return { kind: 'text', text: block.text };
     case 'thinking':
       return { kind: 'reasoning', text: block.thinking.replaceAll(REDACTED_REASONING, '') };
-    case 'toolCall':
-      return { kind: 'tool_call', toolCallId: block.id, name: block.name, arguments: block.arguments };
+    case 'toolCall': {
+      const { id, name, arguments: args } = innerCall(block);
+
+      return { kind: 'tool_call', toolCallId: id, name, arguments: args };
+    }
   }
 }
 
@@ -292,9 +295,8 @@ function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands
       : [],
   );
 
-  // A script's command is shown with the script while that runs.
   const outlived = [...commands]
-    .filter(([key, { call }]) => !calls.some(({ ref }) => callKey(ref) === key || isNested(call, ref)))
+    .filter(([key]) => !calls.some(({ ref }) => callKey(ref) === key))
     .flatMap(([, command]) =>
       activity({
         toolCallId: command.call.callId,

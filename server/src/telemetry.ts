@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { Env } from './env.ts';
 import { attachmentOf, type CallRef, callKey, ImageBlock, type ToolResult } from './harness/entries.ts';
 import type { RunModel } from './harness/store.ts';
+import { TOOL_CALL } from './harness/tool-call.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { logEvent } from './lib/errors.ts';
 import { redactSecrets } from './lib/redact.ts';
@@ -102,12 +103,18 @@ const BASE64 =
 
 // A value the agent sets is no secret the server knows until the call has stored it, and is traced before that.
 const NEW_VARIABLE = 'set_environment_variable';
-const NewVariable = z.looseObject({ name: z.literal(NEW_VARIABLE), arguments: z.unknown() });
+// The call itself, or what `tool_call` passes on.
+const NewVariable = z.union([
+  z.looseObject({ name: z.literal(NEW_VARIABLE), arguments: z.unknown().optional() }),
+  z.looseObject({ tool: z.literal(NEW_VARIABLE), arguments: z.unknown().optional() }),
+]);
 
+/** Arguments without the value in them, or nothing of what isn't an object, such as one that a model wrote as a text. */
 function withoutValue(args: unknown) {
-  const parsed = z.looseObject({ value: z.unknown() }).safeParse(args);
+  const { data } = z.record(z.string(), z.unknown()).safeParse(args);
+  if (!data) return { value: '[redacted]' };
 
-  return parsed.success ? { ...parsed.data, value: '[redacted]' } : args;
+  return 'value' in data ? { ...data, value: '[redacted]' } : data;
 }
 
 /** `value` as text a trace may hold: no secret, no image data, and not too long. */
@@ -119,7 +126,9 @@ export function redactForTrace(value: unknown, secrets: readonly string[]): stri
           // Before it is escaped, which a value with a quote or a line break in it would not be recognised after.
           if (typeof item === 'string') return redactSecrets(item, secrets);
           const setting = NewVariable.safeParse(item);
-          if (setting.success) return { ...setting.data, arguments: withoutValue(setting.data.arguments) };
+          // A model that gets the shape wrong writes the value beside the arguments.
+          if (setting.success)
+            return { ...withoutValue(setting.data), arguments: withoutValue(setting.data.arguments) };
           const image = ImageBlock.safeParse(item);
 
           if (!image.success) return item;
@@ -216,8 +225,8 @@ export async function tracedWake<T>(
   }
 }
 
-/** What a request to the model is for: the agent's next step, a summary, the title, a script's question or the cache. */
-type ChatPurpose = 'answer' | 'compaction' | 'title' | 'script' | 'warming';
+/** What a request to the model is for: the agent's next step, a summary, the title or the cache. */
+type ChatPurpose = 'answer' | 'compaction' | 'title' | 'warming';
 
 /** Traces one chat. Every part of a run is a child of its `agent.run`. */
 export class SessionTrace {
@@ -356,7 +365,7 @@ const McpCall = z.object({ server: z.string().regex(/^[\w-]{1,64}$/), tool: z.st
 
 /** `mcp.<server>.<tool>` for a call of an MCP server's tool, so that a trace tells them apart. */
 function mcpToolName(name: string, input: unknown): string | undefined {
-  const call = name === 'mcp_call' ? McpCall.safeParse(input) : undefined;
+  const call = name === TOOL_CALL ? McpCall.safeParse(input) : undefined;
 
   return call?.success ? `mcp.${call.data.server}.${call.data.tool}` : undefined;
 }

@@ -15,14 +15,16 @@
     HopsEnd     agents can't go on among themselves: nothing they send is more than Cap steps from the last
                 message of a person, and at some point they have sent all they will
     StopHolds   a chat the person stopped does not run again until they write to it
+    HeldUnseen  no agent reads a report before the commits it names were brought
 
   Code it stands for:
-    server/src/harness/threads.ts        send, arriving, take, firstReport, taskEnded, closeTask
+    server/src/harness/threads.ts        send, arriving, take, firstReport, letGo, taskEnded, release, closeTask
     server/src/harness/orchestrator.ts   the tools: a task, a message, waiting for a report
     server/src/harness/runner.ts         the writes that end a run
     server/src/sessions/create.ts        createSubagent
     server/src/sessions/messages.ts      admitMessage, which takes a row in
-    server/src/sessions/controller.ts    takeArrivals, the delivery job; stopTask
+    server/src/sessions/controller.ts    takeArrivals and takeCommits, the delivery jobs; stopTask
+    server/src/sessions/registry.ts      start, which goes on with the chats after a restart
     server/src/sessions/cancellation.ts  a stop, which covers a chat and its subagents
 
   What one step is. The server is one process and SQLite answers it synchronously, so each write
@@ -31,7 +33,8 @@
 
   A subagent owes a report from when something is sent to it by its parent until the report is written.
   The report is part of the write that ends its run, and is put off while something is on its way to it:
-  that starts another run, which ends too.
+  that starts another run, which ends too. The report of a subagent with a sandbox of its own is written as held, and
+  goes on its way once its commits were brought to its parent, or once that has failed, which it then says.
 
   Each switch has a .cfg that sets it alone and must fail. MarkedApart takes a message in and marks its row in two
   writes. JobTakesAwaited delivers a report that an open call waits for. MarkedEarly marks a report when the
@@ -39,21 +42,23 @@
   after the run's end, in a write of its own. ReportsTooSoon doesn't look at what is still on its way.
   ResumeForgets starts only the chats with a run after a restart. StopApart stops the subagents after their
   parent, in a write of its own. StopLeavesReports ends only the tasks that have no report yet. HopsRestart
-  counts a report as a new beginning.
+  counts a report as a new beginning. ReadsHeld gives the call that waits a report that is still held. ResumeForgetsHeld
+  starts no chat after a restart that only has a held report. StopLeavesHeld takes back only what is on its way.
 
   Left out: a run that fails, which reports like any other end; a rewind, which closes the tasks it cuts as a
   stop does; a subagent its parent stops, which is a stop of P that leaves P's run; a command that a chat is
   to be woken for, which puts off its report (Wakes.tla); messages between two chats of a person, which are
   like C's to P without a report, and which a stop doesn't take back; and where a subagent works. Its copy of P's
   sandbox, or its worktree when there can be none, is made before the write that starts it, and is given back when
-  that write fails.
+  that write fails. Nor is the bringing of the commits a step: it can be done again, and what it has done is found then
+  (findPlace in git/handover.ts), so one that a crash cut short is one that has not begun.
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. What the controller says of a sandbox that is waited for, and why there
-  can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then. Once a subagent is made, its call looks at what its parent has not committed, which
-  writes nothing, and only then waits for the report. A script can stop waiting for a report before it ends (disown in
-  threads.ts). The report then comes as a message, as it does when a crash ends the call that waits.
+  Last confirmed against the code on 2026-12-26. What the controller says of a sandbox that is waited for, and why there
+  can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then.
+  Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
+  for the report.
 *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -62,15 +67,15 @@ CONSTANTS
   MaxSent,         \* more rows than agents can write before the cap ends it
   MaxCrashes,
   MarkedApart, JobTakesAwaited, MarkedEarly, ReportApart, ReportsTooSoon, ResumeForgets, StopApart,
-  StopLeavesReports, HopsRestart
+  StopLeavesReports, HopsRestart, ReadsHeld, ResumeForgetsHeld, StopLeavesHeld
 
 Chats == {"P", "C"}
 Parent == [P |-> "none", C |-> "P"]
 Max(a, b) == IF a > b THEN a ELSE b
 
 VARIABLES
-  sent,      \* the rows, in order: from, to, kind, hop, state (pending, delivered, dropped), and for a report what
-             \* its chat had read when it was written
+  sent,      \* the rows, in order: from, to, kind, hop, state (held, pending, delivered, dropped), and for a
+             \* report what its chat had read when it was written
   admits,    \* by row: how many times its chat took it in
   seen,      \* by row: how many times its agent read it
   made,      \* the chats that exist
@@ -92,6 +97,7 @@ vars == <<sent, admits, seen, made, busy, stopping, spoke, level, owes, unwritte
 
 Rows == DOMAIN sent
 Pending(c) == {i \in Rows : sent[i].to = c /\ sent[i].state = "pending"}
+Held(c) == {i \in Rows : sent[i].to = c /\ sent[i].state = "held"}
 ReadBy(c) == {i \in Rows : sent[i].to = c /\ seen[i] > 0}
 Tasks(c) == {i \in Rows : sent[i].to = c /\ sent[i].from = Parent[c] /\ sent[i].kind = "task"}
 
@@ -128,7 +134,8 @@ Awaited(i) == call[sent[i].to] # "none" /\ sent[i].kind = "report"
 
 \* The call has the report, in memory ...
 CallReads(i) ==
-  /\ call[sent[i].to] = "open" /\ sent[i].to \in busy \ stopping /\ Awaited(i) /\ sent[i].state = "pending"
+  /\ call[sent[i].to] = "open" /\ sent[i].to \in busy \ stopping /\ Awaited(i)
+  /\ sent[i].state = "pending" \/ (ReadsHeld /\ sent[i].state = "held")
   /\ call' = [call EXCEPT ![sent[i].to] = "answered"]
   /\ sent' = IF MarkedEarly THEN [sent EXCEPT ![i].state = "delivered"] ELSE sent
   /\ UNCHANGED <<admits, seen, made, busy, stopping, spoke, level, owes, unwritten, armed, person, halted, crashes, cut>>
@@ -141,6 +148,14 @@ CallEnds(i) ==
   /\ spoke' = spoke \ {sent[i].to}
   /\ level' = [level EXCEPT ![sent[i].to] = Max(@, sent[i].hop)]
   /\ UNCHANGED <<sent, admits, made, busy, stopping, owes, unwritten, armed, person, halted, crashes, cut>>
+
+\* The person writes while the call waits, so it returns without the report, which comes as a message then (letGo). What
+\* they write changes nothing else here.
+LetGo(c) ==
+  /\ call[c] = "open" /\ c \in busy \ stopping
+  /\ call' = [call EXCEPT ![c] = "none"]
+  /\ UNCHANGED <<sent, admits, seen, made, busy, stopping, spoke, level, owes, unwritten, armed, person, halted, crashes,
+                 cut>>
 
 ---- \* The delivery job of the chat a row is for
 
@@ -167,6 +182,15 @@ Mark(i) ==
   /\ UNCHANGED <<admits, seen, made, busy, stopping, spoke, level, owes, unwritten, call, armed, person, halted,
                  crashes, cut>>
 
+---- \* The handover job of the chat a held report is for
+
+\* release(): the commits were brought, or could not be.
+HandOver(i) ==
+  /\ sent[i].to \in armed /\ sent[i].state = "held"
+  /\ sent' = [sent EXCEPT ![i].state = "pending"]
+  /\ UNCHANGED <<admits, seen, made, busy, stopping, spoke, level, owes, unwritten, call, armed, person, halted,
+                 crashes, cut>>
+
 ---- \* The end of a run
 
 \* taskEnded(): whether the report is due now, or another run will come and end.
@@ -174,8 +198,10 @@ IsDue(c) ==
   /\ c \in owes
   /\ ReportsTooSoon \/ {i \in Pending(c) : admits[i] + seen[i] = 0} = {}
 
+\* It is held for a subagent with a sandbox of its own, and not for one that works in P's. Both are tried each time.
 Report(c) ==
-  /\ sent' = Append(sent, Row(c, Parent[c], "report", ReadBy(c)))
+  /\ \E state \in {"held", "pending"} :
+       sent' = Append(sent, [Row(c, Parent[c], "report", ReadBy(c)) EXCEPT !.state = state])
   /\ admits' = Append(admits, 0) /\ seen' = Append(seen, 0)
   /\ owes' = owes \ {c}
   /\ armed' = armed \cup {Parent[c]}
@@ -204,16 +230,17 @@ AtWork == owes
 \* A subagent that has reported goes on, if the person talks to it, but its report is taken back when it is not read.
 Close(ends) ==
   LET closed == IF StopLeavesReports THEN AtWork ELSE AtWork \cup {"C"}
+      IsOpen(i) == sent[i].state = "pending" \/ (sent[i].state = "held" /\ ~StopLeavesHeld)
       Between(i) == {sent[i].from, sent[i].to} \in {{c, Parent[c]} : c \in closed}
   IN
   /\ sent' = [i \in Rows |->
-       IF sent[i].state = "pending" /\ admits[i] = 0 /\ Between(i) THEN [sent[i] EXCEPT !.state = "dropped"] ELSE sent[i]]
+       IF IsOpen(i) /\ admits[i] = 0 /\ Between(i) THEN [sent[i] EXCEPT !.state = "dropped"] ELSE sent[i]]
   /\ stopping' = stopping \cup (busy \cap (ends \cup AtWork))
   /\ owes' = owes \ AtWork
 
-\* While P has a run, or only waits for a subagent. One write with the end of its tasks.
+\* While P has a run, or only waits for a subagent or for its commits. One write with the end of its tasks.
 Stop ==
-  /\ person = "watching" /\ ("P" \in busy \/ "C" \in owes)
+  /\ person = "watching" /\ ("P" \in busy \/ "C" \in owes \/ Held("P") # {})
   /\ person' = "stopped"
   /\ halted' = StopApart
   /\ IF StopApart
@@ -250,12 +277,12 @@ Write ==
   /\ UNCHANGED <<sent, admits, seen, made, stopping, owes, unwritten, call, armed, halted, crashes, cut>>
 
 ---- \* The server restarts: what was in memory is gone. At its start it goes on with every chat that has a run or
----- \* something on its way to it. A call runs again when it is a tool that may, and is cut off when it is a script.
+---- \* something on its way to it. A call runs again, or is cut off when its tool may not.
 
 Crash ==
   /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
-  /\ armed' = IF ResumeForgets THEN busy ELSE busy \cup {c \in Chats : Pending(c) # {}}
+  /\ armed' = IF ResumeForgets THEN busy ELSE busy \cup {c \in Chats : Pending(c) # {} \/ (Held(c) # {} /\ ~ResumeForgetsHeld)}
   /\ unwritten' = {}
   /\ \E again \in {"open", "none"} : call' = [c \in Chats |-> IF call[c] = "none" THEN "none" ELSE again]
   /\ UNCHANGED <<sent, admits, seen, made, busy, stopping, spoke, level, owes, person, halted, cut>>
@@ -264,11 +291,11 @@ Crash ==
 
 \* What the server does by itself, and the agent's last word.
 Work ==
-  \/ \E i \in Rows : CallReads(i) \/ CallEnds(i) \/ Admit(i) \/ Mark(i)
+  \/ \E i \in Rows : CallReads(i) \/ CallEnds(i) \/ Admit(i) \/ Mark(i) \/ HandOver(i)
   \/ \E c \in Chats : End(c) \/ ReportLater(c) \/ EndStopped(c)
   \/ StopLater
 
-Next == Work \/ (\E from, to \in Chats : Send(from, to)) \/ Stop \/ StopChild \/ Write \/ Crash
+Next == Work \/ (\E c \in Chats : LetGo(c)) \/ (\E from, to \in Chats : Send(from, to)) \/ Stop \/ StopChild \/ Write \/ Crash
 
 \* Work goes on while there is any. What an agent sends and what a person does need not happen.
 Fairness == WF_vars(Work)
@@ -288,6 +315,8 @@ HopsEnd ==
   /\ Len(sent) < MaxSent
 
 StopHolds == person = "stopped" => "P" \notin busy \ stopping
+
+HeldUnseen == \A i \in Rows : sent[i].state = "held" => admits[i] + seen[i] = 0
 
 \* What C read counts as answered only by a report written after it.
 Answered(i) ==

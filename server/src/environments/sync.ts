@@ -162,6 +162,9 @@ function wanted({ store }: Pick<ToolHost, 'store'>) {
   return { environment, ownToken, content, secrets: sha256(JSON.stringify({ revision, ownToken })) };
 }
 
+/** Whether the headers of a sandbox are gone, and only this server can bring them back. */
+const lostHeaders = (sandbox: Sandbox) => sandbox.hasHeaders?.() === false;
+
 async function apply(
   host: ToolHost,
   sandbox: Sandbox,
@@ -171,7 +174,7 @@ async function apply(
   const { environment, ownToken, content, secrets } = wanted(host);
   const envFile = sha256(content);
   // Lost headers are set again, as if all of them were new.
-  const secretsChanged = secrets !== known?.secrets || sandbox.hasHeaders?.() === false;
+  const secretsChanged = secrets !== known?.secrets || lostHeaders(sandbox);
   const change = { environment, ownToken, secretsChanged };
 
   // Before the headers are on their way: nothing would catch their failure while this waits.
@@ -242,7 +245,7 @@ async function pushOnce(host: KeysHost, sandbox: Sandbox) {
 
   const known = applied?.workspaceId === sandbox.id ? applied : undefined;
 
-  if (known?.secrets === secrets) return;
+  if (known?.secrets === secrets && !lostHeaders(sandbox)) return;
   const change = { environment, ownToken, secretsChanged: true };
   const github = await syncHeaders(host, sandbox, change, known?.github, undefined);
 

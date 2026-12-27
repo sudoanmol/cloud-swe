@@ -127,8 +127,6 @@ private struct RouteScreen: View {
             RepoPickerSheet(sessions: app.sessions, repositories: app.repositories, selection: $newChat.repo)
         case .modelPicker:
             ModelPickerSheet(choice: pickedModel, catalogue: app.catalogue, keys: app.modelKeys)
-        case .todos(let id):
-            if let store = app.chat(id).store { TodosSheet(store: store) }
         case .commandOutput(let id, let entry):
             if let store = app.chat(id).store { ToolDetailScreen(store: store, entryID: entry, service: app.service) }
         case .backgroundCommands(let id):

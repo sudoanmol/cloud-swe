@@ -3,11 +3,11 @@ import { createPrivateKey } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
-import { Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { appInstallations, mintInstallationToken } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
+import { readSnapshot } from '../support/event-stream.ts';
 import { createSession, getSession, gitServer, send } from '../support/git-env.ts';
 import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -251,7 +251,7 @@ test(
       let seen = 0;
 
       const entries = async () =>
-        Snapshot.parse(await (await api(`/v1/sessions/${session.id}/conversations/1/snapshot`)).json()).history.entries;
+        (await readSnapshot(await api(`/v1/sessions/${session.id}/conversations/1/events`))).history.entries;
 
       /** Waits for a run other than `before` to end, and returns the session and the tool calls that run made. */
       const outcome = async (before: string) => {
@@ -359,8 +359,7 @@ test(
         );
 
         await waitFor(
-          async () =>
-            Snapshot.parse(await (await api(`/v1/sessions/${session.id}/conversations/1/snapshot`)).json()).live.tools,
+          async () => (await readSnapshot(await api(`/v1/sessions/${session.id}/conversations/1/events`))).live.tools,
           (tools) => tools.some((tool) => tool.name === 'bash' && tool.outcome.kind === 'running'),
           60_000,
         );

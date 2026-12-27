@@ -50,7 +50,7 @@ Put a key from [boat.dev](https://boat.dev) into the settings as `BOAT_API_KEY`,
 The deploy then needs Go and [rustup](https://rustup.rs) on your machine, and does this too:
 
 - It runs `cloud-swe-tunnels`, a service that holds the tunnels to the sandboxes and adds the secret headers. A deploy restarts it only when it has changed. Its log is part of `deploy/logs.sh`.
-- It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. They are in no backup. On a new machine there are new ones, and a sandbox made before then can't use its network secrets: start a new chat.
+- It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. The backup has them. On a new machine there are new ones until you restore those, and a sandbox made before then can't use its network secrets.
 - It saves the snapshot that sandboxes start from, `BOAT_SNAPSHOT`, whenever something in it has changed, or its name or the key. That takes a start and about a minute. If it fails, the server and the tunnels stay as they were. To have it made again, for a newer image of Boat's, delete `/opt/cloud-swe/boat-snapshot` and deploy.
 
 Two servers on one account need a `BOAT_SNAPSHOT` each.
@@ -76,7 +76,7 @@ The address must be on the internet or on the machine itself: `cloud-swe.service
 
 ## Backups
 
-`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy and the images to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
+`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy, the images and the keys of the tunnels to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
 
 - **Did it run?** `ssh my-server systemctl list-timers cloud-swe-backup.timer` and `ssh my-server sudo journalctl -u cloud-swe-backup -n 20`
 - **Run one now:** `ssh my-server sudo systemctl start cloud-swe-backup`
@@ -96,6 +96,17 @@ mv /root/restored/var/cache/cloud-swe-backup/data /var/lib/cloud-swe
 mv /root/restored/var/lib/cloud-swe/attachments /var/lib/cloud-swe/
 chown -R cloud-swe:cloud-swe /var/lib/cloud-swe
 systemctl start cloud-swe cloud-swe-backup.timer
+```
+
+On a server with sandboxes at Boat, give it back the keys of the tunnels too. Then deploy again, which saves a snapshot that trusts them:
+
+```sh
+keys=/var/lib/cloud-swe-tunnels from=/root/restored/run/credentials/cloud-swe-backup.service
+install -m 600 $from/tunnels-ca-key.pem $keys/ca/key.pem
+install -m 600 $from/tunnels-ca-ca.crt $keys/ca/ca.crt
+install -m 600 $from/tunnels-ssh.key $keys/ssh.key
+chown -R cloud-swe-tunnels: $keys
+systemctl restart cloud-swe-tunnels
 ```
 
 Your own skills aren't in the backup: run `deploy/skills.sh` again.

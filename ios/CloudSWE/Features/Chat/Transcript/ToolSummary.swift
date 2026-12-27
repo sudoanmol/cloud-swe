@@ -24,7 +24,7 @@ nonisolated struct ToolSummary: Hashable, Sendable {
     init?(_ tool: ToolActivity, sandboxIsStarting: Bool = false) {
         let path = tool.argument("path")
         switch tool.name {
-        case "todo", "ask_user_question":
+        case "ask_user_question":
             return nil
         case "read":
             self.init(.read, "doc", "Read", "Reading", path)
@@ -38,11 +38,11 @@ nonisolated struct ToolSummary: Hashable, Sendable {
                 self.init(
                     .command, "arrow.triangle.branch", "Opened pull request", "Opening pull request", "#\(number)",
                     isTargetCode: false)
+            } else if tool.isInBackground {
+                self.init(.command, "apple.terminal", "Started", "Starting", tool.command)
             } else {
                 self.init(.command, "apple.terminal", "Ran", "Running", tool.command)
             }
-        case "bash_background":
-            self.init(.command, "apple.terminal", "Started", "Starting", tool.command)
         case "bash_output":
             self.init(.command, "apple.terminal", "Checked a background command", "Checking a background command")
         case "bash_stop":
@@ -59,18 +59,17 @@ nonisolated struct ToolSummary: Hashable, Sendable {
                 isTargetCode: false)
         case "web_fetch":
             self.init(.webRead, "globe", "Read", "Reading", tool.firstURL)
-        case "execute":
-            self.init(.script, "curlybraces", "Ran a script", "Running a script")
         case "skill":
             self.init(.other, "book", "Used the skill", "Loading the skill", tool.argument("name"))
-        case "mcp_search":
+        case "tool_search":
             self.init(
-                .other, "powerplug", "Searched the MCP tools for", "Searching the MCP tools for",
-                tool.argument("query"), isTargetCode: false)
-        case "mcp_call":
+                .other, "powerplug", "Searched the tools for", "Searching the tools for", tool.argument("query"),
+                isTargetCode: false)
+        // One of an MCP server's tools. The server shows a call of the agent's own as that tool.
+        case "tool_call":
             let called = [tool.argument("server"), tool.argument("tool")].compactMap(\.self).joined(separator: " ")
             self.init(
-                .other, "powerplug", "Used", "Using", called.isEmpty ? "an MCP tool" : called,
+                .other, "powerplug", "Used", "Using", called.isEmpty ? "a tool" : called,
                 isTargetCode: !called.isEmpty)
         case "delegate_task":
             self.init(
@@ -94,16 +93,15 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.other, "wrench.and.screwdriver", "Used \(tool.name)", "Using \(tool.name)")
         }
         if case .failed = tool.outcome { failed = true }
-        if sandboxIsStarting, case .running(output: nil) = tool.outcome, let work = Self.sandboxWork(of: tool.name) {
+        if sandboxIsStarting, case .running(output: nil) = tool.outcome, let work = Self.sandboxWork(of: tool) {
             activeVerb = "Waiting to \(work)"
         }
     }
 
     /// What a tool does in the sandbox. Nil for one that runs without it, such as a web search.
-    private static func sandboxWork(of tool: String) -> String? {
-        switch tool {
-        case "bash": "run"
-        case "bash_background": "start"
+    private static func sandboxWork(of tool: ToolActivity) -> String? {
+        switch tool.name {
+        case "bash": tool.isInBackground ? "start" : "run"
         case "read": "read"
         case "edit": "edit"
         case "write": "write"
@@ -152,6 +150,9 @@ nonisolated fileprivate extension ToolActivity {
         argument("command").map { String($0.prefix { !$0.isNewline }) }
     }
 
+    /// Whether a command was started to go on by itself.
+    var isInBackground: Bool { arguments?["background"] == .bool(true) }
+
     /// Lines added and removed in an edit, from the unified patch the `edit` tool puts in its details.
     var patchCounts: (added: Int?, removed: Int?) {
         guard case .object(let fields) = details, case .string(let patch) = fields["patch"] else { return (nil, nil) }
@@ -165,12 +166,12 @@ nonisolated fileprivate extension ToolActivity {
 /// commands", "Searched code 2 times, changed 1 file, and performed 3 other actions").
 nonisolated enum ToolGroupSummary {
     enum Kind: Hashable, Sendable {
-        case read, edit, command, codeSearch, fileSearch, list, webSearch, webRead, script, other
+        case read, edit, command, codeSearch, fileSearch, list, webSearch, webRead, other
 
         /// Lower comes first: what changed the workspace, then what read it, then the rest.
         var priority: Int {
             switch self {
-            case .command, .edit, .script: 0
+            case .command, .edit: 0
             case .other: 2
             default: 1
             }
@@ -187,7 +188,6 @@ nonisolated enum ToolGroupSummary {
             case .list: "Listed \(count) folder\(s)"
             case .webSearch: "Searched the web \(count) time\(s)"
             case .webRead: "Read \(count) web page\(s)"
-            case .script: "Ran \(count) script\(s)"
             case .other: "Used \(count) tool\(s)"
             }
         }

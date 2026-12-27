@@ -20,8 +20,8 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `files/`        | The app's file and changes views                                             |
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
-| `mcp/`          | MCP servers: connections, sign-in, their two tools, the catalog              |
-| `tools/`        | Files, `bash`, questions, todos, scripts, `web/`, and the list of all tools  |
+| `mcp/`          | MCP servers: connections, sign-in, their tools' calls, the catalog           |
+| `tools/`        | Files, `bash`, questions, `web/`, and the list of all tools                  |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
 ## Working rules
@@ -65,7 +65,7 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 | `--anthropic`, `--google`, `--openai` | That provider's models                                  | Cents       |
 | `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included   | About $0.05 |
 
-Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes four of the plan's starts.
+Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 

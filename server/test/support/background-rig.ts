@@ -16,7 +16,7 @@ export const FAST_COMMANDS = {
   SANDBOX_STATE_CACHE_MS: '200',
 };
 
-export const background = (command: string) => call('bash_background', { command });
+export const background = (command: string) => call('bash', { command, background: true });
 
 /** The scripted model answers each request with the next step's calls, then with plain text. */
 export function script(rig: Rig, ...steps: Call[][]) {

@@ -6,7 +6,7 @@ import type { z } from 'zod';
 
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
-import { type Call, call, model, option, userMessage, waitFor } from '../support/rig.ts';
+import { call, model, option, userMessage, waitFor } from '../support/rig.ts';
 
 const questions = [
   {
@@ -17,10 +17,7 @@ const questions = [
   { question: 'Which checks?', header: 'Checks', options: [option('Lint'), option('Test')], multiSelect: true },
 ];
 
-type Args = Call['arguments'];
-
 const ask = (items: z.input<typeof QuestionItems> = questions) => call('ask_user_question', { questions: items });
-const todo = (args: Args) => call('todo', args);
 
 /**
  * The newest question records where in the conversation it was asked: after the entry that called the tool and before
@@ -284,67 +281,4 @@ test('cancelling keeps a queued answer for the model instead of restoring it, ev
   // The user sends a message instead of cancelling again, so nothing retries that cancel.
   await rig.run(second.id, 'Carry on');
   assert.match(rig.bodies.at(-1) ?? '', /User declined to answer questions[\s\S]*Carry on/);
-});
-
-test('todos reach clients live and survive a restart and compaction', async () => {
-  await using rig = await lifecycleRig();
-
-  const session = await rig.create();
-  const events = await rig.events(session.id);
-
-  const run = async (args: Args) => {
-    const before = rig.bodies.length;
-    await rig.accepted(await rig.send(session.id, 'Todo', undefined, todo(args)));
-    await waitFor(
-      () => rig.bodies.length,
-      (count) => count === before + 2,
-    );
-    await rig.settled(session.id);
-
-    return rig.lastResult()?.output;
-  };
-
-  assert.equal(await run({ action: 'create', subject: 'First' }), 'Created #1: First (pending)');
-  assert.equal(await run({ action: 'create', subject: 'Second', blockedBy: [1] }), 'Created #2: Second (pending)');
-
-  await events.until((state) => state.session.todos.length === 2);
-  await events.close();
-
-  assert.equal(
-    await run({ action: 'update', id: 1, status: 'in_progress', activeForm: 'working' }),
-    'Updated #1 (pending → in_progress)',
-  );
-  assert.equal(await run({ action: 'delete', id: 2 }), 'Deleted #2: Second');
-  assert.match((await run({ action: 'update', id: 99, status: 'completed' })) ?? '', /#99 not found/);
-
-  const expected = [{ id: 1, subject: 'First', activeForm: 'working', status: 'in_progress', blockedBy: [] }];
-  assert.deepEqual((await rig.snapshot(session.id)).session.todos, expected, 'tombstones stay off the wire');
-
-  await rig.restart();
-  assert.deepEqual((await rig.session(session.id)).todos, expected);
-
-  for (const label of ['A', 'B', 'C']) {
-    await rig.run(session.id, `${label} ${'lorem '.repeat(10_000)}`);
-  }
-
-  const compact = await rig.api(`${rig.conversation(session.id)}/compact`, {});
-  assert.equal(compact.status, 202, await compact.clone().text());
-
-  // Idle with no failure is also the state before a compaction starts, so wait for the summary's marker too.
-  const compacted = await waitFor(
-    () => rig.snapshot(session.id),
-    ({ session: current, history }) =>
-      current.compaction === null &&
-      current.compactionFailure === null &&
-      history.entries.some((entry) => entry.kind === 'compaction'),
-    60_000,
-  );
-
-  assert.equal(compacted.session.compactionFailure, null);
-  assert.ok(
-    rig.bodies.some((body) => body.includes('structured context checkpoint summary')),
-    'a summary request reached the model',
-  );
-  assert.deepEqual(compacted.session.todos, expected);
-  assert.match((await run({ action: 'list' })) ?? '', /\[in_progress\] #1 First \(working\)/);
 });

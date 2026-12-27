@@ -56,7 +56,7 @@ function readText(path: string, bytes: Buffer, { offset, limit }: { offset?: num
   if (start > count) throw new Error(`Offset ${offset} is beyond end of file (${count} lines total)`);
   const end = Math.min(count, limit === undefined ? count : start - 1 + limit);
   const kept = keepLines(lines.slice(start - 1, end === count ? undefined : end).join('\n'), 'head');
-  const answer = (diagnostics: Diagnostic[]) => ({ output: kept.text, structuredOutput: kept.text, diagnostics });
+  const answer = (diagnostics: Diagnostic[]) => ({ output: kept.text, diagnostics });
 
   if (kept.limit && kept.lines === 0) {
     const [size, shown] = [Buffer.byteLength(lines[start - 1] ?? ''), Buffer.byteLength(kept.text)];

@@ -31,8 +31,7 @@ const NOTABLE =
 const ASKED_AGAIN = new Set([
   'web_search',
   'web_fetch',
-  'mcp_search',
-  'bash_background',
+  'tool_search',
   'bash_output',
   'task_status',
   'thread_list',

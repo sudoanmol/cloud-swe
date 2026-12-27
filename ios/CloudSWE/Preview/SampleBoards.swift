@@ -83,7 +83,7 @@ nonisolated extension SampleState {
 
     static var retryChat: Session {
         Sample.session(
-            title: "Retry Git proxy pushes on 429", run: .running("run-retry"), todos: Sample.todos,
+            title: "Retry Git proxy pushes on 429", run: .running("run-retry"),
             backgroundCommands: Sample.backgroundCommands, updatedAt: Sample.ago(minutes: 1))
     }
 

@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
 
-import { setNetworkSecret } from '../../src/environments/environments.ts';
+import { setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
 import { boat } from '../../src/sandboxes/boat.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
 import { listSandboxes } from '../../src/sandboxes/index.ts';
@@ -1078,6 +1078,42 @@ test('a tunnel that is gone is opened again with its headers, and the command th
   await rig.run(id, 'once more', rig.bash('true'));
   assert.match(headers(), /the-key/);
   assert.equal(double.starts.length, 1);
+});
+
+test('headers that nobody knows any more go in again with any change to the environments, before a command', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create(await withKey(rig));
+  await rig.run(id, 'go', rig.bash('true'));
+  const tunnel = double.tunnels.get(double.of(workspace.id)?.id ?? '');
+  assert.ok(tunnel);
+
+  // Both services restarted, as in the test above.
+  rig.setIntercept(() => Response.json({}));
+  await boat.delete({ ...double.settings, ...NO_KEYS }, double.of(workspace.id)?.id ?? '', AbortSignal.timeout(5000));
+  rig.setIntercept(double.intercept);
+  tunnel.headers = {};
+  setVariable(rig.services().db, 'dev', 'PLAIN', 'value', { kind: 'client' });
+  await waitFor(
+    () => JSON.stringify(double.tunnels.get(double.of(workspace.id)?.id ?? '')?.headers).includes('the-key'),
+    Boolean,
+  );
+});
+
+test('calls that begin together ask Boat once whether the sandbox is awake, and one after it slept asks again', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, workspace } = await rig.create();
+  const { workspaces } = rig.services();
+  const box = double.of(workspace.id)?.id ?? '';
+  const looks = () => rig.log.filter(({ method, path }) => method === 'GET' && path.endsWith(`/${box}`)).length;
+  const bind = () => workspaces.binding(id, workspace.id, AbortSignal.timeout(5000));
+  const before = looks();
+  await Promise.all([bind(), bind(), bind()]);
+  assert.equal(looks() - before, 1);
+  double.sleep(workspace.id);
+  await bind();
+  assert.equal(double.of(workspace.id)?.state, 'ready');
 });
 
 test("a caller in a hurry ends nobody else's wait for a tunnel, nor the search for a new address", async () => {

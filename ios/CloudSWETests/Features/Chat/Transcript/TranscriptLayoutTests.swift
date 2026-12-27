@@ -463,10 +463,9 @@ struct TranscriptLayoutTests {
         #expect(opened.last?.id == "r-3")
     }
 
-    @Test func hidesTodoAndQuestionToolsFromTheSteps() {
+    @Test func hidesQuestionToolsFromTheSteps() {
         let entries = [
             Sample.user(id: "1", at: S.retryStart),
-            Sample.tool("todo", arguments: [:], outcome: .succeeded(output: nil), id: "2", at: S.retryStart),
             Sample.tool("ask_user_question", arguments: [:], outcome: .succeeded(output: nil), id: "3", at: S.retryStart),
         ]
         #expect(rows(S.retrySession(), entries).allSatisfy { if case .tool = $0 { false } else { true } })

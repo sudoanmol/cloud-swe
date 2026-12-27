@@ -104,19 +104,3 @@ export const AnswerQuestionRequest = z.union([
 export type AnswerQuestionRequest = z.infer<typeof AnswerQuestionRequest>;
 
 export const QuestionParams = z.strictObject({ sessionId: SessionId, questionId: z.uuid() });
-export const TODO_LIMITS = { tasks: 100, subject: 500, description: 2000, activeForm: 200 } as const;
-export const TodoStatus = z.enum(['pending', 'in_progress', 'completed']);
-
-export type TodoStatus = z.infer<typeof TodoStatus>;
-
-export const Todo = z.strictObject({
-  id: z.int().positive(),
-  subject: z.string().min(1).max(TODO_LIMITS.subject),
-  description: z.string().max(TODO_LIMITS.description).optional(),
-  // The present-continuous label shown while the task is in progress.
-  activeForm: z.string().max(TODO_LIMITS.activeForm).optional(),
-  status: TodoStatus,
-  blockedBy: z.array(z.int().positive()).max(TODO_LIMITS.tasks),
-});
-
-export type Todo = z.infer<typeof Todo>;

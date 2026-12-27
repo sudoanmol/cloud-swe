@@ -23,7 +23,7 @@ test('a steer taken after a tool round is marked steered on snapshot, restart an
     await held.call(0);
     const steer = await send(session.id, 'Use pnpm, not npm', 'steer');
 
-    (await held.call(0)).finish(modelAnswer(model.id, [call('todo')]));
+    (await held.call(0)).finish(modelAnswer(model.id, [call('tool_search', { query: 'tests' })]));
     const next = await held.call(1);
     assert.match(next.body, /Use pnpm, not npm/, 'the run went on with the steer');
 

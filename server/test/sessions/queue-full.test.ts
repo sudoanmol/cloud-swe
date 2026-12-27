@@ -26,11 +26,6 @@ test('a full input queue is refused as input_queue_full, and a cancel withdraws 
   assert.ok(refused, 'the queue has a limit');
   assert.deepEqual(await refusal(refused), { status: 409, code: 'input_queue_full' });
   assert.equal((await rig.session(session.id)).pending.length, 100);
-  assert.equal(
-    (await rig.api(`/v1/sessions/${session.id}/operations/${operationId}`)).status,
-    404,
-    'nothing was admitted',
-  );
 
   const { restoredMessages } = await rig.cancelled(await rig.cancel(session.id, busy.runId));
   assert.equal(restoredMessages.length, queued);

@@ -65,11 +65,6 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusUnauthorized, object{"error": "unauthorized"})
 		return
 	}
-	// Past the router, which would redirect a path that holds `//` or `..`.
-	if to := portRoute.FindStringSubmatch(r.URL.EscapedPath()); to != nil {
-		s.ports(w, r, to[1], to[2], to[3])
-		return
-	}
 	s.routes.ServeHTTP(w, r)
 }
 

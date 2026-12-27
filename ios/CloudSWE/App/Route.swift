@@ -14,7 +14,6 @@ nonisolated enum Route: Hashable, Sendable, Identifiable {
     /// A read-only file, scrolled to `line` when a reply linked to one.
     case fileView(SessionID, path: String, line: Int?)
     case newChat, modelPicker, repoPicker
-    case todos(SessionID)
     /// One tool call's full output, named by its transcript entry.
     case commandOutput(SessionID, EntryID)
     case backgroundCommands(SessionID)
@@ -26,7 +25,7 @@ nonisolated enum Route: Hashable, Sendable, Identifiable {
     var isSheet: Bool {
         switch self {
         case .chat, .startingChat, .apiKey, .environment, .changes, .files, .fileView: false
-        case .newChat, .modelPicker, .repoPicker, .todos, .commandOutput, .backgroundCommands, .backgroundOutput: true
+        case .newChat, .modelPicker, .repoPicker, .commandOutput, .backgroundCommands, .backgroundOutput: true
         }
     }
 }

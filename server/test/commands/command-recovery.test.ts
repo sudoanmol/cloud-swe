@@ -246,7 +246,7 @@ test('after a restart, commands that still run are waited for while their sandbo
     const calls = [
       call('bash', { command: 'printf x >> runs.txt; sleep 2; cat runs.txt', timeout: 4 }),
       call('git_clone', { url: 'https://github.com/octo/hello' }),
-      call('bash_background', { command: 'printf y >> background.txt; sleep 60' }),
+      call('bash', { command: 'printf y >> background.txt; sleep 60', background: true }),
     ];
     // Nobody hears how they went.
     isOut = true;

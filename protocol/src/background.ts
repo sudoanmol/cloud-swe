@@ -27,7 +27,7 @@ const common = {
 };
 
 /**
- * A command that runs without a tool call: the agent started it with `bash_background`, or its `bash` call returned
+ * A command that runs without a tool call: the agent started it with `bash` in the background, or its `bash` call returned
  * before it ended. The server looks every few seconds at one the agent is to be woken for. Of another it learns only
  * when something reads the sandbox: the agent's tools, an output read or a stop, or a keep-alive tick during a run. A
  * sleeping sandbox freezes its commands, so one stays `running` while the sandbox is `stopped`.

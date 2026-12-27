@@ -5,11 +5,12 @@ import type { z } from 'zod';
 import { decode, type StateDb } from '../db/state.ts';
 import type { Result } from '../lib/errors.ts';
 import { cutText } from '../lib/text.ts';
-import { answers, type CallRef, messageText } from './entries.ts';
+import { type CallRef, messageText } from './entries.ts';
 import type { Input, Inputs } from './inputs.ts';
 import { type Delivered, type Ending, quoted, reportOf, type Said, Sender } from './said.ts';
 import { SessionStore, SUBAGENT, WORKER, type Worktree } from './session-store.ts';
 import type { RunModel, Transcript } from './store.ts';
+import { through } from './tool-call.ts';
 import type { ToolCallContext } from './tools.ts';
 
 // Chats that work together: an agent gives a task to a subagent, which is a chat of its own, and gets a report when it
@@ -200,9 +201,14 @@ type Outgoing = {
   call: CallRef | null;
   /** How far it is from a person's message, when that is not a step more than its sender. */
   hops?: number;
+  /** Whether it waits for the sender's commits before it goes out (`release`). */
+  isHeld?: boolean;
 };
 
-function write(db: StateDb, { operationId, from, to, mode, said, call, hops = hopsOf(db, from) + 1 }: Outgoing) {
+function write(
+  db: StateDb,
+  { operationId, from, to, mode, said, call, hops = hopsOf(db, from) + 1, isHeld = false }: Outgoing,
+) {
   const sender = Sender.parse(said);
 
   db.sql
@@ -210,7 +216,7 @@ function write(db: StateDb, { operationId, from, to, mode, said, call, hops = ho
       `INSERT INTO thread_deliveries
          (operation_id, from_session_id, to_session_id, kind, mode, hop_count, sender_json, text, call_entry_id, call_id,
           command_id, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       operationId,
@@ -224,6 +230,7 @@ function write(db: StateDb, { operationId, from, to, mode, said, call, hops = ho
       call?.entryId ?? null,
       call?.callId ?? null,
       sender.from.kind === 'command' ? sender.from.command.id : null,
+      isHeld ? 'held' : 'pending',
       new Date().toISOString(),
     );
 }
@@ -277,7 +284,7 @@ const saidOf = ({ sender_json, text }: SaidRow): Said => ({ ...decode(Sender, se
 
 // The result of the call that waited for a report, or that reads a command's output.
 const RESULT = `SELECT 1 FROM entries WHERE entries.session_id = to_session_id AND entries.kind = 'tool_result'
-  AND entries.assistant_entry_id = call_entry_id AND ${answers('call_id')}`;
+  AND entries.assistant_entry_id = call_entry_id AND entries.tool_call_id = call_id`;
 
 // A report that the call which waited for it gave to the agent.
 const HANDED_OVER = `kind = 'report' AND EXISTS (${RESULT} AND NOT entries.content_json ->> 'isError')`;
@@ -320,7 +327,7 @@ export const isTaskedSince = (db: StateDb, { id, parent }: Thread, since: string
       `SELECT 1 WHERE (
          SELECT min(created_at) FROM thread_deliveries WHERE from_session_id = ?1 AND to_session_id = ?2 AND status <> 'dropped' AND id > (
            SELECT coalesce(max(id), 0) FROM thread_deliveries WHERE from_session_id = ?2 AND to_session_id = ?1
-             AND kind = 'report' AND (status <> 'pending' OR ${HANDED_OVER})
+             AND kind = 'report' AND (status NOT IN ('held', 'pending') OR ${HANDED_OVER})
          )
        ) >= ?3`,
     )
@@ -340,16 +347,65 @@ export const take = (db: StateDb, { id }: Delivery): boolean =>
   db.sql.query("UPDATE thread_deliveries SET status = 'delivered' WHERE id = ? AND status = 'pending'").run(id)
     .changes === 1;
 
-/** The first report of a subagent, which the call that made it may wait for. */
-export function firstReport(db: StateDb, child: string): Said | undefined {
+/**
+ * The first report of a subagent, which the call that made it may wait for. `held` while it waits for the subagent's
+ * commits.
+ */
+export function firstReport(db: StateDb, child: string): Said | 'held' | undefined {
   const row = db.sql
-    .query<SaidRow, [string]>(
-      "SELECT sender_json, text FROM thread_deliveries WHERE from_session_id = ? AND kind = 'report' ORDER BY id LIMIT 1",
+    .query<SaidRow & { status: string }, [string]>(
+      "SELECT sender_json, text, status FROM thread_deliveries WHERE from_session_id = ? AND kind = 'report' ORDER BY id LIMIT 1",
     )
     .get(child);
 
+  if (row?.status === 'held') return 'held';
+
   return row ? saidOf(row) : undefined;
 }
+
+/** The reports for a chat that wait for the commits of the subagents they are from, oldest first. */
+export const heldReports = (db: StateDb, to: string): { id: number; from: string }[] =>
+  db.sql
+    .query<{ id: number; from: string }, [string]>(
+      `SELECT id, from_session_id AS "from" FROM thread_deliveries WHERE to_session_id = ? AND status = 'held' ORDER BY id`,
+    )
+    .all(to);
+
+/** Whether a report still waits: a stop may have taken it back. */
+export const isHeld = (db: StateDb, id: number): boolean =>
+  db.sql.query("SELECT 1 FROM thread_deliveries WHERE id = ? AND status = 'held'").get(id) !== null;
+
+/** Sends a held report on its way, with what became of the commits. Nothing when a stop has taken it back. */
+export const release = (db: StateDb, id: number, commits: string) =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET status = 'pending',
+         sender_json = json_set(sender_json, '$.after', coalesce(sender_json ->> '$.after', '') || ?)
+       WHERE id = ? AND status = 'held'`,
+    )
+    .run(commits, id);
+
+/** How it stands with the call that waits for a subagent's first report: `open`, let go by `letGo`, or ended by a stop. */
+export function waitOf(db: StateDb, child: string): 'open' | 'let go' | 'stopped' {
+  const task = db.sql
+    .query<{ status: string; call_id: string | null }, [string]>(
+      "SELECT status, call_id FROM thread_deliveries WHERE to_session_id = ? AND kind = 'task' ORDER BY id LIMIT 1",
+    )
+    .get(child);
+
+  if (!task || task.status === 'dropped') return 'stopped';
+
+  return task.call_id === null ? 'let go' : 'open';
+}
+
+/** The call that waits for a subagent's report returns without it, so the report comes as a message. */
+export const letGo = (db: StateDb, child: string) =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL
+       WHERE (to_session_id = ?1 AND kind = 'task') OR (from_session_id = ?1 AND kind = 'report')`,
+    )
+    .run(child);
 
 /** The call that waits for a subagent's first report, until there is one. */
 function awaitingCall(db: StateDb, child: string): CallRef | null {
@@ -383,7 +439,7 @@ function leftRunning(db: StateDb, { id, role }: Thread): string {
     .map((row) => `${row.id}: ${JSON.stringify(cutText(row.command, COMMAND_CHARS))}`);
 
   return commands.length > 0
-    ? `\n\nIt may have left these running in your sandbox. Read them with \`bash_output\`, and stop what nobody needs with \`bash_stop\`:\n${quoted(commands.join('\n'))}`
+    ? `\n\nIt may have left these running in your sandbox. Read one with ${through('bash_output', { id: '…' })}, and stop what nobody needs with ${through('bash_stop', { id: '…' })}:\n${quoted(commands.join('\n'))}`
     : '';
 }
 
@@ -398,8 +454,14 @@ export function takeFrom(worktree: Worktree | null): string {
   return `\n\nIts commits are on the branch \`${branch}\`, from its worktree \`~/${path}\`. This takes them: \`cd ~/${clone} && git merge ${branch}\`. If changes of yours are in the way, commit them first: a stash is shared with every worktree. What it didn't commit is only in that folder. When you no longer need the subagent, remove both: \`cd ~/${clone} && git worktree remove ~/${path} && git branch -d ${branch}\`. Git refuses while something there isn't committed or merged: look at it first.`;
 }
 
+/** How its parent gets the work of a subagent that was stopped and sends no report. */
+export const workOf = (db: StateDb, { id, role }: Thread): string =>
+  role === WORKER
+    ? `\n\nWhat subagent ${id} committed stays in its own sandbox, and comes to your clone with its next report. A message to it gets you one: ${through('thread_send', { session: id, message: '…' })}.`
+    : takeFrom(worktreeOf(db, id));
+
 /** What a subagent that stopped leaves its parent to take over. */
-export const leftBehind = (db: StateDb, child: Thread) => takeFrom(worktreeOf(db, child.id)) + leftRunning(db, child);
+export const leftBehind = (db: StateDb, child: Thread) => workOf(db, child) + leftRunning(db, child);
 
 /** How a subagent's last run ended. */
 function endingOf(run: Input | undefined): Ending {
@@ -408,15 +470,11 @@ function endingOf(run: Input | undefined): Ending {
   return { state: run?.status === 'cancelled' ? 'cancelled' : 'completed' };
 }
 
-/** A call that waited for a report ended without it, so the report comes as a message. */
-export const disown = (db: StateDb, { entryId, callId }: CallRef) =>
-  db.sql
-    .query('UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL WHERE call_entry_id = ? AND call_id = ?')
-    .run(entryId, callId);
-
 /**
  * Reports to the parent when a subagent's task has ended, and returns the parent then. Part of the write that ends a run.
- * Not while another run is sure to come: for the next message, or for a command that is to wake it. `ending` says how it ended when that is not how its last run did.
+ * Not while another run is sure to come: for the next message, or for a command that is to wake it. The report of one
+ * with a sandbox of its own is held until its commits were brought. `ending` says how it ended when that is not how its
+ * last run did.
  */
 export function taskEnded(host: Host, ending?: Ending): string | undefined {
   const { store, inputs, transcript } = host;
@@ -430,13 +488,17 @@ export function taskEnded(host: Host, ending?: Ending): string | undefined {
   const last = transcript.newest(conversationId, 'assistant');
   const answer = last?.kind === 'assistant' ? messageText(last.message.content).trim() : '';
 
+  const isHeld = child.role === WORKER;
+  const left = isHeld ? '' : leftBehind(db, child);
+
   write(db, {
     operationId: OperationId.parse(crypto.randomUUID()),
     from: id,
     to: child.parent,
     mode: 'steer',
-    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer, leftBehind(db, child)),
+    said: reportOf(db, id, ending ?? endingOf(inputs.lastPlaced(conversationId)), answer, left),
     call: awaitingCall(db, id),
+    isHeld,
   });
   db.sql.query('UPDATE sessions SET owes_report = 0 WHERE id = ?').run(id);
 
@@ -457,7 +519,7 @@ export function waitsFor(db: StateDb, id: string): 'subagents' | 'command' | und
   const row = db.sql
     .query<{ kind: 'report' | 'command' }, [string]>(
       `SELECT kind FROM thread_deliveries
-       WHERE to_session_id = ? AND status = 'pending' AND kind IN ('report', 'command') AND NOT (${HANDED_OVER})
+       WHERE to_session_id = ? AND status IN ('held', 'pending') AND kind IN ('report', 'command') AND NOT (${HANDED_OVER})
        LIMIT 1`,
     )
     .get(id);
@@ -552,7 +614,7 @@ export function closeTask(db: StateDb, { id, parent }: Thread): boolean {
 
     const dropped = db.sql
       .query(
-        `UPDATE thread_deliveries SET status = 'dropped' WHERE status = 'pending'
+        `UPDATE thread_deliveries SET status = 'dropped' WHERE status IN ('held', 'pending')
            AND ((from_session_id = ?2 AND to_session_id = ?1) OR (from_session_id = ?1 AND to_session_id = ?2))`,
       )
       .run(id, parent);

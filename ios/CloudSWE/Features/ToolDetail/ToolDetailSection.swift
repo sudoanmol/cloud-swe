@@ -58,13 +58,6 @@ struct ToolDetailSection: View {
             }
         case .fields(let fields):
             rows(fields, row: fieldRow)
-        case .calls(let calls):
-            card {
-                VStack(alignment: .leading, spacing: DSSpacing.sm) {
-                    ForEach(calls) { call in NestedCallRow(call: call) }
-                }
-                .padding(DSSpacing.lg)
-            }
         }
     }
 
@@ -151,66 +144,5 @@ private struct RowSpacing: ViewModifier {
             .padding(.vertical, DSSpacing.md)
             .frame(minHeight: DSSize.minTapTarget)
             .contentShape(Rectangle())
-    }
-}
-
-/// One call a code-mode script made, with its status and time.
-private struct NestedCallRow: View {
-    let call: NestedCallSummary
-
-    /// The status icon's column: an error starts past it, under the call's name.
-    private static let iconWidth: CGFloat = 14
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DSSpacing.lineGap) {
-            HStack(spacing: DSSpacing.sm) {
-                Group {
-                    if call.status.known == .running {
-                        ArcSpinner(size: 12)
-                    } else {
-                        Image(systemName: icon.symbol)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(icon.color)
-                    }
-                }
-                .frame(width: Self.iconWidth)
-                Text(call.name)
-                    .font(DSType.codeSmall)
-                    .foregroundStyle(DSColor.textPrimary)
-                Text(call.argumentsPreview)
-                    .font(DSType.codeSmall)
-                    .foregroundStyle(DSColor.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: DSSpacing.sm)
-                if let milliseconds = call.durationMs {
-                    Text(Self.duration(milliseconds))
-                        .font(DSType.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(DSColor.textSecondary)
-                }
-            }
-            if let error = call.error, !error.isEmpty {
-                Text(error)
-                    .font(DSType.footnote)
-                    .foregroundStyle(DSColor.statusError)
-                    .lineLimit(2)
-                    .padding(.leading, Self.iconWidth + DSSpacing.sm)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var icon: (symbol: String, color: Color) {
-        switch call.status.known {
-        case .succeeded: ("checkmark.circle", DSColor.statusSuccess)
-        case .failed: ("xmark.circle", DSColor.statusError)
-        case .interrupted: ("minus.circle", DSColor.textTertiary)
-        case .running, nil: ("circle", DSColor.textTertiary)
-        }
-    }
-
-    private static func duration(_ milliseconds: Double) -> String {
-        milliseconds < 1_000 ? "\(Int(milliseconds.rounded()))ms" : String(format: "%.1fs", milliseconds / 1_000)
     }
 }

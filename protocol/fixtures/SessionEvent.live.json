@@ -13,7 +13,6 @@
     "tools": [
       {
         "toolCallId": "toolu_01",
-        "parentToolCallId": null,
         "name": "bash",
         "arguments": {
           "command": "pnpm test"
@@ -22,15 +21,6 @@
           "kind": "running",
           "output": "Running 12 tests"
         },
-        "nestedCalls": [
-          {
-            "localId": 1,
-            "name": "read",
-            "argumentsPreview": "src/auth.ts",
-            "status": "succeeded",
-            "durationMs": 12
-          }
-        ],
         "images": [
           {
             "attachmentId": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",

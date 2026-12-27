@@ -56,6 +56,8 @@ if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /et
 
   [[ -e $keys/ssh.key ]] || ssh-keygen -q -t ed25519 -N '' -C cloud-swe -f $keys/ssh.key
   chown -R $tunnels: $keys
+  install -D -m 644 "$release/deploy/cloud-swe-backup-tunnels.conf" /etc/systemd/system/cloud-swe-backup.service.d/tunnels.conf
+  systemctl daemon-reload
 
   replace_tunnels() {
     local unit=/etc/systemd/system/$tunnels.service

@@ -310,17 +310,23 @@ const HOSTS: Readonly<Record<string, ModelProvider>> = {
   'api.openai.com': 'openai',
 };
 
+/** The provider a request goes to, or undefined for any other address. */
+export const providerOf = (url: string) => HOSTS[new URL(url).hostname];
+
 /**
  * The three providers, answering a script in its order. Each checks a request as the real one does and refuses it with
  * status 400. `asked` holds the requests they took, `refused` why they took none.
  */
-export function providers(...script: Said[]) {
+export const providers = (...script: Said[]) => answering(() => script.shift());
+
+/** The same, with an answer chosen by what is asked. */
+export function answering(choose: (body: string) => Said | undefined | Promise<Said | undefined>) {
   const asked: Asked[] = [];
   const refused: string[] = [];
 
   const outbound = async (request: Request) => {
-    const { hostname, pathname } = new URL(request.url);
-    const provider = HOSTS[hostname];
+    const { pathname } = new URL(request.url);
+    const provider = providerOf(request.url);
 
     if (!provider) return undefined;
     const body = await request.text();
@@ -339,7 +345,7 @@ export function providers(...script: Said[]) {
       return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
     }
 
-    const said = script.shift();
+    const said = await choose(body);
 
     if (!said) throw new Error('The script has no answer left');
     const { status } = said;

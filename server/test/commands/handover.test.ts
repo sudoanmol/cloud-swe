@@ -216,7 +216,7 @@ test('a call that reads the end of a command is the only one to tell of it', asy
 test('two commands that end at once are both told of', async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const session = await rig.create();
-  const wakes = call('bash_background', { command: until('two'), wake: true });
+  const wakes = call('bash', { command: until('two'), background: true, wake: true });
   await handOver(rig, session, [slow('one'), wakes]);
   await letEnd(session, 'one', 'two');
   await waitFor(() => told(rig, ENDED) === 2, Boolean);
@@ -289,7 +289,7 @@ test('a chat is told that its sandbox was deleted with the command it waited for
 test('a job that only a background command asked for looks at it, and wakes the agent', async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const session = await rig.create();
-  await handOver(rig, session, [call('bash_background', { command: until('go'), wake: true })]);
+  await handOver(rig, session, [call('bash', { command: until('go'), background: true, wake: true })]);
   await letEnd(session, 'go');
   await waitFor(() => told(rig, ENDED) === 1, Boolean);
   assert.equal((await rig.settled(session.id)).run.kind, 'completed');

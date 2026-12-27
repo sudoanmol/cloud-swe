@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CancelRunResponse } from '@cloud-swe/protocol';
-
 import { heldRig } from '../support/held-rig.ts';
 import { refusal } from '../support/rig.ts';
 
@@ -40,10 +38,6 @@ test('steering, FIFO follow-ups and run-targeted cancellation survive retries an
     { operationId: drop.operationId, mode: 'followUp', text: 'withdraw this queued input', attachments: [] },
   ]);
   assert.deepEqual(await rig.cancelled(await cancel(drop, cancelId)), cancelReceipt);
-  assert.deepEqual(
-    CancelRunResponse.parse(await (await rig.api(`/v1/sessions/${sessionId}/operations/${cancelId}`)).json()),
-    cancelReceipt,
-  );
   assert.deepEqual((await getSession()).run, { kind: 'running', runId: first.runId });
   assert.equal((await getSession()).pending.length, 5);
   assert.equal((await rig.send(sessionId, 'wrong action', cancelId)).status, 409);

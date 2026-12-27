@@ -62,7 +62,6 @@ nonisolated enum ConversationSamples {
             outcome: outcome,
             structuredOutput: tool.structuredOutput,
             details: tool.details,
-            nestedCalls: tool.nestedCalls,
             images: tool.images
         )
         return Entry(id: EntryID(id), createdAt: base.createdAt, body: .tool(changed))

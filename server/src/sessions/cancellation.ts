@@ -7,7 +7,8 @@ import { sameRequest } from '../db/state.ts';
 import type { Input } from '../harness/inputs.ts';
 import { asRead, isPersons } from '../harness/said.ts';
 import { CancelOperation } from '../harness/session-store.ts';
-import { closeTask, isTaskedSince, subagents, takeFrom, taskEnded, worktreeOf } from '../harness/threads.ts';
+import { closeTask, isTaskedSince, subagents, taskEnded, type Thread, workOf } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { type RunHost, runState } from './run-state.ts';
@@ -105,15 +106,18 @@ export function admitCancellation(
  * Stops the subagents that are at work on a task of the session's, and takes back the reports it hasn't read. Only those
  * whose task it gave them since `since`, if that is given. Returns the ones it hears no more of. Called inside a transaction.
  */
-export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'threads'>, since?: string): string[] {
+export function stopSubagents({ store, threads }: Pick<ToolHost, 'store' | 'threads'>, since?: string): Thread[] {
   return subagents(store.db, store.id).flatMap((child) => {
     if (since !== undefined && !isTaskedSince(store.db, child, since)) return [];
     if (child.owesReport) threads.stop(child.id);
 
     // One the person talks to directly goes on.
-    return closeTask(store.db, child) || child.owesReport ? [child.id] : [];
+    return closeTask(store.db, child) || child.owesReport ? [child] : [];
   });
 }
+
+/** The ID that a text gives as an example of how to look at one of several. */
+const oneOf = ([first = '…', ...others]: readonly string[]) => (others.length > 0 ? '…' : first);
 
 /**
  * Ends what would start the session again after a stop: its subagents, and the commands it is to be woken for. Those a
@@ -128,11 +132,13 @@ export function dismissWork(host: Dismissing) {
   const lost = [
     ...(stopped.length > 0
       ? [
-          `No report comes from the subagents ${stopped.join(', ')}: \`thread_read\` shows how far they got.${stopped.map((id) => takeFrom(worktreeOf(store.db, id))).join('')}`,
+          `No report comes from the subagents ${stopped.map(({ id }) => id).join(', ')}: ${through('thread_read', { session: oneOf(stopped.map(({ id }) => id)) })} shows how far they got.${stopped.map((child) => workOf(store.db, child)).join('')}`,
         ]
       : []),
     ...(commands.length > 0
-      ? [`You are not woken for the background commands ${commands.join(', ')}: \`bash_output\` shows how they stand.`]
+      ? [
+          `You are not woken for the background commands ${commands.join(', ')}: ${through('bash_output', { id: oneOf(commands) })} shows how they stand.`,
+        ]
       : []),
   ];
 

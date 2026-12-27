@@ -43,14 +43,12 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-25. Which provider a sandbox is at, and where it keeps the
+  Last confirmed against the code on 2026-12-26. Which provider a sandbox is at, and where it keeps the
   records, change no step. A call that runs again after a restart may have to wait until its sandbox can be reached,
   which is a ToolRead that comes late. A silent verdict on a command nobody asked to stop is confirmed by watching for
   one more heartbeat: that is one more ToolRead before ToolSilent, and time is left out, so it has no step of its own. A call aborted after its record is saved leaves the
   record as it is, so stopping the server is the same step as a crash. A cancel's check and the
-  reconciler share one read, of the open records and then of their calls' results. A script's command counts as its
-  script's: that call's result ends both (answers in harness/entries.ts), and after a restart the script isn't run
-  again, which is a call that ends without having read its command.
+  reconciler share one read, of the open records and then of their calls' results.
   Hearing that a command ended only brings the next ToolRead forward: the progress file still says how it ended.
   The keep-alive reads the records too, to wait for room only for a command that a call waits for, or that is to
   wake the agent.

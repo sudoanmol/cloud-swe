@@ -1,20 +1,16 @@
 import { posix } from 'node:path';
 
-import { SessionId } from '@cloud-swe/protocol';
-import { z } from 'zod';
-
 import { envFilePath, syncSandbox } from '../environments/sync.ts';
 import { Inputs } from '../harness/inputs.ts';
-import { ownSubagent } from '../harness/orchestrator.ts';
-import { SessionStore, type StoredRepo, WORKER } from '../harness/session-store.ts';
+import { quoted } from '../harness/said.ts';
+import { SessionStore, type StoredRepo } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
-import { waitsFor } from '../harness/threads.ts';
+import { thread, waitsFor } from '../harness/threads.ts';
+import { through } from '../harness/tool-call.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
-import { defineTool } from '../harness/tools.ts';
 import { untilAborted } from '../lib/concurrency.ts';
 import { logFault, renderMessage } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
-import { text } from '../lib/tool-result.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
 import { MAX_TRANSFER_BYTES } from '../sandboxes/provider.ts';
 import { atLastCommit, IN_COPY } from './worktree.ts';
@@ -29,9 +25,16 @@ const BUNDLE_SECONDS = 25;
 const START_MS = 300_000;
 const LISTED_COMMITS = 20;
 const LISTED_PATHS = 5;
+// Of a list with a path on each line, the first few and how many more there are, on one line.
+const FIRST_PATHS = `awk 'NR <= ${LISTED_PATHS} { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > ${LISTED_PATHS}) printf ", and %d more", NR - ${LISTED_PATHS} }'`;
+// Bringing commits home takes this long at most, or the report would wait for a sandbox that doesn't answer.
+const HANDOVER_MS = 300_000;
+const FAILURE_CHARS = 1000;
 
 // Where a copy of a sandbox keeps the branches it came with, so that they don't count as the subagent's work.
 const COPIED = 'refs/cloud-swe/copied';
+// Where a clone keeps what each branch of a subagent's was at when it came, to see whether the agent committed on it.
+const BROUGHT = 'refs/cloud-swe/brought';
 
 /** The newest work in a clone, and what GitHub's default branch doesn't have of it. */
 type Packed = {
@@ -42,11 +45,11 @@ type Packed = {
   bundle: Uint8Array | undefined;
   /** How many commits on other branches aren't in it. */
   elsewhere: number;
-  /** Whether there are changes that aren't committed, and so aren't in it. */
-  isPartial: boolean;
+  /** The first files with changes that aren't committed, and so aren't in it. Empty when there are none. */
+  uncommitted: string;
 };
 
-const PACKED = /^([0-9a-f]{40,64}) (\S+) (\d+) (\d+) (\d+)$/;
+const PACKED = /^([0-9a-f]{40,64}) (\S+) (\d+) (\d+)(?: (.*))?$/;
 const TOO_LARGE = 'too large';
 
 const within = (signal: AbortSignal | undefined) =>
@@ -58,9 +61,9 @@ type Given = Pick<StoredRepo, 'path'> & { start: NonNullable<StoredRepo['start']
  * Packs the newest commit of a subagent's clone, or of the branch it began on when that one has nothing new.
  * Only what came since it began counts as new, but the bundle has everything that GitHub's default branch doesn't: the
  * other side may have lost the commit it began at, and another branch may be deleted at GitHub at any time. When that is
- * too large, only what is new goes along. Undefined without a clone or a commit.
+ * too large, only what is new goes along. Throws without a clone or a commit.
  */
-async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSignal): Promise<Packed | undefined> {
+async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSignal): Promise<Packed> {
   const root = await sandbox.root();
   const file = platformPath(root, `packed-${crypto.randomUUID()}.bundle`);
   const refs = ['HEAD', `refs/heads/${start.branch}`];
@@ -86,7 +89,7 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
     `  fits "$@" || { [ -n "$began" ] && fits "$@" "$began"; } || { rm -f ${quote(file)}; echo ${quote(TOO_LARGE)}; exit 0; }`,
     'fi',
     `elsewhere=$(git rev-list --count --branches --not "$commit" "$@" $began ${old}) || exit 1`,
-    'echo "$commit $ref $count $elsewhere $(git status --porcelain | wc -l)"',
+    `echo "$commit $ref $count $elsewhere $(git status --porcelain --no-renames | cut -c4- | ${FIRST_PATHS})"`,
   ];
 
   // Stopping the run ends only the wait.
@@ -98,13 +101,13 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
 
   if (answer === TOO_LARGE)
     throw new Error(
-      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, or too long to pack, so they can't be handed over`,
+      `The new commits in ${path} take more than ${MAX_TRANSFER_BYTES / 1_048_576} MiB, or too long to pack.`,
     );
 
-  const [, commit, ref, count, elsewhere, changed] = PACKED.exec(answer) ?? [];
+  const [, commit, ref, count, elsewhere, uncommitted = ''] = PACKED.exec(answer) ?? [];
 
-  if (!commit || !ref || !refs.includes(ref)) return undefined;
-  const packed = { commit, ref, bundle: undefined, elsewhere: Number(elsewhere), isPartial: changed !== '0' };
+  if (!commit || !ref || !refs.includes(ref)) throw new Error(`It has no clone at ~/${path} with a commit.`);
+  const packed = { commit, ref, bundle: undefined, elsewhere: Number(elsewhere), uncommitted };
 
   if (count === '0') return packed;
 
@@ -136,7 +139,7 @@ export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<str
       'export GIT_OPTIONAL_LOCKS=0 LC_ALL=C',
       // What a copy loses (`atLastCommit`). Unlike `git diff`, `git status` keeps to the setting above.
       `{ git status --porcelain --no-renames -uno --ignore-submodules=all | cut -c4-; git clean -nd | sed -n 's/^Would remove //p'; } |`,
-      `  awk 'NR <= ${LISTED_PATHS} { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > ${LISTED_PATHS}) printf ", and %d more", NR - ${LISTED_PATHS} }'`,
+      `  ${FIRST_PATHS}`,
     ];
 
     const { exitCode, stdout } = await untilAborted(sandbox.exec(script.join('\n'), PACK_MS), signal);
@@ -218,25 +221,26 @@ function isAtWork({ store: { db } }: ToolHost, id: string): boolean {
 
 /** Packs what a subagent committed since it began, in its own sandbox, which is woken for it. */
 async function packSubagent(host: ToolHost, id: string, given: Given, signal: AbortSignal) {
-  const packed = await host.workspaces.whileActive(
-    id,
-    workspaceOf(host, id),
-    (sandbox) => pack(sandbox, given, signal),
-    { isSpare: false, after: isAtWork(host, id) ? 'idle' : 'spent' },
+  const packed = await untilAborted(
+    host.workspaces.whileActive(id, workspaceOf(host, id), (sandbox) => pack(sandbox, given, signal), {
+      isSpare: false,
+      after: isAtWork(host, id) ? 'idle' : 'spent',
+    }),
+    signal,
   );
 
   if (packed.ok) return packed.value;
+  if (packed.refused === 'expired') throw new CommitsGone(`Its sandbox was deleted, and they are gone with it.`);
 
   throw new Error(
     {
-      expired: `The sandbox of subagent ${id} was deleted, and its commits with it`,
       no_memory: renderMessage('sandbox_no_memory'),
       no_machine: renderMessage('sandbox_no_machine'),
       no_starts: renderMessage('sandbox_no_starts'),
       too_many: renderMessage('sandbox_too_many'),
-      refused: `The sandbox service refused to wake the sandbox of subagent ${id}`,
-      unavailable: `The sandbox of subagent ${id} could not be woken; try again`,
-      not_ready: `The sandbox of subagent ${id} is not ready yet; try again`,
+      refused: 'The sandbox service refused to wake its sandbox.',
+      unavailable: 'Its sandbox could not be woken.',
+      not_ready: 'Its sandbox is not ready yet.',
     }[packed.refused],
   );
 }
@@ -253,57 +257,154 @@ function sharedRepo({ store }: ToolHost, id: string): { given: Given; path: stri
   return { given: { path: theirs.path, start: theirs.start }, path: ours.path };
 }
 
-/** What isn't in the commits that came. */
-const notPacked = ({ elsewhere, isPartial }: Packed) =>
+/** What isn't in the commits that came, in words for the agent. */
+const notPacked = ({ elsewhere, uncommitted }: Packed) =>
   [
     ...(elsewhere > 0 ? [`It has commits on other branches that aren't in it: ${elsewhere}.`] : []),
-    ...(isPartial ? ['It also has changes that it did not commit.'] : []),
-  ].join(' ');
+    ...(uncommitted ? [`It has changes that it did not commit:\n${quoted(uncommitted)}`] : []),
+  ]
+    .map((line) => `\n${line}`)
+    .join('');
 
-export const pullTool = (host: ToolHost) =>
-  defineTool({
-    name: 'pull_subagent_commits',
-    description:
-      "Get what a subagent of yours with a sandbox of its own committed in your base repository into your own clone, as a branch `subagent/<name>`. It merges nothing: look at the branch, then take what you want. Call it again for the subagent's later commits. The branch then moves to its newest one, so don't commit on it yourself.",
-    parameters: z.object({ session: SessionId }),
-    replay: 'safe',
-    async execute({ session }, { signal }) {
-      const { id, role, owesReport } = ownSubagent(host, session);
+/** Runs a script in the chat's own clone, and gives what it printed. Throws with that when it fails. */
+async function inClone(sandbox: Sandbox, path: string, script: readonly string[], signal: AbortSignal) {
+  const lines = ['exec 2>&1', `cd -- ${quote(path)} || exit 1`, ...script];
+  const { exitCode, stdout } = await untilAborted(sandbox.exec(lines.join('\n'), PACK_MS), signal);
+  const said = stdout.trim();
 
-      if (role !== WORKER) return text(`Subagent ${id} works in your sandbox, so its commits are there already.`);
-      const { given, path } = sharedRepo(host, id);
-      const { branch } = given.start;
-      // First, so that the subagent's sandbox isn't woken for a chat whose own can't be.
-      const sandbox = await toolWorkspace(host, signal);
-      await syncSandbox(host, sandbox);
-      const packed = await packSubagent(host, id, given, signal);
-      // It has handed its work over, so its sandbox can give its memory back. A later message or pull wakes it.
-      if (!owesReport && !isAtWork(host, id)) void host.workspaces.sleep(id, workspaceOf(host, id));
+  if (exitCode !== 0) throw new Error(`Git in your clone ~/${path} said: ${said.slice(-FAILURE_CHARS)}`);
 
-      if (!packed) return text(`Subagent ${id} has no clone at ${given.path}, so there is nothing to get.`, true);
+  return said;
+}
 
-      if (!packed.bundle)
-        return text(`Subagent ${id} has committed nothing new in ${given.path}. ${notPacked(packed)}`.trim());
-      const file = await upload(sandbox, `${crypto.randomUUID()}.bundle`, packed.bundle, signal);
+/**
+ * Where commits go in the chat's clone. `free` is a branch to load them into: the subagent's own, unless the agent has it
+ * open somewhere or has committed on it, and then the next one with a number, so nothing of the agent's ever moves. `have`
+ * is one that is at the newest commit already, as after a restart, and `merged` says that the agent has taken it.
+ */
+const PLACE = /^(?:(merged)|(have|free) (\S+))$/;
 
-      const script = [
-        `trap ${quote(`rm -f ${quote(file)}`)} EXIT`,
-        'exec 2>&1',
-        `cd -- ${quote(path)} || exit 1`,
-        `load() { git fetch -q --no-tags ${quote(file)} ${quote(`+${packed.ref}:refs/heads/${branch}`)}; }`,
-        // The subagent may build on commits that GitHub has and this clone hasn't seen.
-        'load 2>/dev/null || { GIT_TERMINAL_PROMPT=0 timeout 30 git fetch -q origin; load; } || exit 1',
-        `git log --oneline -${LISTED_COMMITS} ${quote(`HEAD..${branch}`)}`,
-        // Histories that share nothing have no such difference.
-        `git diff --shortstat ${quote(`HEAD...${branch}`)} 2>/dev/null || true`,
-      ].join('\n');
+const findPlace = (branch: string, commit: string) => [
+  `commit=${commit} name=${quote(branch)} number=1`,
+  '! git merge-base --is-ancestor "$commit" HEAD 2>/dev/null || { echo merged; exit 0; }',
+  "open=$(git worktree list --porcelain | sed -n 's|^branch refs/heads/||p')",
+  'while tip=$(git rev-parse -q --verify "refs/heads/$name"); do',
+  '  [ "$tip" != "$commit" ] || { echo "have $name"; exit 0; }',
+  `  [ "$tip" != "$(git rev-parse -q --verify "${BROUGHT}/$name")" ] || grep -qxF -- "$name" <<< "$open" || break`,
+  `  number=$((number + 1)); name=${quote(branch)}-$number`,
+  'done',
+  'echo "free $name"',
+];
 
-      const { exitCode, stdout } = await untilAborted(sandbox.exec(script, PACK_MS), signal);
+/** Loads a bundle into the chat's clone as a branch. */
+async function load(
+  host: ToolHost,
+  sandbox: Sandbox,
+  target: { path: string; name: string; file: string; ref: string },
+  signal: AbortSignal,
+) {
+  const { path, name, file, ref } = target;
+  const into = [`refs/heads/${name}`, `${BROUGHT}/${name}`].map((to) => quote(`+${ref}:${to}`)).join(' ');
+  // The agent may be using Git right now, and what it fetched last stays what it fetched last.
+  const fetch = `git fetch -q --no-tags --no-write-fetch-head ${quote(file)} ${into}`;
 
-      if (exitCode !== 0) return text(`The commits could not be loaded into ${path}:\n${stdout}`, true);
-      const loaded =
-        `The commits of subagent ${id} are on the branch ${branch} in ${path}. ${notPacked(packed)}`.trim();
+  try {
+    await inClone(sandbox, path, [fetch], signal);
+  } catch {
+    signal.throwIfAborted();
+    // The subagent may build on commits that GitHub has and this clone hasn't seen.
+    await syncSandbox(host, sandbox);
+    const origin = 'GIT_TERMINAL_PROMPT=0 timeout 30 git fetch -q --no-write-fetch-head origin';
+    await inClone(sandbox, path, [`${origin} || exit 1`, fetch], signal);
+  }
+}
 
-      return text(`${loaded}\n\n${stdout}`.trim());
-    },
-  });
+/** Puts what a subagent committed into the chat's own clone, and says where it is. */
+async function unpack(
+  host: ToolHost,
+  id: string,
+  packed: Packed & { bundle: Uint8Array },
+  branch: string,
+  path: string,
+  signal: AbortSignal,
+) {
+  const sandbox = await untilAborted(toolWorkspace(host), signal);
+  // A login shell's profile may have printed something first.
+  const answer = (await inClone(sandbox, path, findPlace(branch, packed.commit), signal)).split('\n').at(-1) ?? '';
+  const [, merged, found, name] = PLACE.exec(answer) ?? [];
+
+  if (merged) return `Your checkout ~/${path} has all that it committed.`;
+  if (!name) throw new Error(`Your clone ~/${path} could not be looked at`);
+
+  if (found === 'free') {
+    // One name for each subagent, so a server that dies here leaves no second file.
+    const file = await upload(sandbox, `brought-${id}.bundle`, packed.bundle, signal);
+
+    try {
+      await load(host, sandbox, { path, name, file, ref: packed.ref }, signal);
+    } finally {
+      await sandbox.exec(`rm -f ${quote(file)}`, 5_000).catch(() => undefined);
+    }
+  }
+
+  const listed = await inClone(
+    sandbox,
+    path,
+    [
+      `git log --oneline -${LISTED_COMMITS} ${quote(`HEAD..${name}`)}`,
+      // Histories that share nothing have no such difference.
+      `git diff --shortstat ${quote(`HEAD...${name}`)} 2>/dev/null || true`,
+    ],
+    signal,
+  );
+
+  const why =
+    name === branch ? '' : ` \`${branch}\` is open in a worktree or has commits of yours, so it is as it was.`;
+
+  return `What it committed is on the branch \`${name}\` in your clone ~/${path}.${why} Nothing was merged: \`git merge ${name}\` there takes it, and \`git worktree add\` opens it beside your files.\n${quoted(listed)}`;
+}
+
+/** The subagent's commits are gone for good, so asking for them again is no use. */
+class CommitsGone extends Error {}
+
+type Bringing = {
+  /** Whether anybody still wants them: a stop takes back the report that waits for them. */
+  isWanted: () => boolean;
+  /** Aborted when the server stops. The next one begins again, which brings nothing twice. */
+  stopped: AbortSignal;
+};
+
+/**
+ * Brings what a subagent with a sandbox of its own committed into the clone of the chat that made it, and says what came,
+ * for the end of its report. When that fails it says why, and how to try again. Only a stop of the server makes it throw.
+ */
+export async function bringCommits(host: ToolHost, id: string, { isWanted, stopped }: Bringing): Promise<string> {
+  const late = AbortSignal.timeout(HANDOVER_MS);
+  const signal = AbortSignal.any([stopped, late]);
+
+  try {
+    const { given, path } = sharedRepo(host, id);
+    // First, while its sandbox is still awake. Without commits, the one of the chat isn't woken.
+    const packed = await packSubagent(host, id, given, signal);
+    const { bundle } = packed;
+    if (!isWanted()) return '';
+
+    const came = bundle
+      ? await unpack(host, id, { ...packed, bundle }, given.start.branch, path, signal)
+      : 'It committed nothing new.';
+
+    // Its work is handed over, so its sandbox can give its memory back. A message wakes it.
+    if (!thread(host.store.db, id)?.owesReport && !isAtWork(host, id))
+      void host.workspaces.sleep(id, workspaceOf(host, id));
+
+    return `\n\n${came}${notPacked(packed)}`;
+  } catch (error) {
+    stopped.throwIfAborted();
+    logFault('Commits not handed over', error, { chat: host.store.id, subagent: id });
+    const said = error instanceof Error ? error.message : String(error);
+    const why = late.aborted ? `It took longer than ${HANDOVER_MS / 60_000} minutes.` : said;
+    const again = `They are still in its sandbox, and its next report tries again. A message gets you one: ${through('thread_send', { session: id, message: 'Report again' })}.`;
+
+    return `\n\nIts commits did not come to your clone. ${why}${error instanceof CommitsGone ? '' : `\n${again}`}`;
+  }
+}

@@ -83,15 +83,6 @@
           "createdAt": "2026-11-16T09:30:00.000Z"
         }
       ],
-      "todos": [
-        {
-          "id": 1,
-          "subject": "Fix the token check",
-          "activeForm": "Fixing the token check",
-          "status": "in_progress",
-          "blockedBy": []
-        }
-      ],
       "backgroundCommands": [
         {
           "id": "9e0f1a2b-3c4d-4e5f-8a7b-8c9d0e1f2a3b",
@@ -159,7 +150,6 @@
           "createdAt": "2026-11-16T09:31:00.000Z",
           "kind": "tool",
           "toolCallId": "toolu_01",
-          "parentToolCallId": null,
           "name": "bash",
           "arguments": {
             "command": "pnpm test"
@@ -168,15 +158,6 @@
             "kind": "succeeded",
             "output": "12 passed"
           },
-          "nestedCalls": [
-            {
-              "localId": 1,
-              "name": "read",
-              "argumentsPreview": "src/auth.ts",
-              "status": "succeeded",
-              "durationMs": 12
-            }
-          ],
           "images": [
             {
               "attachmentId": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",
@@ -200,7 +181,6 @@
       "tools": [
         {
           "toolCallId": "toolu_01",
-          "parentToolCallId": null,
           "name": "bash",
           "arguments": {
             "command": "pnpm test"
@@ -209,15 +189,6 @@
             "kind": "running",
             "output": "Running 12 tests"
           },
-          "nestedCalls": [
-            {
-              "localId": 1,
-              "name": "read",
-              "argumentsPreview": "src/auth.ts",
-              "status": "succeeded",
-              "durationMs": 12
-            }
-          ],
           "images": [
             {
               "attachmentId": "4f5a6b7c-8d9e-4f0a-9b2c-3d4e5f6a7b8c",

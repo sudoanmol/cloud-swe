@@ -8,7 +8,6 @@ import { cutText } from '../lib/text.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import { questionProjection } from '../tools/questions.ts';
-import { readTodos } from '../tools/todo.ts';
 import { compactionState, pendingMessages, type RunHost, runState } from './run-state.ts';
 
 /**
@@ -53,7 +52,6 @@ export function sessionProjection(
     ...sessionCore(host),
     ...compactionState(host, conversationId),
     repos: store.checkouts().map(({ url, path }) => ({ url, path, base: url === baseUrl })),
-    todos: readTodos(transcript, conversationId),
     backgroundCommands: backgroundProjection(store),
     usage: transcript.usage(),
     model: transcript.requireConversation(conversationId).model,

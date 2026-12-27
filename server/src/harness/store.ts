@@ -4,7 +4,6 @@ import type { Usage } from '@earendil-works/pi-ai';
 import { decode, encode, type StateDb } from '../db/state.ts';
 import { redactSecrets } from '../lib/redact.ts';
 import {
-  answers,
   type CallRef,
   decodeEntry,
   encodeEntry,
@@ -238,7 +237,7 @@ export class Transcript {
     return !this.#db.sql
       .query(
         `SELECT 1 FROM entries WHERE session_id = ?1 AND kind = 'tool_result' AND id > ?2
-           AND assistant_entry_id = ?2 AND ${answers('?3')}`,
+           AND assistant_entry_id = ?2 AND tool_call_id = ?3`,
       )
       .get(this.#session, entryId, callId);
   }
@@ -282,40 +281,5 @@ export class Transcript {
     this.#db.sql
       .query('UPDATE sessions SET usage_json = ? WHERE id = ?')
       .run(encode(SessionUsage, total), this.#session);
-  }
-
-  /** The task list as of the conversation's newest entry, as tools/todo.ts wrote it. */
-  todos(conversation: number): string | undefined {
-    return this.#db.sql
-      .query<{ record: string }, Record<string, string | number>>(
-        `${LINE} SELECT t.record FROM line JOIN todos t
-           ON t.session_id = $session AND t.conversation_id = line.id AND t.after_entry <= line.upto
-         ORDER BY t.after_entry DESC LIMIT 1`,
-      )
-      .get({ conversation, session: this.#session })?.record;
-  }
-
-  saveTodos(conversation: number, json: string) {
-    this.#db.sql
-      .query('INSERT OR REPLACE INTO todos (session_id, conversation_id, after_entry, record) VALUES (?, ?, ?, ?)')
-      .run(this.#session, conversation, this.newestId(conversation), json);
-  }
-
-  /** What the agent's scripts keep, unless a rewind cut off the last script that changed it. */
-  scriptState(conversation: number): string | undefined {
-    return this.#db.sql
-      .query<{ record: string }, Record<string, string | number>>(
-        `${LINE} SELECT s.record FROM line JOIN script_state s
-           ON s.session_id = $session AND s.conversation_id = line.id AND s.after_entry <= line.upto`,
-      )
-      .get({ conversation, session: this.#session })?.record;
-  }
-
-  saveScriptState(conversation: number, json: string) {
-    this.#db.sql
-      .query(
-        'INSERT OR REPLACE INTO script_state (session_id, conversation_id, after_entry, record) VALUES (?, ?, ?, ?)',
-      )
-      .run(this.#session, conversation, this.newestId(conversation), json);
   }
 }

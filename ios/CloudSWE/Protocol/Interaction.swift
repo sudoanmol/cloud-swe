@@ -95,17 +95,3 @@ nonisolated struct AnswerItem: Hashable, Sendable, Encodable {
     var text: String?
     var notes: String?
 }
-
-/// A task on the agent's list from its `todo` tool.
-nonisolated struct Todo: Hashable, Sendable, Decodable, Identifiable {
-    enum Status: String, Hashable, Sendable, Decodable {
-        case pending
-        case inProgress = "in_progress"
-        case completed
-    }
-
-    let id: Int
-    let subject: String
-    let description: String?
-    let status: Open<Status>
-}

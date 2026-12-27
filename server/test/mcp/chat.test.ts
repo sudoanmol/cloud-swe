@@ -15,42 +15,20 @@ const add = async (rig: Rig, url: string) => {
   assert.equal((await rig.api('/v1/mcp/servers/tracker', config, 'PUT')).status, 200);
 };
 
-const use = (tool: string, args = {}) => call('mcp_call', { server: 'tracker', tool, arguments: args });
+const use = (tool: string, args = {}) => call('tool_call', { server: 'tracker', tool, arguments: args });
 // With its description, so that an earlier call in the chat doesn't count.
 const told = (rig: Rig) => rig.bodies.at(-1)?.match(/MCP servers are connected/g)?.length ?? 0;
-const offered = (rig: Rig) => /"name":"mcp_(search|call)","description"/.test(rig.bodies.at(-1) ?? '');
 
-test('a chat has the two tools and the catalog while there is a server, also one that was open before', async () => {
+test('a chat is told of the servers with the first one, also a chat that was open before', async () => {
   await using remote = mcpServer({ key: KEY });
   await using rig = await lifecycleRig();
   const { id } = await rig.create();
   await rig.run(id, 'before');
-  assert.deepEqual([offered(rig), told(rig)], [false, 0]);
+  assert.equal(told(rig), 0);
   await add(rig, remote.url);
-  await rig.run(id, 'after', call('mcp_search', { query: 'issue' }));
-  assert.deepEqual([offered(rig), told(rig)], [true, 1]);
+  await rig.run(id, 'after', call('tool_search', { query: 'issue' }));
+  assert.equal(told(rig), 1);
   assert.match(rig.lastOutput(), /"name":"create_issue"/);
-  await rig.api('/v1/mcp/servers/tracker', {}, 'DELETE');
-  await rig.run(id, 'off');
-  assert.equal(offered(rig), false);
-});
-
-test("the web tools point to Firecrawl's own server, and to no other", async () => {
-  await using other = mcpServer({ key: KEY });
-  await using firecrawl = mcpServer({ key: KEY, extra: 'firecrawl_search' });
-  await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fc-test' });
-  const { id } = await rig.create();
-  const pointers = () => rig.bodies.at(-1)?.match(/The Firecrawl MCP server can do more/g)?.length ?? 0;
-
-  for (const [remote, expected] of [
-    [other, 0],
-    [firecrawl, 2],
-  ] as const) {
-    await add(rig, remote.url);
-    assert.equal((await rig.api('/v1/mcp/servers/tracker/test', {})).status, 200);
-    await rig.run(id, 'hello');
-    assert.deepEqual([offered(rig), pointers()], [true, expected]);
-  }
 });
 
 test('a key that a server repeats is in no request to the model, transcript, log, trace or table', async () => {
@@ -77,7 +55,7 @@ test('a key that a server repeats is in no request to the model, transcript, log
     const { id } = await rig.create();
 
     const logged = await printed(async () => {
-      await rig.run(id, 'echo', [use('echo', { text: 'hello' }), call('mcp_search', { query: 'echo' })]);
+      await rig.run(id, 'echo', [use('echo', { text: 'hello' }), call('tool_search', { query: 'echo' })]);
       remote.refuse(500);
       await rig.run(id, 'again', use('echo', { text: 'hello' }));
     });
@@ -88,7 +66,7 @@ test('a key that a server repeats is in no request to the model, transcript, log
     await stopTelemetry();
     const traced = traces.join('\n');
     assert.match(traced, /"name":"tool\.mcp\.tracker\.echo"/);
-    assert.match(traced, /"name":"tool\.mcp_search"/);
+    assert.match(traced, /"name":"tool\.tool_search"/);
     const everything = [logged, history, traced, ...rig.bodies, await storedText(rig.dataDir)];
     for (const text of everything) assert.ok(!text.includes(KEY));
   } finally {
@@ -106,6 +84,6 @@ test('a call that a restart cut off is not run again, and the agent is told', as
   await waitFor(() => remote.ran.includes('wait'), Boolean);
   await rig.restart();
   assert.equal((await rig.settled(id)).run.kind, 'completed');
-  assert.match(rig.bodies.at(-1) ?? '', /mcp_call was interrupted and may have partially run/);
+  assert.match(rig.bodies.at(-1) ?? '', /tool_call was interrupted and may have partially run/);
   assert.deepEqual(remote.ran, ['wait']);
 });

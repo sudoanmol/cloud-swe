@@ -151,7 +151,7 @@ export class Guidance {
     return [{ source: 'repository', text }];
   }
 
-  /** The MCP servers there are. One added later is found by `mcp_search`, whose tool says so. */
+  /** The MCP servers there are. One added later is found by `tool_search`, whose tool says so. */
   #serversDue(context: readonly Entry[]): Notice[] {
     if (context.some((entry) => entry.kind === 'notice' && entry.notice.source === 'mcp')) return [];
     const text = this.#host.mcp.catalog();
@@ -336,6 +336,8 @@ export class Guidance {
       const { store } = this.#host;
 
       if (this.#host.store.checkouts().length === 0) return [];
+      // Asking for the sandbox asks its provider whether it is awake, which the call beside this does as well.
+      if (targets.length === 0 && this.#unknownRepos().length === 0) return [];
       const sandbox = await toolWorkspace(this.#host, signal);
 
       // The server stopped before it could look at the first clone.

@@ -124,9 +124,8 @@ test("a subagent works beside its parent, and its report starts the parent's nex
     from: { kind: 'report', sessionId: child, title: made.title, state: 'completed' },
     text: 'The answer is 42',
   });
-  assert.doesNotMatch(asked.child[0] ?? '', /"name":"(ask_user_question|request_network_secret)"/);
-  assert.doesNotMatch(asked.child[0] ?? '', /"name":"(delegate_task|task_status|task_cancel)"/);
-  assert.match(asked.child[0] ?? '', /"name":"thread_send"/);
+  assert.doesNotMatch(asked.child[0] ?? '', /"name":"ask_user_question"/);
+  assert.doesNotMatch(asked.child[0] ?? '', /"name":"delegate_task"/);
 
   // Another message of the person's to the subagent is between the two of them.
   await rig.run(child, 'Are you sure?');
@@ -150,6 +149,23 @@ test('a call that waits returns the report, which then comes to the parent only 
   await quiet(rig, id);
   assert.deepEqual([asked.parent.length, await rig.reports(), (await rig.list()).sessions.length], [2, 0, 2]);
   assert.deepEqual(rig.deliveries(), ['task delivered', 'report delivered']);
+});
+
+test('a message is read while a call waits for a subagent, whose report then comes as a message, also after a restart', async () => {
+  await using rig = await delegating({ wait: true });
+  const { id, asked } = rig;
+  await rig.accepted(await rig.submit(id, { text: 'How is it going?', mode: 'steer' }));
+  const next = await waitFor(() => asked.parent[1]);
+  assert.match(toolResults(next)[0]?.output ?? '', /goes on with its task: the user sent a message/);
+  assert.match(next, /How is it going\?/);
+  await rig.waiting();
+  await rig.restart();
+
+  rig.letGo();
+  assert.match(await waitFor(() => asked.parent[2]), new RegExp(`${REPORT}.*The answer is 42`));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.equal((await quiet(rig, id)).run.kind, 'completed');
+  assert.deepEqual([await rig.reports(), rig.deliveries()], [1, ['task delivered', 'report delivered']]);
 });
 
 test('stopping a chat stops its subagents, and nothing of theirs starts it again', async () => {

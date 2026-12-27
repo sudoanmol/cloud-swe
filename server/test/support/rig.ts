@@ -9,6 +9,7 @@ import { ApiError, type Entry, type MessageFrom, type Session, type Snapshot } f
 import type { ToolCall } from '@earendil-works/pi-ai';
 
 import { token } from './server.ts';
+import { RARE_TOOLS } from './tool-names.ts';
 
 /** The model every test session asks for; the scripted answers say the same. */
 export const model = { provider: 'anthropic', id: 'claude-sonnet-5-6' };
@@ -57,10 +58,12 @@ export async function printed(run: () => Promise<void>, until?: RegExp) {
 /** A tool call a scripted model answer makes. */
 export type Call = Pick<ToolCall, 'id' | 'name' | 'arguments'>;
 
+/** A call of a tool, through `tool_call` for one that isn't in the model's list. */
 export const call = (name: string, args: Call['arguments'] = {}): Call => ({
   id: crypto.randomUUID(),
-  name,
-  arguments: args,
+  ...(RARE_TOOLS.includes(name)
+    ? { name: 'tool_call', arguments: { tool: name, arguments: args } }
+    : { name, arguments: args }),
 });
 
 /** An option of a question for the user. */

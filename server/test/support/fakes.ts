@@ -8,6 +8,7 @@ import { PERSON } from '../../src/harness/said.ts';
 import { SessionStore, StoredSession } from '../../src/harness/session-store.ts';
 import { Transcript } from '../../src/harness/store.ts';
 import type { Threads } from '../../src/harness/threads.ts';
+import type { Images } from '../../src/images/image-refs.ts';
 
 export const memoryDb = () => new StateDb(':memory:', randomBytes(32).toString('hex'));
 export const MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'medium' } as const;
@@ -23,6 +24,12 @@ export const userSaid = (text: string) => ({
   operationId: OperationId.parse(crypto.randomUUID()),
   steered: false,
 });
+
+/** The pictures of a chat that has none. */
+export const noImages: Images = {
+  modelImage: () => Promise.reject(new Error('This chat has no pictures')),
+  modelLength: () => 0,
+};
 
 /** The server around one chat that works with no other. */
 export const noThreads: Threads = {

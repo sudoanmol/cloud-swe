@@ -99,8 +99,11 @@ export class Workspaces {
   private readonly sleeping = new Map<string, Promise<void>>();
   private readonly replacing = singleFlight<WorkspaceEntry | Refusal>();
   private readonly copying = singleFlight<WorkspaceEntry | Refusal | 'unknown'>();
-  // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends.
+  // Provider resumes of each sandbox: how many are in flight, and a count that moves when one starts or ends, or this server has
+  // put it to sleep.
   private readonly flights = new Map<string, { open: number; moves: number }>();
+  // The look at each sandbox that is going on, with the count above as it began.
+  private readonly looks = new Map<string, { moves: number; state: Promise<State> }>();
   // A line for each provider: one that is out of order must not hold up the chats at another.
   private readonly rooms: Record<WorkspaceProvider, RoomLine>;
   private readonly provisioner: Provisioner;
@@ -282,7 +285,29 @@ export class Workspaces {
     }
   }
 
-  private async inspect(entry: WorkspaceEntry): Promise<State> {
+  /**
+   * Asks the provider how a sandbox stands. Who asks while a look is going on shares it, as the calls of one answer do,
+   * unless this server has begun to wake it or put it to sleep since.
+   */
+  private inspect(entry: WorkspaceEntry): Promise<State> {
+    const { open, moves } = this.flight(entry.id);
+    const going = this.looks.get(entry.id);
+
+    if (going && open === 0 && going.moves === moves) return going.state;
+
+    const look = {
+      moves,
+      state: this.look(entry).finally(() => {
+        if (this.looks.get(entry.id) === look) this.looks.delete(entry.id);
+      }),
+    };
+
+    this.looks.set(entry.id, look);
+
+    return look.state;
+  }
+
+  private async look(entry: WorkspaceEntry): Promise<State> {
     const flight = this.flight(entry.id);
     const { moves } = flight;
     const live = stateOr(await inspectWorkspace(this.env, entry));
@@ -634,6 +659,8 @@ export class Workspaces {
 
     const slept = sleepWorkspace(this.env, entry).then(async (failed) => {
       this.sleeping.delete(entry.id);
+      // A look from before says nothing any more.
+      this.flight(entry.id).moves++;
       if (!(failed instanceof WorkspaceError)) await this.inspect(entry);
     });
 

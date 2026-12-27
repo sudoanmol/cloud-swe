@@ -1,23 +1,27 @@
-export const TOOL_NAMES = [
+/** The tools in each request of a chat, which hold the start of its cache. */
+export const LISTED_TOOLS = [
   'read',
   'write',
   'edit',
   'bash',
-  'bash_background',
+  'git_clone',
+  'skill',
+  'ask_user_question',
+  'delegate_task',
+  'tool_search',
+  'tool_call',
+];
+
+/** Those the agent finds with `tool_search` and runs with `tool_call`. */
+export const RARE_TOOLS = [
   'bash_output',
   'bash_stop',
-  'git_clone',
-  'git_set_base_repo',
-  'skill',
-  'todo',
-  'set_environment_variable',
-  'ask_user_question',
-  'request_network_secret',
-  'delegate_task',
-  'task_status',
-  'task_cancel',
   'thread_list',
   'thread_read',
   'thread_send',
-  'pull_subagent_commits',
+  'task_status',
+  'task_cancel',
+  'set_environment_variable',
+  'request_network_secret',
+  'git_set_base_repo',
 ];

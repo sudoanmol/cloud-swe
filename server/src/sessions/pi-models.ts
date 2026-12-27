@@ -21,8 +21,7 @@ import { SUMMARY_TOKENS } from '../harness/compactor.ts';
 import { failureMessage } from '../harness/failures.ts';
 import { noUsage, type RunModel } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
-import type { ModelImage } from '../images/attachments.ts';
-import { withImages } from '../images/image-refs.ts';
+import { type Images, withImages } from '../images/image-refs.ts';
 import { failure, logCallFailed, type Result, success } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 
@@ -124,11 +123,11 @@ const TEXT_BYTES = 4 * 1024 * 1024;
 const REQUEST_BYTES = 20 * 1024 * 1024;
 
 /**
- * What the options tell of a request: a title and a script's have no session, a summary and a script's no cache, unless it
- * has the limit of one asked over the chat, and only keeping the cache warm wants a single token.
+ * What the options tell of a request: a title has no session, a summary no cache, unless it has the limit of one asked
+ * over the chat, and only keeping the cache warm wants a single token.
  */
 function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {}) {
-  if (sessionId === undefined) return cacheRetention === 'none' ? 'script' : 'title';
+  if (sessionId === undefined) return 'title';
   if (maxTokens === 1) return 'warming';
 
   return cacheRetention === 'none' || maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
@@ -137,13 +136,13 @@ function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {})
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */
 export function sessionProvider<TApi extends Api>(
   provider: Provider<TApi>,
-  imageOf: (attachmentId: string) => Promise<ModelImage>,
+  images: Images,
   trace?: SessionTrace,
 ): Provider<TApi> {
   const filled = async (model: Model<TApi>, context: TranscriptContext): Promise<TranscriptContext> => {
     const room = (model.inputLimits?.maxRequestBytes ?? REQUEST_BYTES) - TEXT_BYTES;
 
-    return { ...context, messages: await withImages(context.messages, imageOf, room) };
+    return { ...context, messages: await withImages(context.messages, images, room) };
   };
 
   const traced = (model: Model<TApi>, { messages }: TranscriptContext, options: StreamOptions | undefined) =>
@@ -170,18 +169,14 @@ export function sessionProvider<TApi extends Api>(
 
 export type ModelKeys = Pick<Credentials, 'modelKey'>;
 
-export function sessionModels(
-  keys: ModelKeys,
-  imageOf: (attachmentId: string) => Promise<ModelImage>,
-  trace?: SessionTrace,
-) {
+export function sessionModels(keys: ModelKeys, images: Images, trace?: SessionTrace) {
   const models = createModels({
     credentials: keyStore(keys),
     // Never fall back to the server's own environment or files for a key.
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
 
-  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider<Api>(provider, imageOf, trace));
+  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider<Api>(provider, images, trace));
 
   return models;
 }

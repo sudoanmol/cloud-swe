@@ -1,9 +1,9 @@
-//! `cswe-exec serve`: files, commands and ports of the VM, for its host, over vsock port 1024.
+//! `cswe-exec serve`: files and commands of the VM, for its host, over vsock port 1024.
 //!
 //! # Protocol
 //!
 //! One call per connection. The request is one line of JSON, at most 1 MiB: `{"op": "...", ...}`. Raw bytes follow it only
-//! for `write` and `port`. The answer is one line of JSON, and raw bytes follow it only for `read` and `port`:
+//! for `write`. The answer is one line of JSON, and raw bytes follow it only for `read`:
 //!
 //! - `{"ok": true, ...}`
 //! - `{"ok": false, "error": "not_found" | "invalid" | "too_large" | "no_space" | "failed", "message": "..."}`. The message
@@ -23,7 +23,6 @@
 //! | `mkdir` | `path` | It exists, with its parents |
 //! | `start` | `command` | `pid` at once, and `{"ended": true, "exitCode": n}` on a second line when it ends |
 //! | `exec` | `command`, `timeoutMs` | `exitCode`, `stdout`, `truncated`, `timedOut` |
-//! | `port` | `port`, then bytes | The bytes of `127.0.0.1:port`, or of `[::1]:port`. Half-closes are passed on |
 //!
 //! - **Nanoseconds and bytes are decimal strings:** a JavaScript number can't hold them.
 //! - **Paths** start at the home folder of `user` when relative, and `..` is taken out of the text before any link is
@@ -39,7 +38,6 @@ mod account;
 mod commands;
 mod files;
 pub mod freeze;
-mod port;
 mod system;
 
 use std::fs;
@@ -94,9 +92,6 @@ enum Request {
     Exec {
         command: String,
         timeout_ms: u64,
-    },
-    Port {
-        port: u16,
     },
 }
 
@@ -250,7 +245,7 @@ fn read_request(input: &mut impl BufRead) -> Result<Request, Failure> {
 /// Answers the call. An `Err` is sent as the answer, so nothing may return one after its first `send`.
 fn handle(
     request: Request,
-    input: &mut (impl Read + Send),
+    input: &mut impl Read,
     stream: &UnixStream,
     account: &Account,
 ) -> Result<(), Failure> {
@@ -310,11 +305,6 @@ fn handle(
         } => {
             let timeout = Duration::from_millis(timeout_ms);
             send(stream, &commands::exec(&command, timeout, account)?);
-        }
-        Request::Port { port } => {
-            let target = port::connect(port)?;
-            send(stream, &ok);
-            port::join(input, stream, &target);
         }
     }
 

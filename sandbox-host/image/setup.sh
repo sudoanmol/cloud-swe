@@ -53,9 +53,23 @@ repository docker https://download.docker.com/linux/ubuntu/gpg \
 # Without one of them, Ubuntu's older package would be installed instead. Git 2.54 has hooks that are set in its config,
 # which keep the co-author line in repositories that use husky.
 apt-get update -qq --error-on=any
-apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq libnss3-tools ripgrep \
-  postgresql redis-server gh nodejs docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-npm install --global --no-fund --no-audit pnpm@11.22.0 agent-browser@0.45.1
+apt-get install -y -qq git curl ca-certificates build-essential python3 python3-pip unzip jq libnss3-tools ripgrep rustup \
+  gh nodejs docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+npm install --global --no-fund --no-audit pnpm@11.22.0 bun@1.5.0 agent-browser@0.45.1
+pip3 install --quiet --no-cache-dir --break-system-packages uv==0.13.17
+arch=$(dpkg --print-architecture)
+declare -A go_sha256=(
+  [amd64]=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+  [arm64]=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+)
+curl -fsSL -o go.tar.gz "https://go.dev/dl/go1.27.5.linux-$arch.tar.gz"
+echo "${go_sha256[$arch]} go.tar.gz" | sha256sum --check
+tar -xzf go.tar.gz -C /usr/local
+rm go.tar.gz
+ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+# As the user, who may then add another version or a target.
+runuser -u user -- rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+runuser -u user -- rustup default 1.100.1
 
 usermod -aG docker user
 # Diverted, so an upgrade of Docker's package replaces the real runc and never our wrapper.
@@ -71,9 +85,8 @@ ln -s "$(find /opt/playwright -path '*/chromium-*/chrome-linux*/chrome' -type f 
 [ -x /usr/local/bin/chromium ]
 install -m 644 sandbox.sh /etc/profile.d/sandbox.sh
 
-sed -i 's/^ssl = on/ssl = off/' /etc/postgresql/*/main/postgresql.conf
 # Docker starts at its first use, so a sandbox without containers is ready sooner.
-systemctl disable postgresql redis-server docker containerd
+systemctl disable docker containerd
 systemctl enable docker.socket
 # Its socket is there before the helper takes a call, so the first command can use it already.
 install -D -m 644 /dev/stdin /etc/systemd/system/docker.socket.d/early.conf <<'CONF'

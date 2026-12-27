@@ -27,8 +27,6 @@ export type ToolCallContext = {
   /** The run the call belongs to, and its first message. */
   runId: string;
   operationId: string;
-  /** Whether a script makes the call. What it starts ends with the script. */
-  inScript?: boolean;
   /** Aborted when the run is stopped, or the server. */
   signal: AbortSignal;
   /** Shows what the call has done so far. */
@@ -41,12 +39,39 @@ export type Tool = {
   description: string;
   /** The arguments as a JSON schema. */
   parameters: JsonObject;
+  /** Left out of the list that each request holds: the agent finds it with `tool_search` and runs it with `tool_call`. */
+  isRare?: true;
+  /** Set when it changes a file: a later call of the same answer that isn't such a one starts after it has. */
+  changesFiles?: true;
   /** Whether a call that a restart cut off may run again. Without it the model is told that it was cut off. */
   replay?: 'safe';
   /** For a call that may not: ends what is left of it after a restart, and says how far it came. Never throws. */
   cutOff?: (ref: CallRef) => Promise<string>;
   run: (args: ToolCall, call: ToolCallContext) => Promise<ToolOutput>;
 };
+
+/** Thrown for arguments a tool can't take. `schema` is set when the model may not have seen what it takes. */
+class WrongArguments extends Error {
+  readonly schema: string | undefined;
+
+  constructor(message: string, schema?: string) {
+    super(message);
+    this.schema = schema;
+  }
+}
+
+/** A tool's arguments, with what nearly fits repaired, such as a number in quotes. Throws what is wrong with the rest. */
+export function checkedArguments(
+  tool: Pick<Tool, 'name' | 'description' | 'parameters'>,
+  asked: ToolCall,
+  schema?: string,
+): unknown {
+  try {
+    return validateToolArguments(tool, asked);
+  } catch (error) {
+    throw new WrongArguments(error instanceof Error ? error.message : String(error), schema);
+  }
+}
 
 const schemaOf = (parameters: z.ZodType): JsonObject => {
   const { $schema: _, ...schema } = z.toJSONSchema(parameters, {
@@ -70,7 +95,7 @@ export function defineTool<S extends z.ZodType>({
   prepare = (args) => args,
   execute,
   ...tool
-}: Pick<Tool, 'name' | 'description' | 'replay' | 'cutOff'> & {
+}: Pick<Tool, 'name' | 'description' | 'changesFiles' | 'replay' | 'cutOff'> & {
   parameters: S;
   prepare?: (args: JsonObject) => JsonObject;
   execute: (args: z.output<S>, call: ToolCallContext) => ToolOutput | Promise<ToolOutput>;
@@ -80,10 +105,11 @@ export function defineTool<S extends z.ZodType>({
   return {
     ...declared,
     async run(asked, call) {
-      const args: unknown = validateToolArguments(declared, { ...asked, arguments: prepare(asked.arguments) });
+      const args = checkedArguments(declared, { ...asked, arguments: prepare(asked.arguments) });
       const parsed = parameters.safeParse(args);
 
-      if (!parsed.success) throw new Error(`Invalid arguments for ${tool.name}:\n${z.prettifyError(parsed.error)}`);
+      if (!parsed.success)
+        throw new WrongArguments(`Invalid arguments for ${tool.name}:\n${z.prettifyError(parsed.error)}`);
 
       return execute(parsed.data, call);
     },
@@ -116,11 +142,14 @@ export const cutOffResult = (name: string) =>
     'cut_off',
   );
 
+const unavailable = (name: string) =>
+  `Tool ${name} is not available. \`tool_search\` finds those that are; one of an MCP server also needs its \`server\`.`;
+
 /** Runs one call to its result. It never throws: whatever goes wrong is something to tell the model. */
 export async function runCall(tool: Tool | undefined, asked: ToolCall, call: ToolCallContext): Promise<ToolResult> {
   const { name } = asked;
 
-  if (!tool) return failed(name, `Tool ${name} is not available`, 'tool_unavailable');
+  if (!tool) return failed(name, unavailable(name), 'tool_unavailable');
 
   try {
     const answer = await tool.run(asked, call);
@@ -138,6 +167,14 @@ export async function runCall(tool: Tool | undefined, asked: ToolCall, call: Too
       ...(instructions && { instructions }),
     };
   } catch (error) {
-    return failed(name, error instanceof Error ? error.message : String(error));
+    const seen = tool.isRare ? JSON.stringify(tool.parameters) : undefined;
+    const schema = error instanceof WrongArguments ? (error.schema ?? seen) : undefined;
+
+    return failed(
+      name,
+      error instanceof Error ? error.message : String(error),
+      undefined,
+      schema && `What ${name} takes, as a JSON schema: ${schema}`,
+    );
   }
 }

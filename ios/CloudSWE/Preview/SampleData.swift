@@ -101,7 +101,7 @@ nonisolated enum Sample {
         environment: String? = "staging", run: RunState = .idle,
         compaction: CompactionState? = nil, compactionFailure: CompactionFailure? = nil, pending: [PendingInput] = [],
         repos: [Repo] = [Sample.repo()], questions: [Question] = [], secretRequests: [SecretRequest] = [],
-        todos: [Todo] = [], backgroundCommands: [BackgroundCommand] = [], usage: SessionUsage = Sample.usage(),
+        backgroundCommands: [BackgroundCommand] = [], usage: SessionUsage = Sample.usage(),
         archivedAt: Date? = nil, createdAt: Date? = nil, updatedAt: Date = Sample.now
     ) -> Session {
         let id = id ?? SessionID(uuid(for: title ?? "untitled"))
@@ -109,7 +109,7 @@ nonisolated enum Sample {
             id: id, title: title, activeConversationId: activeConversationId, model: model,
             workspace: Workspace(id: WorkspaceID(uuid(for: "workspace \(id)")), state: Open(workspace), wait: wait),
             environment: environment, run: run, compaction: compaction, compactionFailure: compactionFailure,
-            pending: pending, repos: repos, questions: questions, secretRequests: secretRequests, todos: todos,
+            pending: pending, repos: repos, questions: questions, secretRequests: secretRequests,
             backgroundCommands: backgroundCommands, usage: usage, archivedAt: archivedAt,
             createdAt: createdAt ?? updatedAt, updatedAt: updatedAt)
     }
@@ -176,12 +176,12 @@ nonisolated enum Sample {
     static func toolActivity(
         _ name: String = "bash", arguments: [String: JSONValue] = ["command": .string("pnpm --filter server test proxy")],
         outcome: ToolOutcome = .succeeded(output: Sample.testOutput), callID: ToolCallID = "toolu_1",
-        structuredOutput: JSONValue? = nil, details: JSONValue? = nil, nestedCalls: [NestedCallSummary] = [],
+        structuredOutput: JSONValue? = nil, details: JSONValue? = nil,
         images: [ImageRef] = []
     ) -> ToolActivity {
         ToolActivity(
             toolCallId: callID, name: name, arguments: arguments, outcome: outcome,
-            structuredOutput: structuredOutput, details: details, nestedCalls: nestedCalls, images: images)
+            structuredOutput: structuredOutput, details: details, images: images)
     }
 
     /// A committed tool call. Its call ID comes from the entry ID.
@@ -262,18 +262,6 @@ nonisolated enum Sample {
             id: id, environment: environment, name: name, hosts: hosts, header: header, format: format, saved: saved,
             reason: reason, state: Open(state), createdAt: createdAt)
     }
-
-    static func todo(
-        _ id: Int = 1, _ subject: String = "Retry 429 and 5xx with jittered backoff", status: Todo.Status = .inProgress
-    ) -> Todo {
-        Todo(id: id, subject: subject, description: nil, status: Open(status))
-    }
-
-    static let todos = [
-        todo(1, "Find the push path in the Git proxy", status: .completed),
-        todo(2),
-        todo(3, "Cover it in proxy.test.ts", status: .pending),
-    ]
 
     // MARK: Background commands
 

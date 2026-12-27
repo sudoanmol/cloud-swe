@@ -12,6 +12,7 @@ import type {
 import { z } from 'zod';
 
 import { asRead, Sender } from './said.ts';
+import { innerCall, through } from './tool-call.ts';
 
 // Stands in for an image's bytes in the transcript, in front of its attachment's ID. Base64 has no colon.
 const PREFIX = 'attachment:';
@@ -93,17 +94,6 @@ const StoredUsage = z.custom<Usage>((usage) => z.looseObject({ input: z.number()
 
 /** The tool call a result answers. A call ID alone can come again in a later message. */
 export type CallRef = { entryId: number; callId: string };
-
-/** The call a script's `n`th call is made as. It belongs to the script's own, whose result stands for both. */
-export const nestedCall = ({ entryId, callId }: CallRef, n: number): CallRef => ({ entryId, callId: `${callId}/${n}` });
-
-/** Whether a call is one that the script `script` made. */
-export const isNested = ({ entryId, callId }: CallRef, script: CallRef) =>
-  entryId === script.entryId && callId.startsWith(`${script.callId}/`);
-
-/** An SQL condition: whether the result in the row answers a call, or the script that made it. */
-export const answers = (callId: string) =>
-  `(tool_call_id = ${callId} OR substr(${callId}, 1, length(tool_call_id) + 1) = tool_call_id || '/')`;
 
 /** One name for a call, unique in the server. */
 export const callKey = ({ entryId, callId }: CallRef) => `${entryId}:${callId}`;
@@ -202,9 +192,9 @@ export const isRepeatable = (entry: Entry): boolean =>
   entry.kind === 'notice' &&
   ['environment', 'repository', 'instructions', 'skills', 'mcp'].includes(entry.notice.source);
 
-/** The tools a message calls. */
+/** The tools a message calls, also those that it calls through `tool_call`. */
 export const toolCalls = ({ content }: Pick<AssistantMessage, 'content'>): ToolCall[] =>
-  content.filter((block) => block.type === 'toolCall');
+  content.filter((block) => block.type === 'toolCall').map(innerCall);
 
 /** A message's text, without its thinking and its calls. */
 export const messageText = (content: AssistantMessage['content']): string =>
@@ -253,16 +243,22 @@ const withSendableCalls = (message: AssistantMessage): AssistantMessage => ({
   ),
 });
 
-/** A tool's result as the model reads it: its content, then what the harness has to say about it. */
-export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'createdAt' | 'folded'>): ToolResultMessage {
-  const { toolName, content, isError, diagnostics, instructions } = entry.result;
+/**
+ * A tool's result as the model reads it: its content, then what the harness has to say about it. `calledAs` is the name
+ * that the model called the tool by, which is not the tool's own when it came through `tool_call`.
+ */
+export function resultMessage(
+  entry: Pick<ResultEntry, 'call' | 'result' | 'createdAt' | 'folded'>,
+  calledAs = entry.result.toolName,
+): ToolResultMessage {
+  const { content, isError, diagnostics, instructions } = entry.result;
   const lines = diagnostics.map(({ severity, message }) => `[${severity}] ${message}`).join('\n');
   const added = [...(lines ? [`<harness>\n${lines}\n</harness>`] : []), ...instructionsText(instructions)];
 
   return {
     role: 'toolResult',
     toolCallId: entry.call.callId,
-    toolName: sendable(toolName),
+    toolName: sendable(calledAs),
     content: [
       ...(entry.folded === undefined ? content : [{ type: 'text' as const, text: entry.folded }]),
       ...added.map((text) => ({ type: 'text' as const, text })),
@@ -274,8 +270,7 @@ export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'crea
 
 const SUMMARY_INTRO = 'The conversation history before this point was compacted into the following summary:';
 
-const SUMMARY_OUTRO =
-  'The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, find it with `thread_read` and its `search`.';
+const SUMMARY_OUTRO = `The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, search for its words: ${through('thread_read', { search: '…' })}.`;
 
 /** An entry as the model reads it, or undefined for an answer that a stop cut off, or that a provider would refuse as empty. */
 export function modelMessage(entry: Entry): Message | undefined {
