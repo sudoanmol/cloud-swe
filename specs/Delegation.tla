@@ -18,7 +18,7 @@
     HeldUnseen  no agent reads a report before the commits it names were brought
 
   Code it stands for:
-    server/src/harness/threads.ts        send, arriving, take, firstReport, taskEnded, release, closeTask
+    server/src/harness/threads.ts        send, arriving, take, firstReport, letGo, taskEnded, release, closeTask
     server/src/harness/orchestrator.ts   the tools: a task, a message, waiting for a report
     server/src/harness/runner.ts         the writes that end a run
     server/src/sessions/create.ts        createSubagent
@@ -148,6 +148,14 @@ CallEnds(i) ==
   /\ spoke' = spoke \ {sent[i].to}
   /\ level' = [level EXCEPT ![sent[i].to] = Max(@, sent[i].hop)]
   /\ UNCHANGED <<sent, admits, made, busy, stopping, owes, unwritten, armed, person, halted, crashes, cut>>
+
+\* The person writes while the call waits, so it returns without the report, which comes as a message then (letGo). What
+\* they write changes nothing else here.
+LetGo(c) ==
+  /\ call[c] = "open" /\ c \in busy \ stopping
+  /\ call' = [call EXCEPT ![c] = "none"]
+  /\ UNCHANGED <<sent, admits, seen, made, busy, stopping, spoke, level, owes, unwritten, armed, person, halted, crashes,
+                 cut>>
 
 ---- \* The delivery job of the chat a row is for
 
@@ -287,7 +295,7 @@ Work ==
   \/ \E c \in Chats : End(c) \/ ReportLater(c) \/ EndStopped(c)
   \/ StopLater
 
-Next == Work \/ (\E from, to \in Chats : Send(from, to)) \/ Stop \/ StopChild \/ Write \/ Crash
+Next == Work \/ (\E c \in Chats : LetGo(c)) \/ (\E from, to \in Chats : Send(from, to)) \/ Stop \/ StopChild \/ Write \/ Crash
 
 \* Work goes on while there is any. What an agent sends and what a person does need not happen.
 Fairness == WF_vars(Work)

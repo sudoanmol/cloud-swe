@@ -151,6 +151,23 @@ test('a call that waits returns the report, which then comes to the parent only 
   assert.deepEqual(rig.deliveries(), ['task delivered', 'report delivered']);
 });
 
+test('a message is read while a call waits for a subagent, whose report then comes as a message, also after a restart', async () => {
+  await using rig = await delegating({ wait: true });
+  const { id, asked } = rig;
+  await rig.accepted(await rig.submit(id, { text: 'How is it going?', mode: 'steer' }));
+  const next = await waitFor(() => asked.parent[1]);
+  assert.match(toolResults(next)[0]?.output ?? '', /goes on with its task: the user sent a message/);
+  assert.match(next, /How is it going\?/);
+  await rig.waiting();
+  await rig.restart();
+
+  rig.letGo();
+  assert.match(await waitFor(() => asked.parent[2]), new RegExp(`${REPORT}.*The answer is 42`));
+  assert.equal((await rig.settled(id)).run.kind, 'completed');
+  assert.equal((await quiet(rig, id)).run.kind, 'completed');
+  assert.deepEqual([await rig.reports(), rig.deliveries()], [1, ['task delivered', 'report delivered']]);
+});
+
 test('stopping a chat stops its subagents, and nothing of theirs starts it again', async () => {
   await using rig = await delegating({ wait: true });
   const { id, child, asked } = rig;

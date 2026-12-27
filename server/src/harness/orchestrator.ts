@@ -18,6 +18,7 @@ import {
   firstReport,
   isSent,
   leftBehind,
+  letGo,
   sees,
   send,
   silenced,
@@ -25,6 +26,7 @@ import {
   type Thread,
   thread,
   visible,
+  waitOf,
   writesTo,
 } from './threads.ts';
 import { through } from './tool-call.ts';
@@ -72,15 +74,28 @@ function modelFor(
   return { ...choice, effort: asked.effort ?? nearestEffort(choice, own.effort) };
 }
 
-/** Waits for a subagent's first report. It has none to give once its task was closed. */
+/**
+ * Waits for a subagent's first report. It has none to give once its task was closed. When the person writes meanwhile the
+ * call returns without it, or the agent would read their message only after the subagent has ended.
+ */
 async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): Promise<string> {
-  const { db } = host.store;
+  const { store, transcript } = host;
+  const { db } = store;
+  const inputs = new Inputs(db, store.id, transcript);
 
   for (;;) {
+    const wait = waitOf(db, child);
     const report = firstReport(db, child);
 
-    if (report && report !== 'held') return asRead(report);
-    if (!report && !thread(db, child)?.owesReport) return `Subagent ${child} was stopped before it reported.`;
+    if (wait === 'open' && report && report !== 'held') return asRead(report);
+    if (wait === 'stopped' || (!report && !thread(db, child)?.owesReport))
+      return `Subagent ${child} was stopped before it reported.`;
+
+    if (wait === 'open' && inputs.hasSteer(store.requireSession().conversationId)) letGo(db, child);
+    // Also in a call that runs again after a restart: the report may have come as a message by now.
+    if (waitOf(db, child) === 'let go')
+      return `Subagent ${child} goes on with its task: the user sent a message, so this call no longer waits. The report comes to you as a message.`;
+
     await sleep(REPORT_POLL_MS, undefined, { signal });
   }
 }
@@ -97,7 +112,7 @@ export const delegateTool = (host: ToolHost) =>
 
 One that changes files begins at the last commit in your base repository, so commit first what it needs. Without a base repository or a commit, use \`shared\`.
 
-It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead.`,
+It works beside you and its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns the report instead, unless the user writes first.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
       task: z.string().trim().min(1).max(50_000),

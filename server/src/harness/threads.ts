@@ -385,6 +385,28 @@ export const release = (db: StateDb, id: number, commits: string) =>
     )
     .run(commits, id);
 
+/** How it stands with the call that waits for a subagent's first report: `open`, let go by `letGo`, or ended by a stop. */
+export function waitOf(db: StateDb, child: string): 'open' | 'let go' | 'stopped' {
+  const task = db.sql
+    .query<{ status: string; call_id: string | null }, [string]>(
+      "SELECT status, call_id FROM thread_deliveries WHERE to_session_id = ? AND kind = 'task' ORDER BY id LIMIT 1",
+    )
+    .get(child);
+
+  if (!task || task.status === 'dropped') return 'stopped';
+
+  return task.call_id === null ? 'let go' : 'open';
+}
+
+/** The call that waits for a subagent's report returns without it, so the report comes as a message. */
+export const letGo = (db: StateDb, child: string) =>
+  db.sql
+    .query(
+      `UPDATE thread_deliveries SET call_entry_id = NULL, call_id = NULL
+       WHERE (to_session_id = ?1 AND kind = 'task') OR (from_session_id = ?1 AND kind = 'report')`,
+    )
+    .run(child);
+
 /** The call that waits for a subagent's first report, until there is one. */
 function awaitingCall(db: StateDb, child: string): CallRef | null {
   if (firstReport(db, child) !== undefined) return null;
