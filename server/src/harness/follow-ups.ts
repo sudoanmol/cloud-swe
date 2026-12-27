@@ -1,14 +1,15 @@
-import { type ApiErrorCode, FOLLOW_UP_LIMIT, SubmitMessageRequest } from '@cloud-swe/protocol';
+import { type ApiErrorCode, FOLLOW_UP_LIMIT, type MessageFrom, SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { failure, logFault, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
+import type { Sender } from './said.ts';
 import type { SessionStore } from './session-store.ts';
 
 export type FollowUpHost = {
   store: SessionStore;
   // Whether the session admitted the message. Admission is idempotent on the operation ID.
-  deliver: (request: SubmitMessageRequest) => Promise<boolean>;
+  deliver: (request: SubmitMessageRequest, sender: Sender) => Promise<boolean>;
   // Makes sure the delivery job will retry whatever a decision leaves undelivered.
   armDelivery: () => void;
   // Tells connected clients that the session's requests changed.
@@ -53,6 +54,7 @@ export function followUps<I extends Item>(kind: {
   /** Names a decided item's message, so admitting it twice is harmless. */
   outcome: string;
   message: (item: I) => string;
+  from: (item: I) => MessageFrom;
   notFound: ApiErrorCode;
 }) {
   const Stored = Filed.loose().transform(({ [kind.field]: item, ...filed }) => ({
@@ -104,7 +106,7 @@ export function followUps<I extends Item>(kind: {
         text: kind.message(filed.item),
       });
 
-      if (!(await admit(request))) return true;
+      if (!(await admit(request, { from: kind.from(filed.item) }))) return true;
       const now = read(store, filed.item.id);
       if (now) write(store, { ...now, delivered: true });
 

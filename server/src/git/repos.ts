@@ -24,17 +24,19 @@ export function registerRepo(store: SessionStore, url: string, path: string, cal
 
 /**
  * Ends the claim of the git_clone call `call` on the repo it registered. A failed clone takes the repo back, and the first
- * one left becomes the base in its place.
+ * one left becomes the base in its place. One that is there stays, whichever chat in the sandbox claimed it: the other
+ * one's clone may fail, because this one got there first, or have failed before.
  */
-export function settleRepo(store: SessionStore, url: string, call: string, cloned: boolean): void {
+export function settleRepo(store: SessionStore, { url, path }: StoredRepo, call: string, cloned: boolean): void {
   store.transaction(() => {
     const isClaimed = (repo: StoredRepo) => repo.url === url && repo.cloning === call;
     const { baseUrl, repos } = store.repos();
 
     if (cloned) {
-      const settled = repos.map((repo) => (isClaimed(repo) ? { url: repo.url, path: repo.path } : repo));
+      const settled = repos.map((repo) => (repo.url === url && repo.cloning !== undefined ? { url, path } : repo));
+      const isKnown = repos.some((repo) => repo.url === url);
 
-      return store.saveRepos({ baseUrl, repos: settled });
+      return store.saveRepos({ baseUrl: baseUrl ?? url, repos: isKnown ? settled : [...repos, { url, path }] });
     }
 
     const left = repos.filter((repo) => !isClaimed(repo));
@@ -52,6 +54,17 @@ export function setBaseRepo(store: SessionStore, url: string): void {
     if (!repos.some((repo) => repo.url === url)) throw new Error(`${url} is not registered`);
     store.saveRepos({ baseUrl: url, repos });
   });
+}
+
+/** The branch a subagent works on, in its own clone and in its parent's. */
+export function subagentBranch(title: string, id: string): string {
+  const slug = title
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+    .replaceAll(/^-|-$/g, '');
+
+  return `subagent/${slug ? `${slug}-` : ''}${branchSuffix(id)}`;
 }
 
 /** The end of the branch name the prompt suggests: `cloud-swe/<slug>-<id>`, with the slug chosen by the agent. */

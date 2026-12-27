@@ -246,6 +246,9 @@ export const e2b: Provider = {
       throw error;
     }
   },
+  async sleep(env, sandboxId, signal) {
+    await Sandbox.pause(sandboxId, { apiKey: apiKey(env), signal });
+  },
   async delete(env, sandboxId, signal) {
     await Sandbox.kill(sandboxId, { apiKey: apiKey(env), signal });
   },

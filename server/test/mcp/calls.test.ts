@@ -121,7 +121,7 @@ test('a long answer comes as its start and end, and the rest can be read by its 
   let whole = report.slice(0, offset);
 
   const read = (from: number, chat = rig.store) =>
-    rig.run(call('mcp_call', { server: 'tracker', tool: 'report', read: { id, offset: from } }), undefined, chat);
+    rig.run(call('mcp_call', { read: { id, offset: from } }), undefined, chat);
 
   for (let parts = 0; offset < report.length; parts++) {
     assert.ok(parts < 50);
@@ -134,6 +134,7 @@ test('a long answer comes as its start and end, and the rest can be read by its 
 
   assert.equal(whole, report);
   assert.deepEqual(remote.ran, ['report'], 'reading on runs nothing');
+  assert.match(said(await rig.run(call('mcp_call', { server: 'tracker' }))), /Give `server` and `tool`/);
   const other = storedSession(fakeSession(), rig.db);
   assert.match(said(await read(0, other)), /This chat has no stored answer/);
 

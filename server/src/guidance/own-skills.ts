@@ -2,10 +2,13 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 import type { Skill } from '../harness/session-store.ts';
+import { oneAtATime } from '../lib/concurrency.ts';
 import { quote } from '../lib/text.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
 import { MAX_FILE_BYTES } from '../sandboxes/provider.ts';
 import { parseSkill, SKILL_NAME } from './skill-file.ts';
+
+const inTurn = oneAtATime();
 
 /** The owner's own skills, which `deploy/skills.sh` puts beside the database. They are read anew each time. */
 export class OwnSkills {
@@ -43,7 +46,12 @@ export class OwnSkills {
   }
 
   /** Copies the skill's folder to the sandbox, outside every repository, and says where it is. */
-  async copy(name: string, sandbox: Sandbox, signal: AbortSignal): Promise<string> {
+  copy(name: string, sandbox: Sandbox, signal: AbortSignal): Promise<string> {
+    // Agents that share a sandbox may load the same one side by side.
+    return inTurn(sandbox.id, () => this.#copy(name, sandbox, signal));
+  }
+
+  async #copy(name: string, sandbox: Sandbox, signal: AbortSignal): Promise<string> {
     const tar = Bun.spawn(['tar', '-czf', '-', '-C', join(this.#folder, name), '.'], { stderr: 'ignore' });
     // As text: a sandbox's file API takes nothing else.
     const archive = Buffer.from(await new Response(tar.stdout).arrayBuffer()).toString('base64');
@@ -52,12 +60,14 @@ export class OwnSkills {
     if (archive.length > MAX_FILE_BYTES) throw new Error(`The files of ${name} are too large for the sandbox`);
     const folder = platformPath(await sandbox.root(), posix.join('skills', name));
     const upload = `${folder}.tgz.b64`;
+    const next = `${folder}.next`;
 
     await sandbox.mkdir(posix.dirname(folder), signal);
     await sandbox.write(upload, archive, signal);
 
     const { exitCode } = await sandbox.exec(
-      `rm -rf ${quote(folder)} && mkdir ${quote(folder)} && base64 -d ${quote(upload)} | tar -xzf - -C ${quote(folder)} && rm ${quote(upload)}`,
+      // Another agent may be using the folder that is there, so it is gone only for the moment of the swap.
+      `rm -rf ${quote(next)} && mkdir ${quote(next)} && base64 -d ${quote(upload)} | tar -xzf - -C ${quote(next)} && rm -rf ${quote(folder)} && mv ${quote(next)} ${quote(folder)} && rm ${quote(upload)}`,
       30_000,
     );
 

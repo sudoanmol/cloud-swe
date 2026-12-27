@@ -53,6 +53,8 @@ struct TranscriptRowView: View, Equatable {
         case .answers(let pairs):
             AnswersBubble(pairs: pairs)
                 .frame(maxWidth: .infinity, alignment: .trailing)
+        case .note(let note):
+            NoteRow(note: note) { actions.toggle(row.id) }
         case .thought(let thought):
             ThoughtRow(thought: thought) { actions.toggle(row.id) }
         case .reply(let markdown):

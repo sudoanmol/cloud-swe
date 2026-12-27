@@ -3,6 +3,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { type Entry, isAssistant, isSilent, type Notice, toolCalls } from './entries.ts';
 import { failureMessage } from './failures.ts';
 import type { Failure } from './inputs.ts';
+import { isNews } from './said.ts';
 
 // A model sometimes stops in the middle of its work: at its output limit, or after only thinking. It is asked to go on,
 // so that a run never ends as done with the work half done.
@@ -26,6 +27,10 @@ function gap(message: AssistantMessage): string | undefined {
   return toolCalls(message).length === 0 && isSilent(message) ? SILENT : undefined;
 }
 
+/** Whether the run has nothing to answer but news, and the model has done nothing about it yet. */
+const hasOnlyNews = (entries: readonly Entry[]): boolean =>
+  !entries.some((entry) => isAssistant(entry) || (entry.kind === 'user' && !isNews(entry.user)));
+
 /** Whether an answer was cut off with calls in it. None of them ran, and their results tell the model why. */
 const isCutCall = (message: AssistantMessage) => message.stopReason === 'length' && toolCalls(message).length > 0;
 
@@ -41,15 +46,21 @@ function asked(entries: readonly Entry[]): number {
 
 /**
  * How the run goes on after an answer: with a notice that asks the model for more, or not at all, because it was asked
- * often enough. Undefined when it needs no notice: the answer is whole, or the results of its calls say what is wrong.
- * `entries` are the run's until then.
+ * often enough. Undefined when it needs no notice: the answer is whole, the results of its calls say what is wrong, or it
+ * is silent about news that asks for no answer: a subagent's report or a command's end. A chat that `owesReport` may not
+ * be silent, because its last answer is the report. `run` gives the run's entries until then.
  */
-export function goOn(message: AssistantMessage, entries: () => readonly Entry[]): Notice | 'give up' | undefined {
+export function goOn(
+  message: AssistantMessage,
+  { run, owesReport }: { run: () => readonly Entry[]; owesReport: boolean },
+): Notice | 'give up' | undefined {
   const text = gap(message);
 
   if (text === undefined) return undefined;
+  const entries = run();
 
-  if (asked(entries()) >= MOST) return 'give up';
+  if (text === SILENT && !owesReport && hasOnlyNews(entries)) return undefined;
+  if (asked(entries) >= MOST) return 'give up';
 
   return isCutCall(message) ? undefined : { text, source: SOURCE };
 }

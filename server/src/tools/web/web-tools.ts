@@ -256,7 +256,7 @@ export async function withFullOutput(outcome: Outcome, save: (full: string) => P
 
   return {
     ...outcome,
-    text: `${outcome.text}\n\nOutput truncated. Full output (${size}), search it with bash or read it:\n${paths.join('\n')}`,
+    text: `${outcome.text}\n\nOutput truncated. Full output (${size}), search or read it:\n${paths.join('\n')}`,
     structured: { ...outcome.structured, fullOutputPaths: paths },
   };
 }

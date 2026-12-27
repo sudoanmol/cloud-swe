@@ -4,7 +4,7 @@ import test from 'node:test';
 import { BACKGROUND_LIMITS } from '@cloud-swe/protocol/background';
 import type { z } from 'zod';
 
-import { backgroundCommandView, StoredBackgroundCommand } from '../../src/commands/background.ts';
+import { backgroundCommandView, StoredBackgroundCommand } from '../../src/commands/background-store.ts';
 import { outputSlice } from '../../src/commands/output-slice.ts';
 import {
   CommandRecord,
@@ -35,6 +35,9 @@ const view = (record: z.input<typeof CommandRecord>, extra: Partial<z.input<type
       record,
       checkedAt: '2026-11-20T10:01:00.000Z',
       endedAt: null,
+      handedOver: false,
+      wakeAt: null,
+      reader: null,
       ...extra,
     }),
   );

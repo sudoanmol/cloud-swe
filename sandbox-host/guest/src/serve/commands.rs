@@ -1,15 +1,16 @@
 //! Commands, each in a login shell and a session of its own.
 
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::account::Account;
-use super::{Code, Failure, check};
+use super::{Code, Failure};
+use crate::process::{check, exit_code, open_pidfd, syscall, wait_readable};
 
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -104,12 +105,6 @@ fn follow(child: &mut Child, mut until: Instant) -> io::Result<Followed> {
     })
 }
 
-pub fn exit_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-}
-
 fn spawn(command: &str, account: &Account, stdout: Stdio) -> Result<Child, Failure> {
     let groups = account.groups()?;
     let (uid, gid) = (account.uid, account.gid);
@@ -176,11 +171,6 @@ fn prepare_child(uid: libc::uid_t, gid: libc::gid_t, groups: &[libc::gid_t]) -> 
     Ok(())
 }
 
-fn syscall(result: libc::c_long) -> io::Result<libc::c_int> {
-    // Every call here answers -1, 0 or a descriptor.
-    check(result as libc::c_int)
-}
-
 /// The child leads its group. While it isn't reaped, the number can't belong to another one.
 fn kill_group(child: &mut Child) -> io::Result<()> {
     if child.try_wait()?.is_none() {
@@ -189,33 +179,4 @@ fn kill_group(child: &mut Child) -> io::Result<()> {
         child.wait()?;
     }
     Ok(())
-}
-
-/// A descriptor that becomes readable when the child ends.
-fn open_pidfd(child: &Child) -> io::Result<OwnedFd> {
-    // SAFETY: the new descriptor belongs to nobody else.
-    unsafe {
-        let fd = syscall(libc::syscall(libc::SYS_pidfd_open, child.id(), 0))?;
-        Ok(OwnedFd::from_raw_fd(fd))
-    }
-}
-
-/// Waits until one of them can be read or has ended, or until the time is up. May return early with neither.
-fn wait_readable(fds: [Option<RawFd>; 2], until: Instant) -> io::Result<[bool; 2]> {
-    let left = until.saturating_duration_since(Instant::now());
-    // Rounded up, so that the last millisecond isn't spent spinning.
-    let timeout = i32::try_from(left.as_millis() + 1).unwrap_or(i32::MAX);
-    let mut polled = fds.map(|fd| libc::pollfd {
-        // Poll skips negative ones.
-        fd: fd.unwrap_or(-1),
-        events: libc::POLLIN,
-        revents: 0,
-    });
-
-    // SAFETY: the pointer and count are of a live array.
-    match check(unsafe { libc::poll(polled.as_mut_ptr(), 2, timeout) }) {
-        Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok([false; 2]),
-        Err(error) => Err(error),
-        Ok(_) => Ok(polled.map(|fd| fd.revents != 0)),
-    }
 }

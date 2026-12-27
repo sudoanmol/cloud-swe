@@ -298,6 +298,7 @@ fn a_full_disk_has_its_own_error() {
     let helper = Helper::start();
     let answer = helper.write("/small/file", &[1; 100_000]);
     assert_eq!(error_of(&answer), "no_space");
+    fs::remove_file("/small/file").unwrap();
 }
 
 #[test]

@@ -6,7 +6,6 @@ import Foundation
 /// calls or more with no words between them are one line, "Read 3 files and ran 2 commands", that opens in place to its
 /// thoughts and calls. A finished turn folds its work into "Worked for 2m 14s", which opens in place too.
 nonisolated struct TranscriptBuilder {
-    let questions: [Question]
     /// The rows the person opened in place.
     let expanded: Set<String>
     /// The agent's messages the app watched stream (`ConversationState.streamed`).
@@ -90,7 +89,7 @@ nonisolated struct TranscriptBuilder {
                 work.append(row)
             default:
                 grouped += group(work)
-                grouped.append(row)
+                grouped.append(opened(row))
                 work = []
             }
         }
@@ -100,7 +99,7 @@ nonisolated struct TranscriptBuilder {
     private mutating func group(_ work: [TranscriptRow]) -> [TranscriptRow] {
         let calls = work.compactMap { row in if case .tool(let call) = row.content { call.summary } else { nil } }
         guard calls.count > 1, let first = work.first(where: \.isCall), let last = calls.last else {
-            return work.map { thoughtOpened($0) }
+            return work.map { opened($0) }
         }
         var activity: String?
         var thought: String?
@@ -119,13 +118,21 @@ nonisolated struct TranscriptBuilder {
             summary: ToolGroupSummary.sentence(calls), count: calls.count, activity: activity, thought: thought,
             failed: last.failed, isExpanded: isExpanded)
         let line = TranscriptRow(id: id, content: .group(group), entry: first.entry)
-        return isExpanded ? [line] + work.map { thoughtOpened($0) } : [line]
+        return isExpanded ? [line] + work.map { opened($0) } : [line]
     }
 
-    private mutating func thoughtOpened(_ row: TranscriptRow) -> TranscriptRow {
-        guard case .thought(var thought) = row.content else { return row }
-        thought.isExpanded = isOpen(row.id)
-        return TranscriptRow(id: row.id, content: .thought(thought), entry: row.entry)
+    /// A thought or a note, open if the person opened it.
+    private mutating func opened(_ row: TranscriptRow) -> TranscriptRow {
+        switch row.content {
+        case .thought(var thought):
+            thought.isExpanded = isOpen(row.id)
+            return TranscriptRow(id: row.id, content: .thought(thought), entry: row.entry)
+        case .note(var note):
+            note.isExpanded = isOpen(row.id)
+            return TranscriptRow(id: row.id, content: .note(note), entry: row.entry)
+        default:
+            return row
+        }
     }
 
     // MARK: Entries
@@ -170,14 +177,19 @@ nonisolated struct TranscriptBuilder {
             .compactMap { Self.row(of: $0, entry: nil, sandboxIsStarting: sandboxIsStarting) }
     }
 
-    /// The person's message, or the server's on their behalf drawn as question and answer. A steer's entry takes the
-    /// row its bubble had while it waited.
+    /// The person's message, the server's on their behalf drawn as question and answer, or another agent's. A steer's
+    /// entry takes the row its bubble had while it waited.
     private func row(of message: Entry.Message, in entry: Entry) -> TranscriptRow {
         let text = message.content.text ?? ""
         let content = TranscriptRow.Content.user(text: text, images: message.content.images)
-        guard let sent = message.sent else {
-            let pairs = SecretRequestOutcomes.pair(for: text).map { [$0] } ?? QuestionAnswers.pairs(for: text, in: questions)
-            return TranscriptRow(id: "u-\(entry.id)", content: pairs.map { .answers($0) } ?? content, entry: entry.id)
+        guard let sent = entry.sent else {
+            let sender = message.from ?? .person
+            if let note = AgentNote(from: sender, text: text, date: entry.createdAt) {
+                return TranscriptRow(id: "u-\(entry.id)", content: .note(note), entry: entry.id)
+            }
+            return TranscriptRow(
+                id: "u-\(entry.id)", content: QuestionAnswers.pairs(of: sender).map { .answers($0) } ?? content,
+                entry: entry.id)
         }
         return TranscriptRow(
             id: sent.steered ? TranscriptSteer.rowID(of: sent.operationId) : "u-\(entry.id)", content: content,
@@ -205,13 +217,13 @@ nonisolated extension Entry {
         if case .message(let message) = body { message } else { nil }
     }
 
-    /// How a message the person sent reached the agent, as the server marked it.
-    var sent: Message.Sent? { message?.sent }
+    /// How a message the person sent reached the agent. Nil for any other.
+    var sent: Message.Sent? { message?.from == .person ? message?.sent : nil }
 
     var isFromUser: Bool { message?.role.known == .user }
 
-    /// A user-role message the server wrote for the person: a question's answer or a secret request's outcome. It
-    /// belongs to the turn that asked, but starts a new run of the agent there.
+    /// A user-role message the server wrote for the person: a question's answer, a secret request's outcome, or
+    /// what another agent sent. It belongs to the turn that asked, but starts a new run of the agent there.
     var isServerWritten: Bool { isFromUser && sent == nil }
 
     /// A message the person sent that isn't a steer into the turn going.

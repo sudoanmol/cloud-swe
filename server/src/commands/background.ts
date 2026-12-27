@@ -1,25 +1,41 @@
-import { Timestamp } from '@cloud-swe/protocol';
-import { BACKGROUND_LIMITS, BackgroundCommand } from '@cloud-swe/protocol/background';
-import { Effect, Schedule } from 'effect';
-import { z } from 'zod';
+import { BACKGROUND_LIMITS, type BackgroundCommand } from '@cloud-swe/protocol/background';
+import { type Duration, Effect, Schedule } from 'effect';
 
-import { encode } from '../db/state.ts';
+import { decode } from '../db/state.ts';
 import { syncSandbox } from '../environments/sync.ts';
 import { callKey, type Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import { deterministicUuid } from '../lib/ids.ts';
-import { cutText } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
+import {
+  backgroundCommandView,
+  isOpenRow,
+  listBackground,
+  listOpenBackground,
+  readBackground,
+  type Row,
+  saveBackground,
+  StoredBackgroundCommand,
+} from './background-store.ts';
 import { hasUnresolvedCommands } from './interrupt.ts';
-import { logCommand, look, moveCommand, openCommands, readProgress, writeCancelMarker } from './records.ts';
+import {
+  type CommandOperation,
+  isOpen,
+  logCommand,
+  look,
+  moveCommand,
+  openCommands,
+  readCommand,
+  readProgress,
+  saveCommand,
+  writeCancelMarker,
+} from './records.ts';
+import type { Planned } from './shell-input.ts';
 import {
   type CommandEvent,
-  CommandRecord,
   isOpenRecord,
-  lostReason,
-  type OpenRecord,
   prepared,
   type ProgressLimits,
   stoppingLimits,
@@ -27,84 +43,10 @@ import {
   type Verdict,
   watchingLimits,
 } from './state.ts';
-import { type ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
+import { ShellInput, type ShellProgress, supervisorCommand } from './supervisor.ts';
+import { awaitSteer, forget, nextWake, withWake } from './wakes.ts';
 
-// A background command, with a tool call's command state machine as `record`.
-export const StoredBackgroundCommand = z.object({
-  id: z.uuid(),
-  command: z.string(),
-  cwd: z.string(),
-  conversationId: z.string(),
-  startedAt: Timestamp,
-  record: CommandRecord,
-  checkedAt: Timestamp.nullable(),
-  endedAt: Timestamp.nullable(),
-});
-
-type Row = z.infer<typeof StoredBackgroundCommand>;
-
-type OpenRow = Row & { record: OpenRecord };
-
-const isOpenRow = (row: Row): row is OpenRow => isOpenRecord(row.record);
 const iso = (ms: number) => new Date(ms).toISOString();
-
-export function readBackground(store: SessionStore, id: string): Row | undefined {
-  return store.db.record(
-    StoredBackgroundCommand,
-    'SELECT record FROM background_commands WHERE session_id = ? AND id = ?',
-    store.id,
-    id,
-  );
-}
-
-function saveBackground(store: SessionStore, row: Row) {
-  store.db.sql
-    .query(
-      `INSERT INTO background_commands (session_id, id, record) VALUES (?, ?, ?)
-       ON CONFLICT (session_id, id) DO UPDATE SET record = excluded.record`,
-    )
-    .run(store.id, row.id, encode(StoredBackgroundCommand, row));
-}
-
-/** Every background command the session keeps, newest start first. */
-export const listBackground = (store: SessionStore): Row[] =>
-  store.db
-    .records(StoredBackgroundCommand, 'SELECT record FROM background_commands WHERE session_id = ?', store.id)
-    .toSorted((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
-
-const preview = (command: string) =>
-  command.length <= BACKGROUND_LIMITS.commandPreview
-    ? command
-    : `${cutText(command, BACKGROUND_LIMITS.commandPreview - 1)}…`;
-
-/** The public shape of a stored command; a stored-only field never reaches a client. */
-export function backgroundCommandView(row: Row): BackgroundCommand {
-  const { id, cwd, conversationId, startedAt, checkedAt, endedAt, record } = row;
-  const common = { id, command: preview(row.command), cwd, conversationId, startedAt, checkedAt };
-
-  switch (record.kind) {
-    case 'prepared':
-      return BackgroundCommand.parse({ ...common, state: 'starting' });
-    case 'running':
-    case 'uncertain':
-      return BackgroundCommand.parse({ ...common, state: 'running', stopping: record.stoppedBy !== null });
-    case 'exited': {
-      const stopped = record.termination === 'cancelled';
-
-      return BackgroundCommand.parse({
-        ...common,
-        state: 'exited',
-        exitCode: record.exitCode,
-        termination: stopped ? 'stopped' : record.termination,
-        stoppedBy: stopped ? record.stoppedBy : null,
-        endedAt,
-      });
-    }
-
-    case 'lost':
-      return BackgroundCommand.parse({ ...common, state: 'lost', reason: lostReason(record), endedAt });
-  }
-}
 
 /** The commands that were running in the sandbox `workspaceId`, which its deletion ends or ended. */
 export const backgroundOfDeletedSandbox = (store: SessionStore, workspaceId: string) =>
@@ -114,27 +56,35 @@ export const backgroundOfDeletedSandbox = (store: SessionStore, workspaceId: str
       (isOpenRow(row) || (row.record.kind === 'lost' && row.record.cause === 'sandbox_deleted')),
   );
 
-const listOpenBackground = (store: SessionStore): OpenRow[] => listBackground(store).filter(isOpenRow);
-
 export const backgroundProjection = (store: SessionStore): BackgroundCommand[] =>
   listBackground(store).map(backgroundCommandView);
 
-/** Keeps the newest ended commands, so the list `Session` carries stays bounded. */
+/** Keeps the newest ended commands, so the list `Session` carries stays bounded, and those the agent is still to be told of. */
 function prune(store: SessionStore) {
   const ended = listBackground(store).filter((row) => !isOpenRow(row));
   const byEnd = ended.toSorted((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.id.localeCompare(a.id));
 
   for (const { id } of byEnd.slice(BACKGROUND_LIMITS.ended))
-    store.db.sql.query('DELETE FROM background_commands WHERE session_id = ? AND id = ?').run(store.id, id);
+    store.db.sql
+      .query(
+        `DELETE FROM background_commands WHERE session_id = ?1 AND id = ?2
+           AND NOT EXISTS (SELECT 1 FROM thread_deliveries WHERE to_session_id = ?1 AND command_id = ?2 AND status = 'pending')`,
+      )
+      .run(store.id, id);
 }
 
-/** Moves a command on, as one write. `waiting` says that it was looked at and nothing happened. */
+/**
+ * Moves a command on, as one write with the message to the agent that is to be woken for it. `waiting` says that it was
+ * looked at and nothing happened.
+ */
 function move(
-  { store }: Pick<ToolHost, 'store'>,
+  host: ToolHost,
   id: string,
   event: CommandEvent | Extract<Verdict, { kind: 'waiting' }>,
   checkedAt?: string,
 ): Row | undefined {
+  const { store } = host;
+
   return store.transaction(() => {
     const current = readBackground(store, id);
 
@@ -142,12 +92,12 @@ function move(
     const record = event.kind === 'waiting' ? current.record : transition(current.record, event);
     const hasEnded = !isOpenRecord(record);
 
-    const next: Row = {
+    const next = withWake(host, {
       ...current,
       record,
       ...(checkedAt !== undefined && { checkedAt }),
       ...(hasEnded && { endedAt: iso(Date.now()) }),
-    };
+    });
 
     saveBackground(store, next);
 
@@ -161,31 +111,31 @@ function move(
 }
 
 /**
- * Starts `input` once for this tool call. The ID comes from the call, so a replay finds the saved record and never
- * dispatches again; a start whose receipt was lost is resolved by a later refresh, never by running it twice.
- * `blocked` when a tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
+ * Starts a command once for this tool call. The ID comes from the call, so a replay finds the saved record and never
+ * dispatches again; a start whose receipt was lost is resolved by a later refresh, never by running it twice. Only the
+ * first asks for a `plan`: a replay answers at once, also when the sandbox sleeps or can't be reached. `blocked` when a
+ * tool call's command is unresolved, which refuses new commands; `limit` when enough run already.
  */
 export async function startBackground(
   host: ToolHost,
-  sandbox: Sandbox,
-  input: ShellInput,
+  plan: () => Promise<Planned>,
   call: ToolCallContext,
-  warn: (diagnostic: Diagnostic) => void,
+  { wakes, warn }: { wakes: boolean; warn: (diagnostic: Diagnostic) => void },
 ): Promise<Row | 'blocked' | 'limit'> {
   const { store } = host;
   const id = deterministicUuid(`background:${store.id}:${callKey(call.ref)}`);
   const existing = readBackground(store, id);
 
   if (existing) {
-    return isOpenRow(existing)
-      ? refreshBackground(host, sandbox, id).then(
-          (refreshed) => refreshed.row ?? existing,
-          () => existing,
-        )
-      : existing;
+    const place = isOpenRow(existing) ? store.place() : undefined;
+    const { sandbox } = place ? await host.workspaces.running(place.sessionId, place.workspaceId) : {};
+    if (sandbox) await refreshBackground(host, sandbox, id).catch(() => undefined);
+
+    return readBackground(store, id) ?? existing;
   }
 
   if (hasUnresolvedCommands(host)) return 'blocked';
+  const { sandbox, input } = await plan();
 
   // Synced before the record exists, so a slow sync never counts as the command's silence.
   const envPath = await syncSandbox(host, sandbox, warn);
@@ -202,6 +152,9 @@ export async function startBackground(
     record: prepared({ workspaceId: sandbox.id, operationId: id }, now),
     checkedAt: null,
     endedAt: null,
+    handedOver: false,
+    wakeAt: wakes ? nextWake(host) : null,
+    reader: call.ref,
   });
 
   // Counted and saved in one transaction, so parallel starts can't pass the limit together.
@@ -214,6 +167,7 @@ export async function startBackground(
 
   if (!saved) return 'limit';
   logCommand({ ...row, chat: store.id, run: call.runId, kind: 'background' });
+  if (wakes) host.reconciler.watch();
 
   try {
     await sandbox.dispatch(supervisorCommand(row.record.identity, input, envPath), AbortSignal.timeout(5000));
@@ -221,14 +175,11 @@ export async function startBackground(
     // A failed receipt does not mean dispatch failed. A refresh inspects this ID; the command is never sent again.
   }
 
-  const started = await settle(
-    host,
-    sandbox,
-    id,
-    watchingLimits(host.env),
-    host.env.BACKGROUND_START_WAIT_MS,
-    (current) => current.record.kind !== 'prepared',
-  );
+  const started = await settle(host, sandbox, id, {
+    limits: watchingLimits(host.env),
+    ms: host.env.BACKGROUND_START_WAIT_MS,
+    done: (current) => current.record.kind !== 'prepared',
+  });
 
   return started ?? row;
 }
@@ -264,24 +215,28 @@ async function refreshBackground(
 }
 
 /** Refreshes until `done`, the command ends, or `ms` pass. A failed read is retried until then. */
-function settle(
+function settling(
   host: ToolHost,
   sandbox: Sandbox,
   id: string,
-  limits: ProgressLimits,
-  ms: number,
-  done: (row: Row) => boolean = () => false,
-): Promise<Row | undefined> {
+  {
+    limits,
+    ms,
+    every = '100 millis',
+    done = () => false,
+  }: { limits: ProgressLimits; ms: number; every?: Duration.Input; done?: (row: Row) => boolean },
+) {
   return Effect.tryPromise(() => refreshBackground(host, sandbox, id, limits)).pipe(
     Effect.map(({ row }) => row),
     Effect.catch(() => Effect.sync(() => readBackground(host.store, id))),
     Effect.repeat({
       until: (row) => !row || !isOpenRow(row) || done(row),
-      schedule: Schedule.upTo(Schedule.spaced('100 millis'), { duration: ms }),
+      schedule: Schedule.upTo(Schedule.spaced(every), { duration: ms }),
     }),
-    Effect.runPromise,
   );
 }
+
+const settle = (...args: Parameters<typeof settling>) => Effect.runPromise(settling(...args));
 
 export type Output = { row: Row; live: boolean; window: string; outputBytes: number };
 
@@ -315,10 +270,12 @@ export async function backgroundOutput(
   return { row: current, live: false, window: current.record.output, outputBytes: current.record.outputBytes };
 }
 
-/** Refreshes every open command, as a keep-alive tick does. Returns whether any changed state. */
-export async function refreshOpenBackground(host: ToolHost, sandbox: Sandbox): Promise<boolean> {
-  const open = listOpenBackground(host.store);
-
+/** Refreshes some commands, or as a keep-alive tick does every open one. Returns whether any changed state. */
+export async function refreshBackgrounds(
+  host: ToolHost,
+  sandbox: Sandbox,
+  open = listOpenBackground(host.store),
+): Promise<boolean> {
   const changed = await Promise.all(
     open.map((row) =>
       refreshBackground(host, sandbox, row.id).then(
@@ -332,11 +289,77 @@ export async function refreshOpenBackground(host: ToolHost, sandbox: Sandbox): P
 }
 
 /**
+ * Waits until a command of `owner` ends, for so long at most, or until a message of the person's waits for the chat that
+ * asks. Throws once aborted.
+ */
+export const awaitEnd = (
+  { asks, owner }: { asks: ToolHost; owner: ToolHost },
+  sandbox: Sandbox,
+  id: string,
+  ms: number,
+  signal: AbortSignal,
+) =>
+  Effect.runPromise(
+    Effect.raceFirst(
+      settling(owner, sandbox, id, { limits: watchingLimits(owner.env), ms, every: '500 millis' }),
+      awaitSteer(asks),
+    ),
+    { signal },
+  );
+
+/**
+ * Lets a tool call's command go on in the background, as one write: the same process under the same ID. The call that
+ * runs again finds that, and `last`, which its answer showed. Returns the call's command as it is then: one that has
+ * ended in the meantime isn't handed over.
+ */
+export function handOver(
+  host: ToolHost,
+  { ref, conversationId }: ToolCallContext,
+  last: ShellProgress | undefined,
+): CommandOperation {
+  const { store } = host;
+
+  return store.transaction(() => {
+    const current = readCommand(store, ref);
+
+    if (!current) throw new Error('Missing command');
+    if (!isOpen(current)) return current;
+    const { command, cwd } = decode(ShellInput, current.intent);
+
+    const row = StoredBackgroundCommand.parse({
+      id: current.record.identity.operationId,
+      command,
+      cwd,
+      conversationId: String(conversationId),
+      startedAt: current.startedAt,
+      record: current.record,
+      checkedAt: iso(current.record.lastSeenAt),
+      endedAt: null,
+      handedOver: true,
+      wakeAt: nextWake(host),
+      reader: ref,
+    });
+
+    saveBackground(store, row);
+    const next = { ...current, handedOver: true };
+    saveCommand(store, next, last);
+    host.reconciler.watch();
+
+    return next;
+  });
+}
+
+/**
  * Marks a stop without touching the sandbox. Every later refresh sends the cancel marker until the command ends, so a
  * stop asked for while the sandbox sleeps happens at the first look after it wakes.
  */
-export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user') =>
-  move(host, id, { kind: 'stop_asked', by });
+export const requestStop = (host: ToolHost, id: string, by: 'agent' | 'user', isOwn = by === 'agent') =>
+  host.store.transaction(() => {
+    // The agent that stops its own command knows of the end, whenever that comes.
+    if (isOwn) forget(host, id);
+
+    return move(host, id, { kind: 'stop_asked', by });
+  });
 
 /** How long a stop waits to be confirmed: the stop limit, and a moment for the supervisor's last save. */
 export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs + 3_000;
@@ -344,15 +367,16 @@ export const stopWaitMs = (env: ToolHost['env']) => stoppingLimits(env).frozenMs
 /**
  * Stops a command now: marks the stop, writes its cancel marker, and waits `stopWaitMs` for the supervisor to
  * confirm. The supervisor signals the whole process group. An unconfirmed stop stays `running`, and a later refresh
- * finishes it.
+ * finishes it. `isOwn` is false when another chat's agent stops it: the one that waits for it is told of the end.
  */
 export async function stopBackground(
   host: ToolHost,
   sandbox: Sandbox,
   id: string,
   by: 'agent' | 'user',
+  isOwn?: boolean,
 ): Promise<Row | undefined> {
-  const marked = requestStop(host, id, by);
+  const marked = requestStop(host, id, by, isOwn);
 
   if (!marked || !isOpenRow(marked)) return marked;
 
@@ -363,18 +387,26 @@ export async function stopBackground(
     return marked;
   }
 
-  return settle(host, sandbox, id, stoppingLimits(host.env), stopWaitMs(host.env));
+  return settle(host, sandbox, id, { limits: stoppingLimits(host.env), ms: stopWaitMs(host.env) });
 }
 
 /**
- * The sandbox was deleted or replaced, so every open command's process is gone, a tool call's included. They end now,
- * truthfully. Returns whether a background command ended, which nothing else reports.
+ * The sandbox `workspaceId` was deleted or replaced, so the process of every open command in it is gone, a tool call's
+ * included. They end now, truthfully. Another chat may have replaced the sandbox meanwhile, and what runs in the new one
+ * goes on. Without an ID, the chat has no sandbox any more. Returns whether a background command ended, which nothing
+ * else reports.
  */
-export function endCommandsOfDeletedSandbox(host: ToolHost): boolean {
-  for (const operation of openCommands(host.store)) moveCommand(host, operation.call, { kind: 'sandbox_deleted' });
-  const open = listOpenBackground(host.store);
+export function endCommandsOfDeletedSandbox(host: ToolHost, workspaceId: string | undefined): boolean {
+  const wasThere = ({ record }: Pick<Row, 'record'>) =>
+    workspaceId === undefined || record.identity.workspaceId === workspaceId;
 
-  for (const { id } of open) move(host, id, { kind: 'sandbox_deleted' });
+  for (const operation of openCommands(host.store).filter(wasThere))
+    moveCommand(host, operation.call, { kind: 'sandbox_deleted' });
+  const open = listOpenBackground(host.store).filter(wasThere);
+
+  host.store.transaction(() => {
+    for (const { id } of open) move(host, id, { kind: 'sandbox_deleted' });
+  });
 
   return open.length > 0;
 }

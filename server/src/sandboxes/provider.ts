@@ -81,6 +81,14 @@ export interface SandboxApi {
   setHeaders(headers: HostHeaders): Promise<void>;
 }
 
+/** A copy to make: the ID of the sandbox it is made from, and its own. */
+export type CopyRequest = {
+  from: string;
+  to: SessionCreation['workspaceId'];
+  chat: SessionCreation['sessionId'];
+  installationId: string;
+};
+
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
@@ -93,9 +101,17 @@ export interface Provider {
   renew(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
   /** Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. */
   resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
+  /** Stops a running sandbox now, with its files and programs, as its deadline would. */
+  sleep(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** Irreversible. An already-gone sandbox is a success. */
   delete(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   open(env: ProviderKeys, sandboxId: string): SandboxApi;
+  /**
+   * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
+   * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service
+   * can't copy.
+   */
+  copy?(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<void>;
 }
 
 export const fileLimit = (maxBytes = MAX_FILE_BYTES) => Math.min(maxBytes, MAX_TRANSFER_BYTES);

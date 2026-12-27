@@ -123,6 +123,14 @@ struct ComposerButtonTests {
         #expect(ComposerContext(session: SampleState.retryChat.changing { $0.run = .completed("x") }).activeRun == nil)
     }
 
+    @Test func aWaitingChatCanBeStoppedAndTakesAMessage() {
+        let context = ComposerContext(
+            session: SampleState.retryChat.changing { $0.run = .waiting(.init(runId: "run-w", for: Open(.subagents))) })
+        #expect(context.activeRun == "run-w")
+        #expect(context.isWaiting)
+        #expect(ComposerRig().model.trailingAction(in: context) == .stop)
+    }
+
     @Test func stoppingKeepsTheDraftAndCancelsTheRun() async throws {
         let rig = ComposerRig()
         let context = try await rig.context()
@@ -1022,7 +1030,8 @@ struct ComposerSteerTests {
     @Test func steersTheSessionListsShowWithoutThisPhoneSendingThem() {
         // Another device's steer, or one sent before a relaunch; never a follow-up or a message the server wrote.
         let other = Sample.pendingInput("Cap it at three.", run: "run-other")
-        let answer = Sample.pendingInput(QuestionAnswers.declinedText, run: "run-answer")
+        let answer = Sample.pendingInput(
+            "Declined.", from: .question(Sample.question(state: .declined)), run: "run-answer")
         let context = ComposerContext(
             session: SampleState.retryChat.changing { $0.pending = [other, queuedMessage, answer] })
         let rig = ComposerRig()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
-import { WorkspaceId } from '@cloud-swe/protocol';
+import { SessionId, WorkspaceId } from '@cloud-swe/protocol';
 import {
   AuthenticationError,
   FileNotFoundError,
@@ -15,7 +15,7 @@ import {
 import { inspectWorkspace, listSandboxes, openSandbox, provisionWorkspace } from '../../src/sandboxes/index.ts';
 import { FileError, MAX_TRANSFER_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
-import { copySandbox } from '../../src/sandboxes/vm.ts';
+import { vm } from '../../src/sandboxes/vm.ts';
 import { waitFor } from '../support/rig.ts';
 import { run } from '../support/sandbox-live.ts';
 
@@ -291,8 +291,13 @@ test('a proxy that knows nothing is not believed right after an unlock either', 
 test('a copy that was refused can be asked for again, and the first failure is the one that is told', async (t) => {
   let answers: Record<string, () => Response> = {};
   const calls = ownServer(t, (call) => answers[call]?.() ?? refuses(500, 'failed'));
-  const request = { from: 'fa879d6e-bd71-48df-a621-f070c8df45db', to: id, installationId: installation, chat: id };
-  const copy = () => copySandbox(ownEnv, { ...request, repositories: [] }, AbortSignal.timeout(5000));
+  const request = {
+    from: 'fa879d6e-bd71-48df-a621-f070c8df45db',
+    to: WorkspaceId.parse(id),
+    installationId: installation,
+    chat: SessionId.parse(id),
+  };
+  const copy = async () => vm.copy?.(ownEnv, request, AbortSignal.timeout(5000));
   const asked = `POST ${request.from}/copies`;
 
   answers = { [asked]: () => refuses(503, 'no_memory') };
@@ -301,16 +306,16 @@ test('a copy that was refused can be asked for again, and the first failure is t
   await assert.rejects(copy(), { reason: 'expired' });
   assert.deepEqual(calls, [asked, asked], 'a delete would use up the ID');
 
-  // It may have been made, and the delete fails as well.
+  // It may have been made, also when a later look at it is refused. Whoever asked for it deletes it.
   calls.length = 0;
   answers = { [asked]: () => new Response('from a proxy', { status: 504 }) };
   await assert.rejects(copy(), { reason: 'unavailable', status: 504 });
   answers = {
     [asked]: () => Response.json({ state: 'starting' }),
-    [`GET ${id}`]: () => refuses(502, 'unreachable'),
+    [`GET ${id}`]: () => refuses(401, 'unauthorized'),
   };
-  await assert.rejects(copy(), { reason: 'unavailable', status: 502 });
-  assert.deepEqual(calls, [asked, `DELETE ${id}`, asked, `GET ${id}`, `DELETE ${id}`]);
+  await assert.rejects(copy(), { reason: 'unavailable', status: 401 });
+  assert.deepEqual(calls, [asked, asked, `GET ${id}`]);
 });
 
 test('E2B recovery never guesses between sandboxes, or treats a failed lookup as absence', async (t) => {

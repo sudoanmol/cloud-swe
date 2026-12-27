@@ -71,6 +71,7 @@ test('followUps: dropCut, delivery retry, the first decision, and the visible ca
     schema: Item,
     outcome: 'ans',
     message: ({ note }) => note ?? 'ok',
+    from: () => ({ kind: 'person' }),
     notFound: 'question_not_found',
   });
 

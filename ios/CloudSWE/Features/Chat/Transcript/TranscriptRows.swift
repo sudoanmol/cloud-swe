@@ -34,7 +34,6 @@ nonisolated final class TranscriptRows {
     private struct Turn {
         let entries: [Entry]
         let stage: Stage
-        let questions: [Question]
         let asked: [String: Bool]
         let rows: [TranscriptRow]
     }
@@ -42,7 +41,6 @@ nonisolated final class TranscriptRows {
     /// All that a streamed word leaves as it was.
     private struct Committed {
         let entries: [Entry]
-        let questions: [Question]
         let expanded: Set<String>
         let isActive: Bool
         let isStopped: Bool
@@ -97,7 +95,8 @@ nonisolated final class TranscriptRows {
             // "Thinking" only when the bottom of the chat shows nothing at work: a steer waiting under a running call
             // still gets it.
             let line = TranscriptLayout.statusLine(session: session, live: live)
-            if isActive || session.compaction != nil, line != .thinking || rows.last?.isLive != true {
+            let isWaiting = if case .waiting = line { true } else { false }
+            if isActive || isWaiting || session.compaction != nil, line != .thinking || rows.last?.isLive != true {
                 rows.append(TranscriptRow(id: "status", content: .status(line), entry: nil))
             }
             if case .failed(let failure) = session.run {
@@ -113,22 +112,19 @@ nonisolated final class TranscriptRows {
     }
 
     private func builder(_ inputs: Inputs) -> TranscriptBuilder {
-        TranscriptBuilder(
-            questions: inputs.session?.questions ?? [], expanded: inputs.expanded, streamed: inputs.streamed)
+        TranscriptBuilder(expanded: inputs.expanded, streamed: inputs.streamed)
     }
 
     private func committed(_ inputs: Inputs, isActive: Bool) -> Committed {
         let entries = inputs.entries
         let isStopped = if case .cancelled = inputs.session?.run { true } else { false }
-        let questions = inputs.session?.questions ?? []
         if let committed, committed.isActive == isActive, committed.isStopped == isStopped,
-            committed.questions == questions, committed.expanded == inputs.expanded, committed.entries == entries
+            committed.expanded == inputs.expanded, committed.entries == entries
         {
             return committed
         }
 
-        var made = Committed(
-            entries: entries, questions: questions, expanded: inputs.expanded, isActive: isActive, isStopped: isStopped)
+        var made = Committed(entries: entries, expanded: inputs.expanded, isActive: isActive, isStopped: isStopped)
         // Turns that are gone, as after a rewind, are let go.
         let held = turns
         turns = [:]
@@ -167,7 +163,7 @@ nonisolated final class TranscriptRows {
     ) -> [TranscriptRow] {
         guard let first = entries.first?.id else { return [] }
         var builder = builder(inputs)
-        if let turn = held[first], turn.stage == stage, turn.questions == builder.questions,
+        if let turn = held[first], turn.stage == stage,
             turn.entries.elementsEqual(entries), turn.asked.allSatisfy({ inputs.expanded.contains($0) == $1 })
         {
             turns[first] = turn
@@ -183,8 +179,7 @@ nonisolated final class TranscriptRows {
             let settled = entries.flatMap(builder.rows(of:))
             rows = builder.running(settled, clock: settled.allSatisfy(\.isMessage) ? nil : clock)
         }
-        turns[first] = Turn(
-            entries: entries, stage: stage, questions: builder.questions, asked: builder.asked, rows: rows)
+        turns[first] = Turn(entries: entries, stage: stage, asked: builder.asked, rows: rows)
         return rows
     }
 }
@@ -206,6 +201,7 @@ nonisolated enum TranscriptLayout {
         case .retrying(let retrying): return .retrying(retrying.code, at: retrying.nextAttemptAt)
         case .uncertain: return .checking
         case .cancelling: return .stopping
+        case .waiting(let waiting): return .waiting(waiting.for)
         default: break
         }
         if live.tools.contains(where: { if case .uncertain = $0.outcome { true } else { false } }) { return .checking }
@@ -220,7 +216,7 @@ nonisolated enum TranscriptLayout {
     /// request's outcome): that is what started the failed run, and resending an older instruction would repeat
     /// finished work. The caller sends "Try again." instead.
     static func retryMessage(in entries: [Entry]) -> RetryMessage? {
-        guard let message = entries.last(where: \.isFromUser)?.message, message.sent != nil,
+        guard let newest = entries.last(where: \.isFromUser), newest.sent != nil, let message = newest.message,
             let text = message.content.text, text.trimmedOrNil != nil
         else { return nil }
         return RetryMessage(text: text, images: message.content.images.map(\.attachmentId))

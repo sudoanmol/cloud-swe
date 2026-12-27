@@ -1,4 +1,4 @@
-import { Effect, Semaphore } from 'effect';
+import { Effect } from 'effect';
 
 /** Concurrent calls for one key share the first call's promise until it settles. */
 export function singleFlight<T>() {
@@ -49,14 +49,20 @@ export const untilAborted = <T>(work: Promise<T>, signal: AbortSignal | undefine
     { signal },
   );
 
-/** Runs work one at a time for each owner: a call waits for the one before it, failed or not. */
-export function oneAtATime<Owner extends WeakKey>() {
-  const locks = new WeakMap<Owner, Semaphore.Semaphore>();
+/** Runs work one at a time for each key: a call waits for the one before it, failed or not. */
+export function oneAtATime() {
+  const last = new Map<string, Promise<unknown>>();
 
-  return <T>(owner: Owner, work: () => Promise<T>): Promise<T> => {
-    const lock = locks.get(owner) ?? Semaphore.makeUnsafe(1);
-    locks.set(owner, lock);
+  return <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const turn = (last.get(key) ?? Promise.resolve()).then(work, work);
+    last.set(key, turn);
 
-    return Effect.runPromise(lock.withPermit(Effect.promise(work)));
+    const over = () => {
+      if (last.get(key) === turn) last.delete(key);
+    };
+
+    void turn.then(over, over);
+
+    return turn;
   };
 }

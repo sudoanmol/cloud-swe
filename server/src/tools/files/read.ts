@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import type { Diagnostic } from '../../harness/entries.ts';
 import { formatSize, keepLines, OUTPUT_LIMITS } from '../../harness/output.ts';
-import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool, type ToolOutput } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
@@ -94,7 +94,9 @@ export const readTool = (host: ToolHost) =>
     async execute({ path: given, ...range }, { signal }) {
       const sandbox = await toolWorkspace(host, signal);
 
-      const { path, absolute, info } = await findFile(sandbox, given, signal).catch((error: unknown) => {
+      const start = await startOf(host, sandbox);
+
+      const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch((error: unknown) => {
         throw new Error(reasonOf(error, given), { cause: error });
       });
 

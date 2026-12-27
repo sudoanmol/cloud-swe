@@ -21,6 +21,7 @@ import {
   callKey,
   type Entry as StoredEntry,
   isAssistant,
+  isNested,
   toolCalls,
   type ToolResult,
 } from '../harness/entries.ts';
@@ -139,7 +140,7 @@ function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntr
     case 'compaction':
       return Entry.parse({ ...fields, kind: 'compaction' });
     case 'user': {
-      const { text, attachments, operationId, steered } = entry.user;
+      const { from, text, attachments, operationId, steered } = entry.user;
 
       return Entry.parse({
         ...fields,
@@ -150,7 +151,8 @@ function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntr
           ...attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })),
         ],
         status: 'committed',
-        ...(operationId !== undefined && { sent: { operationId, steered } }),
+        from,
+        sent: { operationId, steered },
       });
     }
     case 'assistant':
@@ -290,10 +292,9 @@ function liveTools(calls: readonly LiveCall[], message: ContentBlock[], commands
       : [],
   );
 
-  const made = new Set(calls.map(({ ref }) => callKey(ref)));
-
+  // A script's command is shown with the script while that runs.
   const outlived = [...commands]
-    .filter(([key]) => !made.has(key))
+    .filter(([key, { call }]) => !calls.some(({ ref }) => callKey(ref) === key || isNested(call, ref)))
     .flatMap(([, command]) =>
       activity({
         toolCallId: command.call.callId,

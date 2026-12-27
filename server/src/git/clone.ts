@@ -3,16 +3,25 @@ import type { z } from 'zod';
 
 import type { GitIdentity } from '../account/github.ts';
 import { learnFirstRepo } from '../guidance/repo-files.ts';
-import type { StoredRepos } from '../harness/session-store.ts';
+import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
+import { placeBundle } from './handover.ts';
 
 /** GitHub links commits to the app's bot through this address; the number is the bot account's user ID. */
 const BOT_NAME = 'cloud-swe[bot]';
 const BOT_EMAIL = '332717987+cloud-swe[bot]@users.noreply.github.com';
 
 type CloneTarget = { url: string; path: string; branch?: string };
+
+/** Where a subagent's clone begins, and the file with what GitHub doesn't have of it. */
+type Start = Pick<NonNullable<StoredRepo['start']>, 'branch' | 'commit'> & { bundle?: string };
+
+const onBranch = ({ branch, commit = 'HEAD', bundle }: Start) => [
+  ...(bundle ? [`  git -C "$staging" fetch -q ${quote(bundle)} HEAD`] : []),
+  `  git -C "$staging" checkout -q --no-track -B ${quote(branch)} ${quote(commit)}`,
+];
 
 const CO_AUTHOR_HOOK = 'hook.cloud-swe-co-author';
 
@@ -26,48 +35,72 @@ function coAuthorHook(identity: GitIdentity): string {
 }
 
 /**
+ * A shell function that gives the checkout in a folder its settings. Nothing in them names that folder, so they still
+ * hold once it is moved. The hook keeps the co-author credit on every commit, whatever command the agent commits with. It
+ * is also registered as a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves
+ * `core.hooksPath`; when both run, `addIfDifferent` adds the line once.
+ */
+const settings = (identity: GitIdentity | undefined) => [
+  // Git fails at once while another command writes the settings, such as the agent's own. The last try says what is wrong.
+  'set_config() {',
+  '  for _ in $(seq 50); do git config "$@" 2>/dev/null && return; sleep 0.1; done',
+  '  git config "$@"',
+  '}',
+  'settings() (',
+  '  cd "./$1"',
+  `  set_config user.name ${quote(BOT_NAME)}`,
+  `  set_config user.email ${quote(BOT_EMAIL)}`,
+  ...(identity
+    ? [
+        '  mkdir -p .git/hooks',
+        `  printf '%s\n' ${quote(coAuthorHook(identity))} > .git/hooks/prepare-commit-msg`,
+        '  chmod +x .git/hooks/prepare-commit-msg',
+        `  set_config ${CO_AUTHOR_HOOK}.event prepare-commit-msg`,
+        // Resolved at commit time: `--git-path` would follow core.hooksPath.
+        `  set_config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
+      ]
+    : []),
+  ')',
+];
+
+/**
  * Everything is single-quoted and inputs are already validated by the protocol schemas. Git needs no credentials set up:
  * the sandbox's provider adds the GitHub App's token to every request to github.com (environments/sync.ts).
  * Cloning is skipped when the checkout exists, so a replay or a retry is harmless; a clone that is still running or was
  * killed leaves no checkout.
- * The hook keeps the co-author credit on every commit, whatever command the agent commits with. It is also registered as
- * a config-defined hook (Git 2.54+), which still runs when a tool such as husky moves `core.hooksPath`; when both run,
- * `addIfDifferent` adds the line once.
  */
-export function cloneScript(input: CloneTarget & { identity?: GitIdentity }): string {
+export function cloneScript({ start, ...input }: CloneTarget & { identity?: GitIdentity; start?: Start }): string {
   const path = quote(input.path);
-  const hooks = `${input.path}/.git/hooks`;
+  // With a commit to begin at, the branch says nothing, and GitHub may not have it any more.
+  const branch = start?.commit ? undefined : input.branch;
 
   return [
     'set -e',
+    ...settings(input.identity),
+    'staging=',
     `if [ ! -d ${path}/.git ]; then`,
-    // Cloned beside the checkout and moved into place whole, so a clone still running never looks done.
+    // Cloned beside the checkout and moved into place whole, with its settings: from then on others use it.
     `  mkdir -p -- "$(dirname -- ${path})"`,
     `  staging=$(mktemp -d ${quote(input.path + '.cloning.')}XXXXXX)`,
     `  trap 'rm -rf "$staging"' EXIT`,
-    `  GIT_TERMINAL_PROMPT=0 git clone${input.branch ? ' --branch ' + quote(input.branch) : ''} -- ${quote(input.url)} "$staging"`,
-    `  [ -d ${path}/.git ] || mv -T "$staging" ${path}`,
+    `  GIT_TERMINAL_PROMPT=0 git clone${branch ? ' --branch ' + quote(branch) : ''} -- ${quote(input.url)} "$staging"`,
+    ...(start ? onBranch(start) : []),
+    '  settings "$staging"',
+    // Another chat in the sandbox may have cloned it meanwhile.
+    `  [ -d ${path}/.git ] || mv -T "$staging" ${path} || [ -d ${path}/.git ]`,
     'fi',
-    `git -C ${path} config user.name ${quote(BOT_NAME)}`,
-    `git -C ${path} config user.email ${quote(BOT_EMAIL)}`,
-    ...(input.identity
-      ? [
-          `mkdir -p ${quote(hooks)}`,
-          `printf '%s\n' ${quote(coAuthorHook(input.identity))} > ${quote(`${hooks}/prepare-commit-msg`)}`,
-          `chmod +x ${quote(`${hooks}/prepare-commit-msg`)}`,
-          `git -C ${path} config ${CO_AUTHOR_HOOK}.event prepare-commit-msg`,
-          // Resolved at commit time: the checkout path is relative, and `--git-path` would follow core.hooksPath.
-          `git -C ${path} config ${CO_AUTHOR_HOOK}.command ${quote('"$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg"')}`,
-        ]
-      : []),
+    // The checkout was there already, or somebody else's came first.
+    `if [ -z "$staging" ] || [ -d "$staging" ]; then settings ${path}; fi`,
   ].join('\n');
 }
 
 /** The clone command and the directory it runs in. */
 export async function prepareClone(host: ToolHost, sandbox: Sandbox, target: CloneTarget) {
   const root = await sandbox.root();
+  const given = host.store.repos().repos.find(({ url }) => url === target.url)?.start;
+  const start = given && { ...given, bundle: await placeBundle(host.store, sandbox) };
 
-  return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity() }) };
+  return { root, script: cloneScript({ ...target, identity: host.credentials.githubIdentity(), start }) };
 }
 
 type Repo = z.output<typeof InitialRepo>;
@@ -85,8 +118,8 @@ function directory(repo: Repo): string {
  * The inventory of a session created with a repository. It is the agent's context, not an authorization, and is written
  * with the session, so the session never exists without its repository.
  */
-export const initialRepos = (repo: Repo | undefined): StoredRepos =>
-  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo) }] } : { baseUrl: null, repos: [] };
+export const initialRepos = (repo: Repo | undefined, start?: StoredRepo['start']): StoredRepos =>
+  repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo), start }] } : { baseUrl: null, repos: [] };
 
 /**
  * The clone in a chat's new sandbox, started before any tool gets that sandbox, and once it has the GitHub App's token,

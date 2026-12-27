@@ -150,6 +150,9 @@ export const docker: Provider = {
   inspect: (env, sandboxId, signal) => workspaceState(env, 'GET', sandboxId, signal),
   renew: setDeadline('/ttl'),
   resume: setDeadline('/resume'),
+  async sleep(env, sandboxId, signal) {
+    await workspaceState(env, 'POST', sandboxId, signal, '/stop');
+  },
   async delete(env, sandboxId, signal) {
     await workspaceState(env, 'DELETE', sandboxId, signal);
   },

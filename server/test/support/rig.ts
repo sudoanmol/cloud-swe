@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
 import { inspect } from 'node:util';
 
-import { ApiError, type Entry, type Session } from '@cloud-swe/protocol';
+import { ApiError, type Entry, type MessageFrom, type Session, type Snapshot } from '@cloud-swe/protocol';
 import type { ToolCall } from '@earendil-works/pi-ai';
 
 import { token } from './server.ts';
@@ -83,6 +83,20 @@ export function userMessage(entries: readonly Entry[], text: string) {
   assert.ok(found?.kind === 'message', `no user message with "${text}"`);
 
   return found;
+}
+
+/** The first message of a kind of sender: who that is, and the words a client shows. */
+export function messageFrom<K extends MessageFrom['kind']>({ entries }: Snapshot['history'], kind: K) {
+  const isSought = (from?: MessageFrom): from is Extract<MessageFrom, { kind: K }> => from?.kind === kind;
+
+  for (const entry of entries)
+    if (entry.kind === 'message' && isSought(entry.from)) {
+      const [said] = entry.content;
+
+      return { from: entry.from, text: said?.kind === 'text' ? said.text : undefined };
+    }
+
+  throw new assert.AssertionError({ message: `no message from a ${kind}` });
 }
 
 /** Whether a session's sandbox is there, or could not be made. A new chat is created before it is. */

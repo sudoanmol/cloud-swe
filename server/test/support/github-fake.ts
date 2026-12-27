@@ -19,7 +19,7 @@ const identity = {
 };
 
 const json = (body: Json, status = 200) => Response.json(body, { status });
-
+const APP_PERMISSIONS = { contents: 'write', metadata: 'read', workflows: 'write' };
 const notFound = () => json({ message: 'Not Found' }, 404);
 
 /**
@@ -30,7 +30,7 @@ export class FakeGitHub {
   // Accounts the fake GitHub App is not installed on. Every other account that has a repository is installed.
   readonly notInstalled = new Set<string>();
   // Each minted token with the account it is for, in order. One in `expired` is refused, as after its hour.
-  readonly minted: { owner: string; token: string }[] = [];
+  readonly minted: { owner: string; token: string; readOnly: boolean }[] = [];
   readonly expired = new Set<string>();
   tokenLifeMs = 3_600_000;
   private readonly owners: string[] = [];
@@ -69,12 +69,12 @@ export class FakeGitHub {
     return run('git', ['-C', this.bare(owner, repo), ...args], { env: { ...process.env, ...identity } });
   }
 
-  /** The account the request's token acts for, in any spelling GitHub accepts: `Bearer`, `token` or Git's `Basic`. */
-  private actor(request: Request) {
+  /** What the request's token was minted as, in any spelling GitHub accepts: `Bearer`, `token` or Git's `Basic`. */
+  private token(request: Request) {
     const [, scheme, value = ''] = /^(Bearer|token|Basic) (.+)$/.exec(request.headers.get('Authorization') ?? '') ?? [];
     const sent = scheme === 'Basic' ? atob(value).replace('x-access-token:', '') : value;
 
-    return this.expired.has(sent) ? undefined : this.minted.find(({ token }) => token === sent)?.owner;
+    return this.expired.has(sent) ? undefined : this.minted.find(({ token }) => token === sent);
   }
 
   /** A bare repo whose `main` has one commit. */
@@ -164,7 +164,7 @@ export class FakeGitHub {
     if (!minting) {
       return json(
         this.owners.flatMap((login, index) =>
-          this.notInstalled.has(login) ? [] : [{ id: index + 1, account: { login } }],
+          this.notInstalled.has(login) ? [] : [{ id: index + 1, account: { login }, permissions: APP_PERMISSIONS }],
         ),
       );
     }
@@ -173,10 +173,15 @@ export class FakeGitHub {
 
     if (!owner || this.notInstalled.has(owner)) return notFound();
 
-    // A token limited to some repositories would name them in the body.
-    if ((await request.text()) !== '') return json({ message: 'Unexpected body' }, 422);
+    // No body asks for all the App may do. One that only reads names each permission, and GitHub gives none to read that
+    // can only be written.
+    const body = await request.text();
+    const readOnly = body !== '';
+
+    if (readOnly && body !== JSON.stringify({ permissions: { contents: 'read', metadata: 'read' } }))
+      return json({ message: 'Unexpected body' }, 422);
     const token = `ghs_fake_installation_token_${owner}_${this.minted.length}`;
-    this.minted.push({ owner, token });
+    this.minted.push({ owner, token, readOnly });
 
     return json({ token, expires_at: new Date(Date.now() + this.tokenLifeMs).toISOString() }, 201);
   }
@@ -186,7 +191,7 @@ export class FakeGitHub {
 
     if (app) return app;
     this.calls.push(`${request.method} ${url.pathname}${url.search}`);
-    const actor = this.actor(request);
+    const actor = this.token(request)?.owner;
 
     if (!actor) return json({ message: 'Bad credentials' }, 401);
 
@@ -222,7 +227,7 @@ export class FakeGitHub {
 
   private async smartHttp(request: Request, url: URL): Promise<Response> {
     const [, owner, repo] = /^\/([^/]+)\/([^/]+?)(?:\.git)?\//.exec(url.pathname) ?? [];
-    const actor = this.actor(request);
+    const { owner: actor, readOnly } = this.token(request) ?? {};
     const pushing = `${url.pathname}${url.search}`.endsWith('git-receive-pack');
 
     // GitHub hides a private repository from another account's token, and asks a request without a good one to sign in.
@@ -230,6 +235,8 @@ export class FakeGitHub {
       return actor
         ? new Response('Repository not found.', { status: 404 })
         : new Response('auth required', { status: 401 });
+
+    if (pushing && readOnly) return new Response(`Permission to ${owner}/${repo}.git denied`, { status: 403 });
 
     const body = Buffer.from(await request.arrayBuffer());
 

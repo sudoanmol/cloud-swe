@@ -129,11 +129,9 @@ nonisolated struct Entry: Hashable, Sendable, Decodable, Identifiable {
         enum Role: String, Hashable, Sendable, Decodable { case user, assistant }
         enum Status: String, Hashable, Sendable, Decodable { case committed, interrupted }
 
-        /// How a message the person sent reached the agent (`SentMessage`). Nil on the agent's messages and on the
-        /// server's own.
+        /// How a user's message reached the agent (`SentMessage`). Nil on the agent's messages.
         struct Sent: Hashable, Sendable, Decodable {
-            /// The operation ID of the request that sent it: a message shown while it waited is matched to its entry
-            /// by this.
+            /// The operation ID it was admitted with: a message shown while it waited is matched to its entry by this.
             let operationId: OperationID
             /// It joined a run that was already going, so it continues that turn rather than starting one.
             let steered: Bool
@@ -142,6 +140,8 @@ nonisolated struct Entry: Hashable, Sendable, Decodable, Identifiable {
         let role: Open<Role>
         let content: [ContentBlock]
         let status: Open<Status>
+        /// Nil on the agent's messages.
+        var from: MessageFrom?
         var sent: Sent?
     }
 

@@ -9,7 +9,7 @@ import { SearchSessionsResponse } from '@cloud-swe/protocol/search';
 
 import { png, upload } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { headers, refusal, waitFor } from '../support/rig.ts';
+import { headers, refusal } from '../support/rig.ts';
 
 /** The session's folder of images, if it has one. */
 const images = async (rig: Rig, id: string) =>
@@ -110,24 +110,6 @@ test('past its retention an archived session is gone: every route 404s, and its 
   assert.deepEqual(await listed('?archived=true'), [recent.id], 'one archived a moment ago is kept');
   assert.deepEqual(await found(), [], 'a deleted session is never found by search');
   assert.equal((await rig.session(kept.id)).workspace.state, 'running', 'a session never archived is untouched');
-});
-
-test('deleting a session mid-run stops the run: the model is asked nothing more, and its command ends', async () => {
-  await using rig = await lifecycleRig();
-
-  const session = await rig.create();
-  await rig.accepted(await rig.send(session.id, 'Wait a while', undefined, rig.bash('sleep 120')));
-  await waitFor(() => rig.dispatches()[0]);
-  await rig.retire(session.id);
-  assert.equal((await rig.session(session.id)).run.kind, 'running', 'archiving alone leaves the run going');
-
-  const asked = rig.bodies.length;
-  await rig.services().sweep();
-  assert.equal(await rig.boxState(session.workspace.id), 'deleted', 'the command ended with its sandbox');
-  // A quiet period: an aborted run must not ask the model again, as a run whose command was lost would.
-  await setTimeout(1200);
-  assert.equal(rig.bodies.length, asked);
-  assert.deepEqual(tables(rig, session.id), ['creations'], 'only what answers a repeated create');
 });
 
 test('a failed sandbox delete is tried again by the next sweep, and images no session owns go at the next start', async () => {

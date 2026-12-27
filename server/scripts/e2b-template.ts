@@ -1,9 +1,17 @@
 // Builds the `cloud-swe` E2B template that sessions run in. Rerun it after changing this recipe or the files in
 // e2b-template/. Given another name, it builds that one instead, to try a change without touching live sessions.
 
+import { copyFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { $ } from 'bun';
 import { defaultBuildLogger, Template } from 'e2b';
 
 const name = process.argv[2] ?? 'cloud-swe';
+
+// The program that runs the agent's commands. The template takes files only from this folder, so Git ignores the copy.
+const commandProgram = await $`${join(import.meta.dirname, '../../sandbox-host/guest/build.sh')}`.text();
+await copyFile(commandProgram.trim(), join(import.meta.dirname, 'e2b-template/cswe-exec'));
 
 const template = Template({ fileContextPath: import.meta.dirname })
   .fromUbuntuImage('24.04')
@@ -23,6 +31,7 @@ const template = Template({ fileContextPath: import.meta.dirname })
   .runCmd(
     "curl -fsSL https://get.docker.com | sh && usermod -aG docker user && dpkg-divert --add --rename --divert /usr/bin/runc.real /usr/bin/runc && echo 'ca_certificate = /dev/sandbox-ca.crt' > /etc/sandbox-wgetrc",
   )
+  .copy('e2b-template/cswe-exec', '/usr/local/bin/cswe-exec', { mode: 0o755 })
   .copy('e2b-template/runc', '/usr/bin/runc', { mode: 0o755 })
   .copy('e2b-template/sandbox-ca.sh', '/etc/profile.d/sandbox-ca.sh', { mode: 0o644 })
   // setEnvs reaches only this build, so commands get the path from a profile file. A project's own Playwright version adds

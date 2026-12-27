@@ -39,6 +39,7 @@ export const secretRequests = followUps({
   schema: SecretRequest,
   outcome: 'secret-request-answer',
   message: secretRequestMessage,
+  from: (request) => ({ kind: 'secret_request', request }),
   notFound: 'secret_request_not_found',
 });
 

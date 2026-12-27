@@ -12,7 +12,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `db/`           | `state.db`: tables, access, sealing                                          |
 | `account/`      | Sign-in, model keys, models, GitHub's App and account                        |
 | `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; one client per provider    |
-| `harness/`      | The agent's loop, its transcript and queue, and what every tool shares       |
+| `harness/`      | The agent's loop, its transcript and queue, subagents, and tools in general  |
 | `environments/` | Variables, network secrets, and putting both into a sandbox                  |
 | `commands/`     | Running a command, reading it, stopping it, background commands              |
 | `guidance/`     | `AGENTS.md` files and skills: what the agent is told as it goes              |
@@ -21,7 +21,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `images/`       | Uploads, tool images, what the model gets                                    |
 | `prompts/`      | Text the model reads                                                         |
 | `mcp/`          | MCP servers: connections, sign-in, their two tools, the catalog              |
-| `tools/`        | Files, `bash`, questions, todos, `web/`, and the list of all tools           |
+| `tools/`        | Files, `bash`, questions, todos, scripts, `web/`, and the list of all tools  |
 | `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
 
 ## Working rules
@@ -81,7 +81,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds four TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds six TLA+ models, where the wrong order of steps does real harm: `SandboxCap` (the cap), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
@@ -102,7 +102,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 **E2B**
 
-- A new tool reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`).
+- A new tool, or a change to `cswe-exec`, reaches sandboxes only after the template is rebuilt (`bun run --cwd server e2b:template`, which needs rustup). A sandbox made before keeps the old one.
 - `setEnvs` reaches only the build. A variable for commands goes in a file under `/etc/profile.d/`, which also runs in the build steps.
 - `updateNetwork` replaces every rule, and fails on a paused sandbox as if it were deleted. Git needs `Basic`.
 - Its logs keep command text and `envs`, but not files. No value goes into a command.

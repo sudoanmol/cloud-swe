@@ -1,4 +1,5 @@
 import { CommandIdentity, commandPrefix, ShellProgress } from '../../src/commands/supervisor.ts';
+import { DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { FileContent } from '../../src/sandboxes/provider.ts';
 import { waitFor } from './rig.ts';
 import { DockerCommand } from './sandbox-tools.ts';
@@ -9,6 +10,14 @@ export const sandboxFetch = (workspaceId: string, route = '', init: RequestInit 
   realFetch(new URL(`/workspaces/${workspaceId}${route}`, DOCKER.DOCKER_SANDBOX_URL), {
     ...init,
     headers: { Authorization: `Bearer ${DOCKER.DOCKER_SANDBOX_TOKEN}`, 'Content-Type': 'application/json' },
+  });
+
+/** Wakes a sandbox that may sleep, for a look inside it past the server. */
+export const wakeSandbox = (workspaceId: string) =>
+  waitFor(async () => {
+    const response = await sandboxFetch(workspaceId, '/resume', { method: 'POST', body: '{}' });
+
+    return DockerWorkspaceInfo.parse(await response.json()).state === 'running' || undefined;
   });
 
 /** A file in the Docker sandbox double, read past the server; undefined when it can't be read. */

@@ -67,10 +67,9 @@ test('every provider is asked for the title as JSON', async () => {
         operationId,
         runId: RunId.parse(crypto.randomUUID()),
         mode: 'reject',
-        system: false,
+        from: { kind: 'person' },
         text: 'hey so the parser is broken',
         attachments: [],
-        notice: null,
       });
 
       await writeTitle({

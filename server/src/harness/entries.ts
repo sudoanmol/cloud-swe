@@ -11,6 +11,8 @@ import type {
 } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { asRead, Sender } from './said.ts';
+
 // Stands in for an image's bytes in the transcript, in front of its attachment's ID. Base64 has no colon.
 const PREFIX = 'attachment:';
 
@@ -39,12 +41,11 @@ export const StoredAttachment = z.object({ id: AttachmentId, mediaType: ImageMed
 
 export type StoredAttachment = z.infer<typeof StoredAttachment>;
 
-// `operationId` names the person's request that sent it; a message the server wrote has none. `steered` is set when it
-// joined a run that was going on.
-const UserContent = z.object({
+// `operationId` is the one it was admitted with. `steered` is set when it joined a run that was going on.
+const UserContent = Sender.extend({
   text: z.string(),
   attachments: z.array(StoredAttachment),
-  operationId: OperationId.optional(),
+  operationId: OperationId,
   steered: z.boolean(),
 });
 
@@ -92,6 +93,17 @@ const StoredUsage = z.custom<Usage>((usage) => z.looseObject({ input: z.number()
 
 /** The tool call a result answers. A call ID alone can come again in a later message. */
 export type CallRef = { entryId: number; callId: string };
+
+/** The call a script's `n`th call is made as. It belongs to the script's own, whose result stands for both. */
+export const nestedCall = ({ entryId, callId }: CallRef, n: number): CallRef => ({ entryId, callId: `${callId}/${n}` });
+
+/** Whether a call is one that the script `script` made. */
+export const isNested = ({ entryId, callId }: CallRef, script: CallRef) =>
+  entryId === script.entryId && callId.startsWith(`${script.callId}/`);
+
+/** An SQL condition: whether the result in the row answers a call, or the script that made it. */
+export const answers = (callId: string) =>
+  `(tool_call_id = ${callId} OR substr(${callId}, 1, length(tool_call_id) + 1) = tool_call_id || '/')`;
 
 /** One name for a call, unique in the server. */
 export const callKey = ({ entryId, callId }: CallRef) => `${entryId}:${callId}`;
@@ -202,9 +214,10 @@ export const messageText = (content: AssistantMessage['content']): string =>
 export const isSilent = ({ content }: Pick<AssistantMessage, 'content'>): boolean =>
   content.every((block) => block.type === 'thinking' || (block.type === 'text' && block.text.trim() === ''));
 
-/** What a reader finds an entry by: the words of the person and the agent, on one line. */
+/** What a reader finds an entry by: the words of the person and the agents, on one line. A command's output is not. */
 export function spokenText(body: EntryBody): string | undefined {
   if (body.kind !== 'user' && body.kind !== 'assistant') return undefined;
+  if (body.kind === 'user' && body.user.from.kind === 'command') return undefined;
   const text = body.kind === 'user' ? body.user.text : messageText(body.message.content);
 
   return text.replace(/\s+/g, ' ').trim() || undefined;
@@ -261,11 +274,15 @@ export function resultMessage(entry: Pick<ResultEntry, 'call' | 'result' | 'crea
 
 const SUMMARY_INTRO = 'The conversation history before this point was compacted into the following summary:';
 
+const SUMMARY_OUTRO =
+  'The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, find it with `thread_read` and its `search`.';
+
 /** An entry as the model reads it, or undefined for an answer that a stop cut off, or that a provider would refuse as empty. */
 export function modelMessage(entry: Entry): Message | undefined {
   switch (entry.kind) {
     case 'user': {
-      const { text, attachments } = entry.user;
+      const { attachments } = entry.user;
+      const text = asRead(entry.user);
       const content = [{ type: 'text' as const, text }, ...attachments.map(imageContent)];
 
       return userMessage(attachments.length > 0 ? content : text, entry.createdAt);
@@ -277,7 +294,10 @@ export function modelMessage(entry: Entry): Message | undefined {
     case 'tool_result':
       return resultMessage(entry);
     case 'compaction':
-      return userMessage(`${SUMMARY_INTRO}\n\n<summary>\n${entry.compaction.summary}\n</summary>`, entry.createdAt);
+      return userMessage(
+        `${SUMMARY_INTRO}\n\n<summary>\n${entry.compaction.summary}\n</summary>\n\n${SUMMARY_OUTRO}`,
+        entry.createdAt,
+      );
     case 'notice':
       return userMessage(
         [...(entry.notice.text ? [entry.notice.text] : []), ...instructionsText(entry.notice.instructions)].join(

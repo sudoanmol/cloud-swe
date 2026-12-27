@@ -1,8 +1,10 @@
 import { backgroundOfDeletedSandbox, endCommandsOfDeletedSandbox } from '../commands/background.ts';
 import { branchSuffix } from '../git/repos.ts';
-import { NOTICE_LIMIT, type StoredSession } from '../harness/session-store.ts';
+import { NOTICE_LIMIT, SessionStore } from '../harness/session-store.ts';
+import { sharing } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { type ApiFailure, failure } from '../lib/errors.ts';
+import type { Place } from '../sandboxes/room.ts';
 
 /**
  * The text the model sees once after its sandbox was deleted and replaced.
@@ -38,39 +40,60 @@ export function sandboxReplacedNotice(repos: readonly string[], background: read
     'Your previous sandbox was deleted after a long period of inactivity and this is a new, empty one. ' +
     'Earlier file edits in this conversation no longer exist here. ' +
     'Check for pushed work and re-clone it before continuing. ' +
-    "If you can't find the work, tell the user what's gone and ask where to go next instead of guessing." +
+    "If you can't find the work, say what's gone and ask where to go next instead of guessing." +
     known +
     ended
   );
 }
 
-/** Gives the session a new, empty sandbox in place of its deleted one, or says why it can't have one. */
-async function replaceWorkspace(host: ToolHost, session: StoredSession) {
-  const { store, workspaces } = host;
-  const replaced = await workspaces.replace(session.id, session.workspace.id);
+/**
+ * Gives a chat a new, empty sandbox in place of its deleted one, or says why it can't have one. The subagents that share
+ * it move with it, and each of them is told.
+ */
+async function replaceWorkspace(host: ToolHost, { sessionId, workspaceId }: Place) {
+  const { db } = host.store;
+  const replaced = await host.workspaces.replace(sessionId, workspaceId);
 
   if (typeof replaced === 'string') return replaced;
 
-  const repos = store
-    .repos()
-    .repos.map((repo) => `${repo.url} at ${repo.path}, session branches cloud-swe/*-${branchSuffix(session.id)}`);
+  db.transaction(() => {
+    for (const id of sharing(db, sessionId)) {
+      const store = new SessionStore(db, id);
+      const { workspace } = store.requireSession();
 
-  const background = backgroundOfDeletedSandbox(store, session.workspace.id).map(
-    (row) => `${row.command} (background command ${row.id})`,
-  );
+      // Another message may have moved it already, and what runs now runs in the new one.
+      if (workspace.id === replaced.id) continue;
 
-  store.rebindWorkspace(replaced.id, sandboxReplacedNotice(repos, background));
-  // The new sandbox has none of the old one's processes, background commands included.
-  endCommandsOfDeletedSandbox(host);
+      const repos = store.repos().repos.map((repo) => {
+        // A subagent leaves pushing to its parent, unless its task says otherwise.
+        const own = [...new Set([sessionId, id])].map((chat) => `cloud-swe/*-${branchSuffix(chat)}`).join(' and ');
+        const branches = repo.start?.branch ?? own;
+
+        return `${repo.url} at ${repo.path}, session branches ${branches}`;
+      });
+
+      const background = backgroundOfDeletedSandbox(store, workspace.id).map(
+        (row) => `${row.command} (background command ${row.id})`,
+      );
+
+      store.rebindWorkspace(replaced.id, sandboxReplacedNotice(repos, background));
+      // The new sandbox has none of the old one's processes, background commands included. The notice says so, but
+      // nothing is sure to start a run that reads it, so a chat that waits for a command is woken as well.
+      endCommandsOfDeletedSandbox({ ...host, store }, workspace.id);
+    }
+  });
 
   return undefined;
 }
 
 /** Undefined once the session can take a message, its sandbox asleep or not, else the error to answer it with. */
 export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undefined> {
-  const session = host.store.requireSession();
-  const unready = await host.workspaces.ready(session.id, session.workspace.id);
-  const refused = unready === 'expired' ? await replaceWorkspace(host, session) : unready;
+  const place = host.store.place();
+
+  // A subagent whose parent was deleted can still answer. Its tools say that the sandbox is gone.
+  if (!place) return undefined;
+  const unready = await host.workspaces.ready(place.sessionId, place.workspaceId);
+  const refused = unready === 'expired' ? await replaceWorkspace(host, place) : unready;
 
   if (!refused) return undefined;
 

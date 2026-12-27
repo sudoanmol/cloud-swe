@@ -23,7 +23,7 @@ struct ComposerView: View {
             strips
             ComposerBox(
                 model: model, context: context,
-                placeholder: placeholder ?? (context.activeRun == nil ? "Reply…" : "Steer the agent…"),
+                placeholder: placeholder ?? (context.activeRun == nil || context.isWaiting ? "Reply…" : "Steer the agent…"),
                 modelName: modelName, modelEffort: modelEffort, isPickingPhotos: $isPickingPhotos)
         }
         .animation(DSMotion.adaptive(reduceMotion: reduceMotion), value: stripIDs)

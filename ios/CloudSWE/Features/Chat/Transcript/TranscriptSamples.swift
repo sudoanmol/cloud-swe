@@ -186,9 +186,85 @@ nonisolated enum TranscriptSamples {
             bash("pnpm test lifecycle --repeat 5", "5", at(20)),
             bash("git log --oneline -3 -- test/lifecycle.test.ts", "6", at(20)),
             Sample.tool("ask_user_question", arguments: [:], outcome: .succeeded(output: nil), id: "7", at: at(40)),
-            Sample.user(answerText, id: "8", at: at(90), sent: nil),
+            Sample.user(answerText, id: "8", at: at(90), from: .question(answeredQuestion)),
             Sample.assistant(nil, id: "9", at: at(100)),
             bash("pnpm test lifecycle", "10", Sample.now.addingTimeInterval(-3), .running(output: nil)),
+        ]
+    }
+
+    // MARK: Speed up the test suite
+
+    static let suiteStart = Sample.ago(minutes: 9)
+
+    static var subagentSession: Session {
+        Sample.session(
+            id: "speed-up-tests", title: "Speed up the test suite", run: .completed("run-suite"), repos: [retryRepo],
+            updatedAt: Sample.now)
+    }
+
+    /// Who a report is from.
+    static func report(from title: String, _ state: MessageFrom.Report.State = .completed, reason: String? = nil) -> MessageFrom {
+        .report(.init(sessionId: "5e0f2c1a", title: title), .init(state: Open(state), reason: reason))
+    }
+
+    static var subagentEntries: [Entry] {
+        let at = { (seconds: Double) in suiteStart.addingTimeInterval(seconds) }
+        let delegate = { (title: String, id: EntryID) in
+            Sample.tool(
+                "delegate_task", arguments: ["title": .string(title), "task": .string("Measure each file, then report.")],
+                outcome: .succeeded(output: "Subagent is working on it. Its report will come to you."), id: id, at: at(8))
+        }
+        return [
+            Sample.user("The test suite takes six minutes. Make it faster.", id: "1", at: suiteStart),
+            Sample.assistant("I'll look at the server's tests and the app's side by side.", id: "2", at: at(6)),
+            delegate("Time the server tests", "3"), delegate("Time the app tests", "4"),
+            Sample.assistant("Both are at work. I'll go on when they report.", id: "5", at: at(12)),
+            Sample.user(
+                """
+                Two files take **four of the six minutes**:
+
+                - `lifecycle.test.ts` waits on real timers, 150 s
+                - `rewind.test.ts` makes a sandbox for each case, 95 s
+                """, id: "6", at: at(200), from: report(from: "Time the server tests")),
+            Sample.assistant("The server's share is clear: two files. I'm waiting for the app's.", id: "7", at: at(206)),
+            Sample.user(
+                "", id: "8", at: at(260),
+                from: report(from: "Time the app tests", .failed, reason: "The model provider is overloaded.")),
+            Sample.assistant(
+                "The app's subagent failed, so I timed those tests myself: 20 s in all. The two "
+                    + "server files are where the time goes.", id: "9", at: at(330)),
+        ]
+    }
+
+    // MARK: Train the ranking model
+
+    static let commandStart = Sample.ago(minutes: 34)
+
+    static func commandSession(run: RunState) -> Session {
+        Sample.session(
+            id: "train-ranking", title: "Train the ranking model", run: run, repos: [retryRepo], updatedAt: Sample.now)
+    }
+
+    static let commandOutput = "epoch 7/12  loss 0.4127\nepoch 8/12  loss 0.3981"
+
+    /// The training command, as it stood so many minutes after its start.
+    static func command(_ state: BackgroundCommand.State = .running(stopping: false), after minutes: Double) -> MessageFrom {
+        .command(
+            BackgroundCommand(
+                id: "5e0f2c1a", command: "uv run train.py --epochs 12", cwd: "/workspace", conversationId: "1",
+                startedAt: commandStart, checkedAt: commandStart.addingTimeInterval(minutes * 60), state: state))
+    }
+
+    static var commandEntries: [Entry] {
+        let at = { (seconds: Double) in commandStart.addingTimeInterval(seconds) }
+        return [
+            Sample.user("Train the ranking model on the new data and tell me how it does.", id: "1", at: commandStart),
+            Sample.tool(
+                "bash", arguments: ["command": .string("uv run train.py --epochs 12")],
+                outcome: .succeeded(output: "epoch 1/12  loss 0.8113"), id: "2", at: at(130)),
+            Sample.assistant("Training runs now, about 4 minutes an epoch. I'll go on when it's done.", id: "3", at: at(134)),
+            Sample.user(commandOutput, id: "4", at: at(1802), from: command(after: 30)),
+            Sample.assistant("Epoch 8 of 12, and the loss still goes down.", id: "5", at: at(1808)),
         ]
     }
 

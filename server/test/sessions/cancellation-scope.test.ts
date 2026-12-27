@@ -20,10 +20,9 @@ function conversation() {
       operationId: OperationId.parse(crypto.randomUUID()),
       runId: RunId.parse(crypto.randomUUID()),
       mode: 'followUp',
-      system: false,
+      from: { kind: 'person' },
       text: 'Go',
       attachments: [],
-      notice: null,
     });
 
   const scope = (runId: string) =>
@@ -68,6 +67,7 @@ test('a run that has ended can still be cancelled while a command of it may be g
       runId: ended.runId,
       startedAt: new Date().toISOString(),
       intent: '{}',
+      handedOver: false,
     }),
   );
 

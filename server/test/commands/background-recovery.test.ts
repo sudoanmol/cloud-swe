@@ -85,9 +85,8 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
   // saw: that alone must not count as alive.
   await setTimeout(300);
 
-  // The image has no pkill. The supervisor's command line holds its script, newlines included; the bracket keeps
-  // this script's own command line from matching.
-  const supervisor = `[i]nput-type=module.*${ticking.id}`;
+  // The image has no pkill. The bracket keeps this script's own command line from matching.
+  const supervisor = `[s]upervise .*${ticking.id}`;
 
   const kill = await sandboxRun(
     id,

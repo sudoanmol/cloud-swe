@@ -67,7 +67,7 @@ Never cross these.
 
 Run the first three before you finish. CI runs all of them on pull requests and `main`, and deploys nothing. The app's checks are in [`ios/AGENTS.md`](ios/AGENTS.md).
 
-**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not pi-ai's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
+**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
 
 ## Lessons
 

@@ -66,6 +66,7 @@ test('remote progress and persisted intent retain identity, bounded output and c
       runId: identity.workspaceId,
       startedAt: new Date().toISOString(),
       intent: '{"command":"pwd"}',
+      handedOver: false,
     }).success,
   );
 });
@@ -129,6 +130,7 @@ test('a list row takes its repository name from the base repository', () => {
     id,
     conversationId: 1,
     workspace: { id },
+    worktree: null,
     environment: null,
     title: null,
     titleFrom: null,

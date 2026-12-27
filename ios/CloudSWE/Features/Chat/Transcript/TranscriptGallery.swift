@@ -38,6 +38,9 @@ extension GalleryCatalog {
             GalleryEntry("chat", state: "question-answered") {
                 GalleryChat(S.flakySession, S.flakyEntries)
             },
+            GalleryEntry("chat", state: "subagents") {
+                GalleryChat(S.subagentSession, S.subagentEntries, expanded: ["u-6"])
+            },
             GalleryEntry("chat", state: "todos") {
                 SheetSample {
                     TodosSheet(store: ConversationStore(snapshot: S.snapshot(S.retrySession(), S.retryEntries())))
@@ -63,6 +66,15 @@ extension GalleryCatalog {
             },
             GalleryEntry("chat", state: "retrying") {
                 GalleryChat(S.retrySession(run: retrying), S.retryEntries())
+            },
+            GalleryEntry("chat", state: "waiting-subagents") {
+                GalleryChat(
+                    S.darkSession(run: .waiting(.init(runId: "run-dark", for: Open(.subagents)))), S.darkEntries())
+            },
+            GalleryEntry("chat", state: "waiting-command") {
+                GalleryChat(
+                    S.commandSession(run: .waiting(.init(runId: "run-train", for: Open(.command)))), S.commandEntries,
+                    expanded: ["u-4"])
             },
             GalleryEntry("chat", state: "compacting") {
                 GalleryChat(S.retrySession(compaction: CompactionState()), S.retryEntries())

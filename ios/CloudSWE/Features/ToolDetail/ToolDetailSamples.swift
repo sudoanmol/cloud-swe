@@ -114,14 +114,14 @@ nonisolated enum ToolDetailSamples {
 
     static let script = ToolDetailSample(
         tool: Sample.toolActivity(
-            "codemode", arguments: ["code": .string(code)],
+            "execute", arguments: ["code": .string(code)],
             outcome: .succeeded(output: #"{ "lines": [214, 61], "passed": true }"#),
             nestedCalls: scriptCalls + [test(.succeeded, durationMs: 2_840)]),
         seconds: 3.1)
 
     static let runningScript = ToolDetailSample(
         tool: Sample.toolActivity(
-            "codemode", arguments: ["code": .string(code)], outcome: .running(output: nil), callID: "toolu_script",
+            "execute", arguments: ["code": .string(code)], outcome: .running(output: nil), callID: "toolu_script",
             nestedCalls: scriptCalls + [test(.running)]),
         seconds: 4, isLive: true)
 

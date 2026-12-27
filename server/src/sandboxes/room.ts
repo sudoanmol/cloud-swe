@@ -4,7 +4,8 @@ import type { Env } from '../env.ts';
 import { logEvent } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 
-type Place = { sessionId: string; workspaceId: string };
+/** A sandbox and the chat it belongs to. */
+export type Place = { sessionId: string; workspaceId: string };
 
 /** Why an ask got no sandbox. Asking again may get one, unless nobody needs it any more. */
 export type TurnedAway = 'no_room' | 'unavailable' | 'unneeded';

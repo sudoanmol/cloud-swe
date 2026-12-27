@@ -16,7 +16,7 @@ import {
   waitForWorkspace,
 } from '../../src/sandboxes/index.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
-import { copySandbox } from '../../src/sandboxes/vm.ts';
+import { vm } from '../../src/sandboxes/vm.ts';
 import { model, waitFor } from '../support/rig.ts';
 import {
   checkDeleteGone,
@@ -174,7 +174,7 @@ test('a sandbox sleeps when its work and its idle time are over', { skip: !live,
   await checkDeletePaused(env, { provider: 'vm', sandboxId });
 });
 
-test('a copy has the files and nothing of what runs', { skip: !live, timeout: 300_000 }, async () => {
+test('a copy has every file as it is and nothing of what runs', { skip: !live, timeout: 300_000 }, async () => {
   const { sandboxId: from, sandbox: parent } = await create();
   const counting = 'for i in $(seq 1000); do echo $i >> ~/count; sleep 0.1; done';
 
@@ -206,19 +206,18 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
 
   const { workspaceId: to, sessionId: chat } = newCreation();
   made.push(to);
-  const request = { from, to, installationId: crypto.randomUUID(), chat, repositories: ['/home/user/repo'] };
-  await copySandbox(env, request, AbortSignal.timeout(60_000));
+  const request = { from, to, installationId: crypto.randomUUID(), chat };
+  await vm.copy?.(env, request, AbortSignal.timeout(60_000));
   const child = openSandbox(env, { id: to, provider: 'vm', sandboxId: to });
 
   const count = await sh(child, 'tail -1 count');
   await delay(1000);
   assert.equal(await sh(child, 'tail -1 count'), count, 'the command stayed behind');
   assert.equal(await sh(child, 'find /tmp .cloud-swe -maxdepth 1 -name "cloud-swe-*" -o -name env.json'), '');
-  assert.equal(
-    await sh(child, 'cd repo && git status --porcelain --ignored && git branch --show-current'),
-    '!! node_modules/\nmain',
-  );
-  assert.equal(await sh(child, 'cat repo/file repo/node_modules/package'), 'two\npackage');
+  // In the middle of a rebase, with its lock.
+  const repo = 'cd repo && git status --ignored && cat file untracked node_modules/package && ls .git/index.lock';
+  assert.match(await sh(child, repo), /rebas/);
+  assert.equal(await sh(child, repo), await sh(parent, repo));
   // The first use starts Docker, which starts the containers it knows again.
   assert.equal(await sh(child, 'docker ps -aq; sleep 3; docker ps -aq; docker run --rm kept cat /built', 60), 'built');
   assert.equal(
@@ -239,7 +238,7 @@ test('a copy has the files and nothing of what runs', { skip: !live, timeout: 30
 
   // It stays what it is after a sleep, and a sleeping one can't be copied.
   await pause(to);
-  await assert.rejects(copySandbox(env, { ...request, from: to, to: crypto.randomUUID() }, signal()), {
+  await assert.rejects(async () => vm.copy?.(env, { ...request, from: to, to: newCreation().workspaceId }, signal()), {
     reason: 'refused',
   });
   await run(resumeWorkspace(env, { provider: 'vm', sandboxId: to }, 300));

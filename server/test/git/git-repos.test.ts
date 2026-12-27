@@ -37,17 +37,31 @@ test('a failed clone takes back only the registration its own call made, also wh
 
   registerRepo(store, url, 'one', '1');
   registerRepo(store, url, 'one', '2');
-  settleRepo(store, url, '2', false);
+  settleRepo(store, { url, path: 'one' }, '2', false);
   assert.deepEqual(urls(), [url], 'another call registered it');
 
   registerRepo(store, url, 'one', '1');
-  settleRepo(store, url, '1', false);
+  settleRepo(store, { url, path: 'one' }, '1', false);
   assert.deepEqual(urls(), [], 'the replay still knows the registration is its own');
 
   registerRepo(store, url, 'one', '3');
-  settleRepo(store, url, '3', true);
-  settleRepo(store, url, '3', false);
+  settleRepo(store, { url, path: 'one' }, '3', true);
+  settleRepo(store, { url, path: 'one' }, '3', false);
   assert.deepEqual(store.repos(), baseRepo(url, 'one'), 'a finished clone stays');
+
+  const other = 'https://github.com/octo/two';
+  registerRepo(store, other, 'two', '4');
+  registerRepo(store, other, 'two', '5');
+  settleRepo(store, { url: other, path: 'two' }, '5', true);
+  settleRepo(store, { url: other, path: 'two' }, '4', false);
+  assert.deepEqual(urls(), [url, other], 'also when another call finished it first');
+
+  const last = 'https://github.com/octo/three';
+  registerRepo(store, last, 'three', '6');
+  registerRepo(store, last, 'three', '7');
+  settleRepo(store, { url: last, path: 'three' }, '6', false);
+  settleRepo(store, { url: last, path: 'three' }, '7', true);
+  assert.deepEqual(urls(), [url, other, last], 'and when the call that registered it failed before');
 });
 
 test('when the base repository fails to clone, the next one becomes the base', () => {
@@ -58,8 +72,8 @@ test('when the base repository fails to clone, the next one becomes the base', (
   // Two clones asked for at once, the first of which fails.
   registerRepo(store, one, 'one', '1');
   registerRepo(store, two, 'two', '2');
-  settleRepo(store, one, '1', false);
-  settleRepo(store, two, '2', true);
+  settleRepo(store, { url: one, path: 'one' }, '1', false);
+  settleRepo(store, { url: two, path: 'two' }, '2', true);
   assert.deepEqual(store.repos(), baseRepo(two, 'two'));
 });
 
@@ -151,6 +165,40 @@ test('commits are authored by the bot and credit the signed-in account on every 
       `${cloneScript({ url: join(home, 'up'), path: 'repos/bare' })}\ngit -C repos/bare commit -q --allow-empty -m three`,
     );
     assert.equal(run('git -C repos/bare log -1 --format=%an%n%B').trim(), 'cloud-swe[bot]\nthree');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a clone has its settings when it appears, and one that is there gets them once its lock is free', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'clone-lock-'));
+  const env = { ...process.env, HOME: home };
+  const run = (command: string) => execFileSync('bash', ['-c', command], { cwd: home, env, encoding: 'utf8' });
+  const identity = { login: 'o', name: 'Octo', email: 'o@example.com' };
+  const script = cloneScript({ url: join(home, 'up'), path: 'repo', identity });
+  const lock = 'repo/.git/config.lock';
+
+  const complete = () => {
+    run('git -C repo commit -q --allow-empty -m one');
+    assert.equal(
+      run('git -C repo log -1 --format=%an%n%B').trim(),
+      'cloud-swe[bot]\none\n\nCo-authored-by: Octo <o@example.com>',
+    );
+    assert.equal(run('git -C repo config hook.cloud-swe-co-author.event').trim(), 'prepare-commit-msg');
+    assert.match(run('git -C repo config hook.cloud-swe-co-author.command'), /git-common-dir/);
+  };
+
+  try {
+    run('git init -q up');
+    // Somebody writes its settings from the moment it is there, for longer than anyone waits.
+    run(`mv() { command mv "$@" && touch ${lock}; }\n${script}`);
+    complete();
+
+    // The clone is there, without them, and somebody writes its settings for a moment.
+    run(`rm -r ${lock} repo && git clone -q up repo`);
+    run(`touch ${lock}; (sleep 0.5; rm ${lock}) >/dev/null 2>&1 & ${script}`);
+    complete();
+    assert.deepEqual(readdirSync(home).toSorted(), ['repo', 'up']);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

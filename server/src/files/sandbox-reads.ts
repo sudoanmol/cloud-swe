@@ -13,8 +13,8 @@ export async function inRepo<T>(
   path: string | undefined,
   read: (repo: string) => Promise<Result<T>>,
 ): Promise<Result<T>> {
-  const { baseUrl, repos } = store.repos();
-  const repo = repos.find((each) => (path === undefined ? each.url === baseUrl : each.path === path));
+  const { baseUrl } = store.repos();
+  const repo = store.checkouts().find((each) => (path === undefined ? each.url === baseUrl : each.path === path));
 
   return repo ? read(repo.path) : failure('repo_not_found');
 }
@@ -28,15 +28,17 @@ export async function inRepo<T>(
  * still use them, so the sandbox is synced alongside the read. A sync that fails never fails the read.
  */
 export async function sandboxRead(host: ToolHost, read: SandboxRead): Promise<Result<unknown>> {
-  const { id, workspace: bound } = host.store.requireSession();
+  const place = host.store.place();
 
-  const done = await host.workspaces.whileActive(id, bound.id, async (sandbox) => {
+  if (!place) return failure('sandbox_deleted');
+
+  const done = await host.workspaces.whileActive(place.sessionId, place.workspaceId, async (sandbox) => {
     const synced = resyncSandbox(host).catch(() => undefined);
 
     try {
       return await read(sandbox, host.store);
     } catch (error) {
-      logFault('Sandbox read failed', error, { chat: id });
+      logFault('Sandbox read failed', error, { chat: host.store.id });
 
       return failure('sandbox_unreachable');
     } finally {

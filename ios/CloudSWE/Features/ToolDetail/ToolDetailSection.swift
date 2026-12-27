@@ -29,6 +29,11 @@ struct ToolDetailSection: View {
                     .textSelection(.enabled)
                     .padding(DSSpacing.lg)
             }
+        case .markdown(let text):
+            card {
+                MarkdownView(markdown: text, style: .thought)
+                    .padding(DSSpacing.lg)
+            }
         case .nothing(let words):
             Text(words)
                 .font(DSType.footnote)
