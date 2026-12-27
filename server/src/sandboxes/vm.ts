@@ -78,7 +78,7 @@ async function refusal(response: Response) {
   if (status === 401) return new WorkspaceError('configuration', status);
   const name = await errorName(response);
 
-  if (name === 'no_memory') return new WorkspaceError('no_room');
+  if (name === 'no_memory') return new WorkspaceError('no_memory');
   // 507 is no room on the disk.
   const refused = name !== undefined && ((status >= 400 && status < 500) || status === 507);
 
@@ -120,7 +120,7 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
 export const vm: Provider = {
   // The sandbox's ID is the workspace's own, so creating it again finds the one an earlier try made.
   recover: async () => null,
-  async create(env, { workspaceId, sessionId }, installationId, signal) {
+  async create(env, { workspaceId, sessionId }, { installationId }, signal) {
     // An ID is never used twice: one whose sandbox was deleted meanwhile gets no other.
     if ((await state(env, 'PUT', workspaceId, signal, '', { installationId, chat: sessionId })) === 'deleted')
       throw new WorkspaceError('expired');

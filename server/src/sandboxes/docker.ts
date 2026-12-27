@@ -134,7 +134,7 @@ export const docker: Provider = {
   // The double's create is idempotent itself, so there is nothing to recover.
   recover: async () => null,
   // It names each workspace directory by its app workspace ID.
-  async create(env, { workspaceId }, installationId, signal) {
+  async create(env, { workspaceId }, { installationId }, signal) {
     await workspaceState(env, 'PUT', workspaceId, signal, '', { installationId });
 
     return workspaceId;

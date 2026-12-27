@@ -96,19 +96,33 @@ export type CopyRequest = {
   installationId: string;
 };
 
+/** What a new sandbox is made with. */
+export type CreateStamp = {
+  /** This installation's own ID, which is all the orphan sweep ever lists by. */
+  installationId: string;
+  /** The same for tries of which one may have made it without a clear answer, and new after a refusal. */
+  once: string;
+};
+
+/** Runs a wait that others in line for a sandbox needn't stand behind. */
+export type Aside = <T>(wait: () => Promise<T>) => Promise<T>;
+
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
   recover(env: ProviderKeys, creation: SessionCreation, signal: AbortSignal): Promise<string | null>;
   /** `expired` when it made one for an earlier try, under the workspace's own ID, and has deleted that since. */
-  create(env: ProviderKeys, creation: SessionCreation, installationId: string, signal: AbortSignal): Promise<string>;
+  create(env: ProviderKeys, creation: SessionCreation, stamp: CreateStamp, signal: AbortSignal): Promise<string>;
   /** Every sandbox stamped with this installation's ID. A failed page fails the whole list. */
   list(env: ProviderKeys, installationId: string, signal: AbortSignal): Promise<ListedSandbox[]>;
   inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<WorkspaceState>;
   /** Sets the auto-stop deadline to now + ttlSeconds, lower or higher. */
   renew(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
-  /** Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. */
-  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal): Promise<void>;
+  /**
+   * Continues a stopped sandbox, or raises a running one's deadline. `expired` when it is gone. What it has to wait for
+   * because of this sandbox alone, it waits for in `aside`.
+   */
+  resume(env: ProviderKeys, sandboxId: string, ttlSeconds: number, signal: AbortSignal, aside: Aside): Promise<void>;
   /** Stops a running sandbox now, with its files and programs, as its deadline would. */
   sleep(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** Irreversible. An already-gone sandbox is a success. */
@@ -125,6 +139,10 @@ export interface Provider {
     chat: string | undefined,
     signal: AbortSignal,
   ) => Promise<WorkspaceState>;
+  /**
+   * Whether it has starts left for what no person asked for. Missing where starts have no limit.
+   */
+  hasSpareStart?: () => boolean;
   /**
    * Makes a sandbox with every file of another one, which must be awake, and with nothing of what runs there. After a
    * failure for which `madeNothing` doesn't hold there may be one, for the caller to delete. Missing where the service

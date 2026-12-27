@@ -97,7 +97,7 @@ test('a short restart of our server costs no chat its place in line', async () =
 });
 
 test('a sandbox that cannot start leaves the line, so that the others get the room', async () => {
-  await using server = await ownServer({ ROOM_WAIT_MS: '10000' });
+  await using server = await ownServer({ ROOM_SILENT_MS: '1000' });
   const { rig, vm } = server;
   const [broken, next] = [await rig.create(), await rig.create()];
   vm.room = 0;
@@ -179,7 +179,7 @@ test('without room for long enough the agent is told, and an app read is refused
   vm.room = 0;
 
   const refused = await refusal(await rig.api(`/v1/sessions/${id}/files`));
-  assert.equal(refused.code, 'sandbox_no_room');
+  assert.equal(refused.code, 'sandbox_no_memory');
   assert.equal(vm.asked.length, 2, 'the create, and one ask');
 
   await rig.run(id, 'go', rig.bash('true'));

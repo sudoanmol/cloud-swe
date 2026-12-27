@@ -170,7 +170,7 @@ test('a resume whose answer is lost keeps counting its sandbox toward the cap', 
   });
 
   await rig.run(first.id, 'wake up', rig.bash('true'));
-  assert.equal(rig.lastResult()?.isError, true);
+  assert.equal(rig.lastResult()?.isError, false, 'it asks again');
   assert.ok(lost);
   await waitFor(
     () => rig.boxState(first.workspace.id),

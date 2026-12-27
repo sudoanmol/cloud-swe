@@ -97,6 +97,13 @@ struct SessionPanelSheet: View {
                         .foregroundStyle(DSColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                if let wait = session.workspace.wait {
+                    Text(SandboxWaitText.sentence(wait))
+                        .font(DSType.footnote)
+                        .foregroundStyle(DSColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, DSSpacing.lineGap)

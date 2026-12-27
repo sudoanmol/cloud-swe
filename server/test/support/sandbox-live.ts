@@ -3,9 +3,16 @@ import { setTimeout } from 'node:timers/promises';
 
 import { CommandIdentity, commandPrefix, ShellProgress, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
-import { deleteWorkspace, inspectWorkspace, listSandboxes, type Sandbox } from '../../src/sandboxes/index.ts';
+import {
+  createWorkspace,
+  deleteWorkspace,
+  findWorkspace,
+  inspectWorkspace,
+  listSandboxes,
+  type Sandbox,
+} from '../../src/sandboxes/index.ts';
 import { MAX_FILE_BYTES, type ProviderKeys } from '../../src/sandboxes/provider.ts';
-import type { WorkspaceProvider } from '../../src/sandboxes/store.ts';
+import type { SessionCreation, WorkspaceProvider } from '../../src/sandboxes/store.ts';
 import { waitFor } from './rig.ts';
 
 const signal = () => AbortSignal.timeout(20_000);
@@ -19,6 +26,19 @@ export async function run<Value>(call: Promise<Value | WorkspaceError>): Promise
   if (answer instanceof WorkspaceError) throw answer;
 
   return answer;
+}
+
+/** The creation's sandbox: the one an earlier try made, or a new one. */
+export async function provisionWorkspace(
+  env: ProviderKeys,
+  at: WorkspaceProvider,
+  creation: SessionCreation,
+  installationId: string,
+): Promise<{ sandboxId: string } | WorkspaceError> {
+  const stamp = { installationId, once: creation.workspaceId };
+  const made = (await findWorkspace(env, at, creation)) ?? (await createWorkspace(env, at, creation, stamp));
+
+  return made instanceof WorkspaceError ? made : { sandboxId: made };
 }
 
 /** A session deletion's view of a paused sandbox: deleting it succeeds, and it is gone afterwards. */

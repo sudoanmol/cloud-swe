@@ -258,7 +258,7 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
     id,
     workspaceOf(host, id),
     (sandbox) => pack(sandbox, { path, start, signal }),
-    isAtWork(host, id) ? 'idle' : 'spent',
+    { isSpare: false, after: isAtWork(host, id) ? 'idle' : 'spent' },
   );
 
   if (packed.ok) return packed.value;
@@ -267,8 +267,13 @@ async function packSubagent(host: ToolHost, id: string, { path, start }: StoredR
     {
       expired: `The sandbox of subagent ${id} was deleted, and its commits with it`,
       limit: renderMessage('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES }),
-      no_room: renderMessage('sandbox_no_room'),
+      no_memory: renderMessage('sandbox_no_memory'),
+      no_machine: renderMessage('sandbox_no_machine'),
+      no_starts: renderMessage('sandbox_no_starts'),
+      too_many: renderMessage('sandbox_too_many'),
+      refused: `The sandbox service refused to wake the sandbox of subagent ${id}`,
       unavailable: `The sandbox of subagent ${id} could not be woken; try again`,
+      not_ready: `The sandbox of subagent ${id} is not ready yet; try again`,
     }[packed.refused],
   );
 }

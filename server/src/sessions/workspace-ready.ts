@@ -4,6 +4,7 @@ import { NOTICE_LIMIT, SessionStore } from '../harness/session-store.ts';
 import { sharing } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { type ApiFailure, failure } from '../lib/errors.ts';
+import { isShortage, WORKSPACE_API_ERROR } from '../sandboxes/errors.ts';
 import type { Place } from '../sandboxes/room.ts';
 
 /**
@@ -99,5 +100,5 @@ export async function readyWorkspace(host: ToolHost): Promise<ApiFailure | undef
 
   if (refused === 'limit') return failure('sandbox_limit_reached', { limit: host.env.MAX_SANDBOXES });
 
-  return failure(refused === 'no_room' ? 'sandbox_no_room' : 'sandbox_not_ready');
+  return failure(isShortage(refused) ? WORKSPACE_API_ERROR[refused] : 'sandbox_not_ready');
 }

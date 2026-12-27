@@ -100,8 +100,12 @@ export const ApiErrorCode = z.enum([
   'input_queue_full',
   // MAX_SANDBOXES sandboxes are already running; a new session or a resume has to wait.
   'sandbox_limit_reached',
-  // Our own sandbox server had no memory for the sandbox, for as long as the server waits. Nothing was started.
-  'sandbox_no_room',
+  // The sandbox could not start now, also not for as long as the server waits. Nothing was started. Our own sandbox server
+  // has no memory left for it, Boat can start none, allows no more starts for now, or has as many as it allows at once.
+  'sandbox_no_memory',
+  'sandbox_no_machine',
+  'sandbox_no_starts',
+  'sandbox_too_many',
   'sandbox_not_ready',
   // A files or changes read of a sandbox deleted after a long sleep. A read never replaces it; a message does.
   'sandbox_deleted',
@@ -122,11 +126,24 @@ export const ApiError = z.strictObject({
   }),
 });
 
+/** What a chat waits for, since when, and when the server asks for a sandbox again, when it knows that. */
+const WorkspaceWait = z.strictObject({
+  // `memory` on our own sandbox server, a `machine` at Boat, `starts`, of which Boat allows some an hour and a day, or its
+  // `limit` on what goes on at once. `answer`: the sandboxes' provider gives none. `sandbox`: this one got starts and
+  // didn't come up, so it is left alone for a while.
+  for: z.enum(['memory', 'machine', 'starts', 'limit', 'answer', 'sandbox']),
+  since: Timestamp,
+  nextTryAt: Timestamp.optional(),
+});
+
+export type WorkspaceWait = z.infer<typeof WorkspaceWait>;
+
 export const Workspace = z.strictObject({
   id: WorkspaceId,
-  // `waiting`: the sandbox server has no memory for it yet, and a run waits in line. `deleted`: the sandbox is gone and
-  // can never run again.
+  // `waiting`: it can't start yet, and a run waits in line for it. `deleted`: the sandbox is gone and can never run again.
   state: z.enum(['starting', 'waiting', 'running', 'stopped', 'unreachable', 'deleted']),
+  // Only while it is `waiting`.
+  wait: WorkspaceWait.optional(),
 });
 
 export const RunFailureCode = z.enum([

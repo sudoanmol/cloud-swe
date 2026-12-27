@@ -18,7 +18,7 @@ struct FixtureDecodingTests {
     static let types: [String: any Model.Type] = [
         "Account": AccountResponse.self,
         "ApiError": ApiError.self,
-        "ApiError.no_room": ApiError.self,
+        "ApiError.no_memory": ApiError.self,
         "Attachment": Attachment.self,
         "AuthToken": AuthToken.self,
         "BackgroundCommand.exited": BackgroundCommand.self,

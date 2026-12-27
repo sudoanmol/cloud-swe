@@ -19,6 +19,7 @@ import {
   FileContent,
   FileError,
   fileLimit,
+  type CreateStamp,
   type ListedSandbox,
   type Provider,
   type ProviderKeys,
@@ -43,7 +44,12 @@ function apiKey(env: ProviderKeys): string {
   return env.E2B_API_KEY;
 }
 
-async function create(env: ProviderKeys, creation: SessionCreation, installationId: string, signal: AbortSignal) {
+async function create(
+  env: ProviderKeys,
+  creation: SessionCreation,
+  { installationId }: CreateStamp,
+  signal: AbortSignal,
+) {
   try {
     const { sandboxId } = await Sandbox.create(creation.template, {
       apiKey: apiKey(env),

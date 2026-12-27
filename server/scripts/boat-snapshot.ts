@@ -19,7 +19,7 @@ import {
   untilReady,
   WORKSPACE_LABEL,
 } from '../src/sandboxes/boat.ts';
-import { WorkspaceError } from '../src/sandboxes/errors.ts';
+import { isShortage, WorkspaceError } from '../src/sandboxes/errors.ts';
 
 const env = z
   .object({
@@ -79,7 +79,7 @@ async function make() {
     try {
       return One.parse(await ask(env, 'POST', '/sandboxes', limit, wanted, once)).sandbox.id;
     } catch (error) {
-      const isAnswer = error instanceof WorkspaceError && !['no_room', 'unavailable'].includes(error.reason);
+      const isAnswer = error instanceof WorkspaceError && !isShortage(error.reason) && error.reason !== 'unavailable';
 
       if (isAnswer || error instanceof z.ZodError) throw error;
       limit.throwIfAborted();

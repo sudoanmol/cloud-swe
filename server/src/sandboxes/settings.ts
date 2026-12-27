@@ -23,6 +23,9 @@ const SPENT_TTL_SECONDS = 60;
  */
 const KEEP_DAYS = { vm: 30, boat: 14 };
 
+/** While Boat has no machines, one that sleeps would not wake. So those awake stay awake this long. */
+export const OUTAGE_TTL_SECONDS = 7200;
+
 export function sandboxTtls(
   env: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS' | 'BOAT_IDLE_MINUTES'>,
   provider: WorkspaceProvider,

@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
-import { isRefusal, WorkspaceError } from './errors.ts';
+import { WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
 import type { HostHeaders, ListedSandbox, Provider, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 import { boatIdleSeconds } from './settings.ts';
@@ -21,7 +21,7 @@ export const BOAT_RECORDS = '/var/lib/cswe/commands';
 
 const API = 'https://boat.dev/api/v1';
 const LOOK_MS = 250;
-/** How long Boat may say nothing of a sandbox that starts. */
+/** How long Boat may say nothing of a sandbox that starts, or is being saved. */
 const SILENT_MS = 15_000;
 
 // How long one start may take until its tunnel is open, one call of it to Boat, and one to the tunnels' service, which
@@ -70,42 +70,65 @@ const Login = z.object({
 });
 const Address = z.object({ address: z.ipv4() });
 const Identity = z.object({ sshKey: z.string().min(1), certificate: z.string().min(1) });
-const Refused = z.object({ code: z.string() });
+const Refused = z.object({ code: z.string(), retryAfterSeconds: z.number().positive().optional().catch(undefined) });
 
 /** Boat's own word for why it didn't do something. */
 class BoatError extends WorkspaceError {
   readonly code: string | undefined;
 
-  constructor(reason: WorkspaceError['reason'], status: number, code: string | undefined) {
-    super(reason, status);
+  constructor(reason: WorkspaceError['reason'], status: number, code: string | undefined, retryAfterMs?: number) {
+    super(reason, status, retryAfterMs);
     this.code = code;
   }
 }
 
-/** Boat did nothing, and asking again later may work: it is out of machines, or a limit is reached for now. */
-const TRY_LATER = [
-  'no_ready_machine',
-  'service_unavailable',
-  'rate_limited',
-  'IP_RATE_LIMIT_EXCEEDED',
-  'limit_reached',
-  'member_limit_reached',
-  // It is still being put to sleep, or woken.
-  'sandbox_stopping',
-  'sandbox_resuming',
-  // For two minutes after a create that came to nothing, Boat takes a repeated one for the same. If it did make a
-  // sandbox, the next try finds it by its label.
-  'idempotency_in_progress',
-  'idempotency_key_reused',
-];
+/** Boat did nothing, and asking again later may work. */
+const NO_MACHINE = ['no_ready_machine', 'service_unavailable'];
+const TOO_MANY = ['limit_reached', 'member_limit_reached', 'IP_RATE_LIMIT_EXCEEDED'];
+/** Of the key of a create: an earlier try with it is still going on, or came to nothing less than two minutes ago. */
+const KEY_KNOWN = ['idempotency_in_progress', 'idempotency_key_reused'];
+/** Of a sandbox: what it is asked for ends by itself. */
+const STILL_SAVES = ['sandbox_stopping', 'sandbox_securing'];
+const STILL_STARTS = ['sandbox_starting', 'sandbox_not_ready', 'sandbox_restoring'];
 
+/** Only an answer with a code of Boat's own says something. */
 function reasonFor(status: number, code: string | undefined): WorkspaceError['reason'] {
   if (code === undefined) return 'unavailable';
   if (code === 'not_found' || code === 'snapshot_data_expired') return 'expired';
-  if (TRY_LATER.includes(code)) return 'no_room';
+  if (code === 'rate_limited') return 'no_starts';
+  if (TOO_MANY.includes(code)) return 'too_many';
+  if (KEY_KNOWN.includes(code)) return 'uncertain';
+  if (NO_MACHINE.includes(code)) return 'no_machine';
   if (status === 401 || code === 'snapshot_not_found') return 'configuration';
 
-  return isRefusal(status) ? 'refused' : 'unavailable';
+  if (status >= 500 || status === 408 || STILL_SAVES.includes(code) || STILL_STARTS.includes(code))
+    return 'unavailable';
+
+  return 'refused';
+}
+
+/** How long to leave Boat alone when it has no room and doesn't say. */
+const RETRY_AFTER_SECONDS = 5;
+
+/**
+ * The last starts of an hour or a day are kept for what a person asks for. Boat says how many are left only of the window
+ * with the fewest. After a start that is mostly the minute, with 11, so the others are named from about here on down.
+ */
+const RESERVED_STARTS = 10;
+
+/** Until when no more than those are left, as far as Boat has said. */
+let scarceUntil = 0;
+
+/** Reads what Boat says of the starts that are left, which only the answer to a start does. */
+function noteStarts(header: string | null) {
+  const [, window, left, seconds] = /"starts-(\w+)";r=(\d+);t=(\d+)/.exec(header ?? '') ?? [];
+
+  const isLow = Number(left) <= RESERVED_STARTS;
+
+  // With so few left of the minute, the hour and the day may have few too, or not.
+  if (!window || (window === 'minute' && isLow)) return;
+  // Starts come back one by one, and each start tells again. So this is believed for an hour at most.
+  scarceUntil = isLow ? Date.now() + Math.min(Number(seconds), 3600) * 1000 : 0;
 }
 
 type BoatKey = Pick<ProviderKeys, 'BOAT_API_KEY'>;
@@ -136,12 +159,14 @@ export async function ask(
     signal,
   });
 
+  noteStarts(response.headers.get('RateLimit'));
   const answer: unknown = await response.json().catch(() => undefined);
 
   if (response.ok) return answer;
-  const { code } = Refused.safeParse(answer).data ?? {};
+  const { code, retryAfterSeconds } = Refused.safeParse(answer).data ?? {};
+  const wait = Number(response.headers.get('Retry-After')) || retryAfterSeconds || RETRY_AFTER_SECONDS;
 
-  throw new BoatError(reasonFor(response.status, code), response.status, code);
+  throw new BoatError(reasonFor(response.status, code), response.status, code, wait * 1000);
 }
 
 export const pathOf = (sandboxId: string) => {
@@ -152,6 +177,26 @@ export const pathOf = (sandboxId: string) => {
 
 const look = async (env: BoatKey, sandboxId: string, signal: AbortSignal) =>
   One.parse(await ask(env, 'GET', pathOf(sandboxId), within(signal, ANSWER_MS))).sandbox;
+
+/** Looks again and again. One look without an answer says nothing of the sandbox, only `SILENT_MS` without any do. */
+function watch(env: BoatKey, sandboxId: string, signal: AbortSignal) {
+  let answered = Date.now();
+
+  return async (): Promise<Box> => {
+    for (;;) {
+      try {
+        const box = await look(env, sandboxId, signal);
+        answered = Date.now();
+
+        return box;
+      } catch (error) {
+        const isGone = error instanceof WorkspaceError && error.reason === 'expired';
+        if (isGone || signal.aborted || Date.now() - answered > SILENT_MS) throw error;
+        await setTimeout(LOOK_MS, undefined, { signal });
+      }
+    }
+  };
+}
 
 /** `running` is said of a sandbox that Boat calls ready, before anything of ours has reached it. */
 function stateOf({ state, dataExpiredAt }: Box): WorkspaceState {
@@ -293,16 +338,16 @@ export async function untilReady(
   signal: AbortSignal,
   reachable?: (address: string) => void,
 ) {
-  for (let early = false, answered = Date.now(); ; await setTimeout(LOOK_MS, undefined, { signal })) {
+  const next = watch(env, sandboxId, signal);
+
+  for (let early = false; ; await setTimeout(LOOK_MS, undefined, { signal })) {
     let box: Box;
 
     try {
-      box = await look(env, sandboxId, signal);
-      answered = Date.now();
+      box = await next();
     } catch (error) {
       if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
-      if (signal.aborted || Date.now() - answered > SILENT_MS) throw error;
-      continue;
+      throw error;
     }
 
     const state = stateOf(box);
@@ -467,7 +512,7 @@ export const boat: Provider = {
 
     return null;
   },
-  async create(env, { workspaceId }, installationId, signal) {
+  async create(env, { workspaceId }, { installationId, once }, signal) {
     if (!env.BOAT_SNAPSHOT || !env.BOAT_IDLE_MINUTES) throw new WorkspaceError('configuration');
     const inboundAllow = [ownAddress ?? (await askAddress(env, signal))];
 
@@ -484,10 +529,8 @@ export const boat: Provider = {
     };
 
     // Asked again with the same key, Boat gives the sandbox that it has made already, and a new one once that is deleted.
-    const once = { 'Idempotency-Key': workspaceId };
-
     try {
-      return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, once)).sandbox.id;
+      return One.parse(await ask(env, 'POST', '/sandboxes', signal, wanted, { 'Idempotency-Key': once })).sandbox.id;
     } catch (error) {
       // It is the snapshot that is gone.
       throw error instanceof WorkspaceError && error.reason === 'expired' ? new WorkspaceError('configuration') : error;
@@ -506,8 +549,9 @@ export const boat: Provider = {
   async renew(env, sandboxId, ttlSeconds, signal) {
     await ask(env, 'PATCH', pathOf(sandboxId), signal, { ttlSeconds });
   },
-  async resume(env, sandboxId, ttlSeconds, signal) {
-    const box = await look(env, sandboxId, signal);
+  async resume(env, sandboxId, ttlSeconds, signal, aside) {
+    const next = watch(env, sandboxId, signal);
+    let box = await next();
     const state = stateOf(box);
 
     if (state === 'deleted') throw new WorkspaceError('expired');
@@ -516,7 +560,29 @@ export const boat: Provider = {
     await closeTunnel(env, sandboxId, signal);
     // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
     const wanted = { ...START, keepFiles: true, ttlSeconds };
-    await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, signal, wanted);
+
+    for (;;) {
+      try {
+        await ask(env, 'POST', `${pathOf(sandboxId)}/resume`, within(signal, CALL_MS), wanted);
+        break;
+      } catch (error) {
+        const code = (error instanceof BoatError && error.code) || '';
+
+        // An earlier try did it, and only its answer was lost.
+        if (code === 'sandbox_resuming') break;
+        if (!STILL_SAVES.includes(code)) throw error;
+
+        // It is no reason to wait in line, nor for others to. A save that fails shows only now, and the sandbox then has
+        // its last one.
+        await aside(async () => {
+          do {
+            await setTimeout(1000, undefined, { signal });
+            box = await next();
+          } while (box.state === 'archiving');
+        });
+      }
+    }
+
     const about = { sandbox: sandboxId, provider: 'boat', saved: box.snapshotCompletedAt ?? undefined };
     if (box.state === 'error') logEvent('Sandbox went back to its last save', about, 'warn');
   },
@@ -525,6 +591,7 @@ export const boat: Provider = {
     await closeTunnel(env, sandboxId, signal);
   },
   delete: remove,
+  hasSpareStart: () => Date.now() >= scarceUntil,
   open,
   started,
 };

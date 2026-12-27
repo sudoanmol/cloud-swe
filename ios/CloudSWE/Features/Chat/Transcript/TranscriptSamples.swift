@@ -10,12 +10,12 @@ nonisolated enum TranscriptSamples {
     static let retryStart = Sample.ago(minutes: 1.8)
 
     static func retrySession(
-        run: RunState = .running("run-retry"), workspace: Workspace.State = .running,
+        run: RunState = .running("run-retry"), workspace: Workspace.State = .running, wait: Workspace.Wait? = nil,
         compaction: CompactionState? = nil, pending: [PendingInput] = []
     ) -> Session {
         Sample.session(
-            id: "retry-proxy", title: "Retry Git proxy pushes", workspace: workspace, run: run, compaction: compaction,
-            pending: pending, repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
+            id: "retry-proxy", title: "Retry Git proxy pushes", workspace: workspace, wait: wait, run: run,
+            compaction: compaction, pending: pending, repos: [retryRepo], todos: Sample.todos, updatedAt: Sample.now)
     }
 
     /// A message steered into the retry run, waiting for the model.
