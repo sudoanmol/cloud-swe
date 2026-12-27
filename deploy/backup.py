@@ -40,6 +40,7 @@ def create_repository() -> None:
         subprocess.run(["restic", "init", "--quiet"], check=True)
 
 
+STAGE.mkdir(exist_ok=True)
 copy(DATA / "state.db", STAGE / "state.db")
 create_repository()
 # A server that has just been set up has no images yet, and restic fails on a folder that isn't there.
