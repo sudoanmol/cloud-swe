@@ -1,4 +1,5 @@
 import type { Session } from '@cloud-swe/protocol';
+import type { Duration } from 'effect';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
@@ -113,8 +114,37 @@ export type Resuming = {
   goesBack: (savedAt: string | undefined) => void;
 };
 
+/** Room-queueing timings and backoff behavior when a provider has no capacity. */
+type RoomPolicy = {
+  waitMs: number;
+  silentMs: number;
+  pauses: boolean;
+  restMs: number;
+};
+
+/** Provider-specific operational limits and capabilities, so shared orchestration never branches on provider names. */
+export type ProviderPolicy = {
+  /** Where the command supervisor writes its progress files inside a sandbox. */
+  recordsDir: string;
+  /** How long a copy or resume call may take before timing out. */
+  timeouts: { copy: Duration.Input; resume: Duration.Input };
+  /** How many days an inactive sandbox is kept before the sweep deletes it. */
+  keepDays: number;
+  /** Idle auto-stop deadline in seconds once a run ends. */
+  idleSeconds: (env: Pick<Env, 'BOAT_IDLE_MINUTES'>) => number;
+  /** Whether active runs must keep at least the idle deadline (for providers that lose RAM on sleep). */
+  activeFloorIdle: boolean;
+  /** Whether a subagent copy starts from a disk snapshot without `/tmp` or caches. */
+  copyDropsEphemeral: boolean;
+  /** Room-queueing timings and backoff behavior when the provider has no capacity. */
+  room: (
+    env: Pick<Env, 'ROOM_WAIT_MS' | 'ROOM_SILENT_MS' | 'BOAT_WAIT_MS' | 'BOAT_SILENT_MS' | 'BOAT_REST_MS'>,
+  ) => RoomPolicy;
+};
+
 /** The service sandboxes come from. A failure is a `WorkspaceError` where the reason is known. */
 export interface Provider {
+  readonly policy: ProviderPolicy;
   /** The sandbox an earlier try of this creation already made, if its answer was lost; null when it made none. */
   recover(env: ProviderKeys, creation: SessionCreation, signal: AbortSignal): Promise<string | null>;
   /** `expired` when it made one for an earlier try, under the workspace's own ID, and has deleted that since. */

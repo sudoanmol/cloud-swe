@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { type Duration, Effect, Schedule } from 'effect';
 
 import { logCallFailed } from '../lib/errors.ts';
-import { boat, BOAT_RECORDS } from './boat.ts';
+import { boat } from './boat.ts';
 import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type {
@@ -12,6 +12,7 @@ import type {
   ListedSandbox,
   Provider,
   ProviderKeys,
+  ProviderPolicy,
   Resuming,
   SandboxApi,
   WorkspaceState,
@@ -19,6 +20,8 @@ import type {
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 
 const PROVIDERS = { boat, docker } satisfies Record<WorkspaceProvider, Provider>;
+
+export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => PROVIDERS[provider].policy;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
@@ -96,7 +99,7 @@ export const copyWorkspace = (
 ) =>
   call(
     { provider: from.provider, id: request.to, sessionId: request.chat },
-    from.provider === 'boat' ? '10 minutes' : '2 minutes',
+    PROVIDERS[from.provider].policy.timeouts.copy,
     (provider, signal) => provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
   );
 
@@ -120,7 +123,7 @@ const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 
 /** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, resuming: Resuming = ALONE) =>
-  call(made, made.provider === 'boat' ? '10 minutes' : '30 seconds', (provider, signal) =>
+  call(made, PROVIDERS[made.provider].policy.timeouts.resume, (provider, signal) =>
     provider.resume(env, made.sandboxId, ttlSeconds, signal, resuming),
   );
 
@@ -181,7 +184,8 @@ async function findRoot(api: SandboxApi): Promise<string> {
 }
 
 /** The folder for the records of commands in a sandbox. */
-export const recordsAt = (provider: WorkspaceProvider | undefined) => (provider === 'boat' ? BOAT_RECORDS : '/tmp');
+export const recordsAt = (provider: WorkspaceProvider | undefined) =>
+  provider ? PROVIDERS[provider].policy.recordsDir : '/tmp';
 
 /** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(

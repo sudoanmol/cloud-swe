@@ -1,41 +1,26 @@
 import type { Env } from '../env.ts';
+import { providerPolicy } from './index.ts';
 import type { WorkspaceProvider } from './store.ts';
 
 /**
- * After a run ends, the sandbox stops this long later. Our own server puts one to sleep sooner when it needs the memory,
- * so until then it may as well be awake.
- */
-const IDLE_TTL_SECONDS = { docker: 600 };
-
-/** The same at Boat, where every start counts towards a limit, and every hour awake towards the plan. */
-export const boatIdleSeconds = ({ BOAT_IDLE_MINUTES }: Pick<Env, 'BOAT_IDLE_MINUTES'>) =>
-  Math.round(BOAT_IDLE_MINUTES * 60);
-
-/**
- * The same for the sandbox of a subagent that has reported, from where its parent takes the commits. Our own server first
- * lets the time end that the run had asked for (`active`).
+ * The idle deadline for the sandbox of a subagent that has reported, from where its parent takes the commits.
  */
 const SPENT_TTL_SECONDS = 60;
 
-/**
- * How long a sandbox nobody uses is kept. Our own server deletes one sooner only when its disk is nearly full, and Boat
- * keeps the files of one that sleeps for 14 days at least.
- */
-const KEEP_DAYS = { docker: 7, boat: 14 };
-
-/** While Boat has no machines, one that sleeps would not wake. So those awake stay awake this long. */
+/** While a provider has no machines, one that sleeps would not wake. So those awake stay awake this long. */
 export const OUTAGE_TTL_SECONDS = 7200;
 
 export function sandboxTtls(
   env: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS' | 'BOAT_IDLE_MINUTES'>,
   provider: WorkspaceProvider,
 ) {
-  const idle = provider === 'boat' ? boatIdleSeconds(env) : IDLE_TTL_SECONDS[provider];
-  // Three missed renewals before the provider stops a sandbox whose run is still going. At Boat a stop ends its programs,
-  // so there it has at least the time that it gets after the run anyway.
-  const active = Math.max(Math.ceil(env.KEEPALIVE_INTERVAL_SECONDS * 3), provider === 'boat' ? idle : 0);
+  const policy = providerPolicy(provider);
+  const idle = policy.idleSeconds(env);
+  // Three missed renewals before the provider stops a sandbox whose run is still going. Where a stop ends running
+  // programs, active runs keep at least the idle deadline.
+  const active = Math.max(Math.ceil(env.KEEPALIVE_INTERVAL_SECONDS * 3), policy.activeFloorIdle ? idle : 0);
 
   return { active, idle, spent: Math.min(SPENT_TTL_SECONDS, active) };
 }
 
-export const deleteAfterMs = (provider: WorkspaceProvider) => KEEP_DAYS[provider] * 86_400_000;
+export const deleteAfterMs = (provider: WorkspaceProvider) => providerPolicy(provider).keepDays * 86_400_000;

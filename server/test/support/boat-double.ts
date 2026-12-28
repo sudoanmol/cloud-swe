@@ -4,7 +4,7 @@ import { mock } from 'node:test';
 
 import { z } from 'zod';
 
-import { BOAT_RECORDS } from '../../src/sandboxes/boat.ts';
+import { BOAT_RECORDS } from '../../src/sandboxes/boat-copy.ts';
 import type { Intercept } from './lifecycle-rig.ts';
 import { inside } from './sandbox-double.ts';
 import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';

@@ -21,6 +21,7 @@ import {
   hasSpareStart,
   inspectWorkspace,
   openSandbox,
+  providerPolicy,
   renewWorkspace,
   resumeWorkspace,
   type Sandbox,
@@ -124,12 +125,7 @@ export class Workspaces {
     const room = (provider: WorkspaceProvider) =>
       new RoomLine({
         retryMs: env.ROOM_RETRY_MS,
-        waitMs: provider === 'boat' ? env.BOAT_WAIT_MS : env.ROOM_WAIT_MS,
-        silentMs: provider === 'boat' ? env.BOAT_SILENT_MS : env.ROOM_SILENT_MS,
-        // Our own server never says when it has memory again: that may be at any moment.
-        pauses: provider === 'boat',
-        // Only Boat counts its starts.
-        restMs: provider === 'boat' ? env.BOAT_REST_MS : 0,
+        ...providerPolicy(provider).room(env),
         changed: first.changed,
         outage: () => void this.keepAwake(provider),
       });

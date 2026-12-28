@@ -137,6 +137,20 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
 }
 
 export const docker: Provider = {
+  policy: {
+    recordsDir: '/tmp',
+    timeouts: { copy: '2 minutes', resume: '30 seconds' },
+    keepDays: 7,
+    idleSeconds: () => 600,
+    activeFloorIdle: false,
+    copyDropsEphemeral: false,
+    room: (env) => ({
+      waitMs: env.ROOM_WAIT_MS,
+      silentMs: env.ROOM_SILENT_MS,
+      pauses: false,
+      restMs: 0,
+    }),
+  },
   async recover(env, { workspaceId }, signal) {
     try {
       return (await workspaceState(env, 'GET', workspaceId, signal)) === 'deleted' ? null : workspaceId;

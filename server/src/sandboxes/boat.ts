@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { oneAtATime, runAbortable, tryAsync, untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
-import { containersOf, removeContainers, removeTraces } from './boat-copy.ts';
+import { BOAT_POLICY, boatIdleSeconds, containersOf, removeContainers, removeTraces } from './boat-copy.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
 import type {
@@ -23,10 +23,6 @@ import type {
   SandboxApi,
   WorkspaceState,
 } from './provider.ts';
-import { boatIdleSeconds } from './settings.ts';
-
-/** Where commands are recorded: Boat gives a sandbox a new machine when it wakes, with its files but without /tmp. */
-export const BOAT_RECORDS = '/var/lib/cswe/commands';
 
 const API = 'https://boat.dev/api/v1';
 const LOOK_MS = 250;
@@ -680,7 +676,7 @@ async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal
   try {
     if ((await started(env, id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
     const child = open(env, id, chat);
-    await removeTraces(child, BOAT_RECORDS);
+    await removeTraces(child, BOAT_POLICY.recordsDir);
     await removeContainers(child, containers);
 
     return id;
@@ -695,6 +691,7 @@ async function deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortS
 }
 
 export const boat: Provider = {
+  policy: BOAT_POLICY,
   // Boat keeps the key of a create for a day only. After that, or when a setting has changed since, the label finds it.
   async recover(env, { workspaceId }, signal) {
     const boxes = await labelled(env, WORKSPACE_LABEL, workspaceId, signal);

@@ -4,7 +4,23 @@
 
 import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
-import type { SandboxApi } from './provider.ts';
+import type { ProviderKeys, ProviderPolicy, SandboxApi } from './provider.ts';
+
+/** Where commands are recorded: Boat gives a sandbox a new machine when it wakes, with its files but without /tmp. */
+export const BOAT_RECORDS = '/var/lib/cswe/commands';
+
+export const boatIdleSeconds = ({ BOAT_IDLE_MINUTES }: Pick<ProviderKeys, 'BOAT_IDLE_MINUTES'>) =>
+  Math.round((BOAT_IDLE_MINUTES ?? 15) * 60);
+
+export const BOAT_POLICY: ProviderPolicy = {
+  recordsDir: BOAT_RECORDS,
+  timeouts: { copy: '10 minutes', resume: '10 minutes' },
+  keepDays: 14,
+  idleSeconds: boatIdleSeconds,
+  activeFloorIdle: true,
+  copyDropsEphemeral: true,
+  room: (env) => ({ waitMs: env.BOAT_WAIT_MS, silentMs: env.BOAT_SILENT_MS, pauses: true, restMs: env.BOAT_REST_MS }),
+};
 
 /** While this file is there, the wrapper of runc starts no container (tunnels/image/files/runc). */
 const NO_CONTAINERS = '/run/cswe-no-containers';
