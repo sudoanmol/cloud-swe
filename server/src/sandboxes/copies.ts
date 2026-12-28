@@ -1,29 +1,16 @@
-// Boat starts a copy of a sandbox like one that wakes: with its files, and then with its containers. None of the parent's
-// may run in the copy, as they would do its work a second time, on the copied volumes. Boat makes them anew some seconds
-// after the sandbox is ready, starts each at once, and doesn't say when it is done.
+// What a copy of a sandbox must not bring along. A provider starts one with all files of its parent, so also with the
+// records of its commands and with its containers. None of those may run in the copy, as they would do the parent's work
+// a second time, on the copied volumes.
 
 import { quote } from '../lib/text.ts';
 import { WorkspaceError } from './errors.ts';
-import type { ProviderKeys, ProviderPolicy, SandboxApi } from './provider.ts';
-
-/** Where commands are recorded: Boat gives a sandbox a new machine when it wakes, with its files but without /tmp. */
-export const BOAT_RECORDS = '/var/lib/cswe/commands';
-
-export const boatIdleSeconds = ({ BOAT_IDLE_MINUTES }: Pick<ProviderKeys, 'BOAT_IDLE_MINUTES'>) =>
-  Math.round((BOAT_IDLE_MINUTES ?? 15) * 60);
-
-export const BOAT_POLICY: ProviderPolicy = {
-  recordsDir: BOAT_RECORDS,
-  timeouts: { copy: '10 minutes', resume: '10 minutes' },
-  keepDays: 14,
-  idleSeconds: boatIdleSeconds,
-  activeFloorIdle: true,
-  copyDropsEphemeral: true,
-  room: (env) => ({ waitMs: env.BOAT_WAIT_MS, silentMs: env.BOAT_SILENT_MS, pauses: true, restMs: env.BOAT_REST_MS }),
-};
+import type { SandboxApi } from './provider.ts';
 
 /** While this file is there, the wrapper of runc starts no container (tunnels/image/files/runc). */
 const NO_CONTAINERS = '/run/cswe-no-containers';
+
+// Boat's part: it makes a copy's containers anew some seconds after the copy is ready, starts each at once, and doesn't say
+// when it is done.
 
 /** How long Boat may take to bring back the containers of a sandbox that is ready. Seen: 6 to 11 seconds. */
 const CONTAINERS_SECONDS = 60;
@@ -81,7 +68,7 @@ export const removeTraces = (copy: SandboxApi, records: string) =>
  * Waits until Boat has made each of these containers in a copy, removes them, and lets others start from then on. Images
  * and volumes stay. Fails when one never comes, or one has run: then nobody can say what the copy is like.
  */
-export const removeContainers = (copy: SandboxApi, names: Set<string>) =>
+export const removeRemadeContainers = (copy: SandboxApi, names: Set<string>) =>
   run(
     copy,
     CONTAINERS_SECONDS + 20,

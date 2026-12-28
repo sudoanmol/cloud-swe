@@ -11,7 +11,7 @@ const SPENT_TTL_SECONDS = 60;
 export const OUTAGE_TTL_SECONDS = 7200;
 
 export function sandboxTtls(
-  env: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS' | 'BOAT_IDLE_MINUTES'>,
+  env: Pick<Env, 'KEEPALIVE_INTERVAL_SECONDS' | 'SANDBOX_IDLE_MINUTES'>,
   provider: WorkspaceProvider,
 ) {
   const policy = providerPolicy(provider);

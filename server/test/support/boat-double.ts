@@ -4,7 +4,7 @@ import { mock } from 'node:test';
 
 import { z } from 'zod';
 
-import { BOAT_RECORDS } from '../../src/sandboxes/boat-copy.ts';
+import { CLOUD_RECORDS } from '../../src/sandboxes/cloud.ts';
 import type { Intercept } from './lifecycle-rig.ts';
 import { inside } from './sandbox-double.ts';
 import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
@@ -115,9 +115,11 @@ export function boatDouble() {
     box.ttlSeconds = Ttl.parse(JSON.parse(body)).ttlSeconds;
     box.state = double.boots ? 'provisioning' : [true, box.workspaceId].includes(double.fails) ? 'error' : 'ready';
     box.holdsCreatorLogins = double.logins;
+    double.left.hour--;
+    double.left.day--;
     tunnels.delete(box.id);
 
-    return Response.json({ sandbox: shown(box) }, { status: 202, headers: { RateLimit: double.left } });
+    return Response.json({ sandbox: shown(box) }, { status: 202 });
   };
 
   const double = {
@@ -144,8 +146,8 @@ export function boatDouble() {
     away: false,
     /** The seconds it then says to wait. */
     retryAfter: 0.05,
-    /** What it says of the starts that are left, after a start. */
-    left: '"ip";r=599;t=60, "starts-minute";r=11;t=60',
+    /** What it says that the plan has left: starts in this hour and this day, and sandboxes awake at once. */
+    left: { hour: 50, day: 150, sandboxes: 100 },
     /** Whether the answer to the next create gets lost, after it made a sandbox. */
     loses: false,
     /** Whether the next create makes two sandboxes, as when an old key was forgotten. */
@@ -186,6 +188,14 @@ export function boatDouble() {
       const [, , , what, id = '', action = ''] = request.path.split('/');
 
       if (what === 'saved-snapshots') return named(request, id);
+
+      if (what === 'limits') {
+        const { hour, day, sandboxes } = double.left;
+        const active = [...boxes.values()].filter(({ state }) => !state.startsWith('archiv')).length;
+        const starts = { unlimited: false, hour: { remaining: hour }, day: { remaining: day } };
+
+        return Response.json({ canStart: true, activeSandboxes: active, maxActiveSandboxes: sandboxes, starts });
+      }
 
       if (!id && method === 'GET') {
         const search = new URLSearchParams(request.search);
@@ -370,7 +380,7 @@ export function boatDouble() {
     if (route === 'commands') double.commands.push(body);
 
     // All sandboxes of the Docker double have their records in one folder. A copy must delete its own alone.
-    return inside(box.workspaceId, route, { ...request, body: body.replace(`find ${BOAT_RECORDS}`, 'find records') });
+    return inside(box.workspaceId, route, { ...request, body: body.replace(`find ${CLOUD_RECORDS}`, 'find records') });
   }
 
   return double;

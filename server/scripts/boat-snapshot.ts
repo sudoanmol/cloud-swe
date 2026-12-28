@@ -8,19 +8,10 @@ import { setTimeout } from 'node:timers/promises';
 
 import { z } from 'zod';
 
-import {
-  ask,
-  erase,
-  labelled,
-  One,
-  pathOf,
-  readIdentity,
-  save,
-  START,
-  untilReady,
-  WORKSPACE_LABEL,
-} from '../src/sandboxes/boat.ts';
+import { ask, boatApi, One, pathOf, save, START } from '../src/sandboxes/boat.ts';
+import { erase, labelled, untilReady, WORKSPACE_LABEL } from '../src/sandboxes/cloud.ts';
 import { isShortage, WorkspaceError } from '../src/sandboxes/errors.ts';
+import { readIdentity } from '../src/sandboxes/tunnels.ts';
 
 const env = z
   .object({
@@ -30,6 +21,8 @@ const env = z
   })
   // A line left blank counts as none, as in the server's own settings.
   .parse(Object.fromEntries(Object.entries(process.env).filter(([, value]) => value)));
+
+const settings = { ...env, DOCKER_SANDBOX_URL: undefined, DOCKER_SANDBOX_TOKEN: undefined };
 
 // Boat says that a save can take minutes. Ours took less than one.
 const SAVE_MS = 10 * 60_000;
@@ -87,16 +80,16 @@ async function make() {
   }
 }
 
-for (const { id, labels } of await labelled(env, LABEL, env.BOAT_SNAPSHOT, limit)) {
+for (const { id, labels } of await labelled(boatApi, settings, LABEL, env.BOAT_SNAPSHOT, limit)) {
   // Never a chat's, should Boat give the label to what is made from the snapshot.
-  if (!labels[WORKSPACE_LABEL]) await erase(env, id, limit);
+  if (!labels[WORKSPACE_LABEL]) await erase(boatApi, settings, id, limit);
 }
 
 const id = await make();
 
 try {
   console.log(`Setting up ${id}.`);
-  const state = await untilReady(env, id, limit);
+  const state = await untilReady(boatApi, settings, id, limit);
 
   if (state !== 'running') throw new Error(`${id} is ${state}`);
 
@@ -115,5 +108,5 @@ try {
   await save(env, id, env.BOAT_SNAPSHOT, AbortSignal.any([limit, AbortSignal.timeout(SAVE_MS)]));
   console.log(`Saved ${env.BOAT_SNAPSHOT}.`);
 } finally {
-  await erase(env, id, AbortSignal.timeout(30_000));
+  await erase(boatApi, settings, id, AbortSignal.timeout(30_000));
 }

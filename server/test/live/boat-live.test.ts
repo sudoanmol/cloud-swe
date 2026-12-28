@@ -45,7 +45,7 @@ const env = {
   DOCKER_SANDBOX_TOKEN: undefined,
   BOAT_API_KEY,
   BOAT_SNAPSHOT,
-  BOAT_IDLE_MINUTES: 15,
+  SANDBOX_IDLE_MINUTES: 15,
   TUNNELS_SOCKET,
   SANDBOX_LOOK_MS: 2000,
 };
@@ -275,7 +275,7 @@ test(
       WORKSPACE_BACKEND: 'boat',
       BOAT_API_KEY,
       BOAT_SNAPSHOT,
-      BOAT_IDLE_MINUTES: '15',
+      SANDBOX_IDLE_MINUTES: '15',
       TUNNELS_SOCKET,
     };
     await using server = await gitServer(noGitHub, calls, bodies, settings);

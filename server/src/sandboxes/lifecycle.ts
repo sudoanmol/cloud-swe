@@ -30,7 +30,7 @@ import {
 } from './index.ts';
 import type { WorkspaceState as State } from './provider.ts';
 import { admitReplacement, type FirstSandbox, Provisioner, type Users } from './provision.ts';
-import { type Blocked, type Place, RoomLine, type TurnedAway } from './room.ts';
+import { type Place, RoomLine, type TurnedAway } from './room.ts';
 import { OUTAGE_TTL_SECONDS, sandboxTtls } from './settings.ts';
 import {
   changeWorkspace,
@@ -211,7 +211,11 @@ export class Workspaces {
     if (
       isSpare &&
       !isMaking &&
-      !hasSpareStart(heldProvisioning(this.db, workspaceId)?.provider ?? this.env.WORKSPACE_BACKEND)
+      !(await hasSpareStart(
+        this.env,
+        heldProvisioning(this.db, workspaceId)?.provider ?? this.env.WORKSPACE_BACKEND,
+        'creates',
+      ))
     )
       return failure(WORKSPACE_API_ERROR.no_starts);
 
@@ -291,11 +295,6 @@ export class Workspaces {
         if ((await this.inspect(entry)) === 'running') await this.setDeadline(entry);
       }),
     );
-  }
-
-  /** Why the provider may not be asked for a start now. The last starts are kept for what a person asks for. */
-  private blocked({ id, provider }: Pick<WorkspaceEntry, 'id' | 'provider'>, isSpare: boolean): Blocked | undefined {
-    return this.rooms[provider].blocked(id) ?? (isSpare && !hasSpareStart(provider) ? 'no_starts' : undefined);
   }
 
   private flight(id: string) {
@@ -561,7 +560,12 @@ export class Workspaces {
 
     if (live === 'stopped') {
       if (room.rests(entry.id)) return 'not_ready';
-      const blocked = this.blocked(entry, isSpare);
+
+      // The last starts are kept for what a person asks for. This is asked first: from the next look at the line on, nothing
+      // may come before the start.
+      if (isSpare && !room.blocked(entry.id) && !(await hasSpareStart(this.env, entry.provider, 'wakes')))
+        return 'no_starts';
+      const blocked = room.blocked(entry.id);
 
       if (blocked) return blocked;
 
@@ -658,7 +662,7 @@ export class Workspaces {
     if (!entry || isGone(entry)) return 'expired';
     const { provider } = entry;
     const place = { id: workspaceId, sessionId, provider };
-    const blocked = this.blocked({ id: workspaceId, provider }, true);
+    const blocked = this.rooms[provider].blocked(workspaceId);
 
     if (blocked) {
       // A try before a restart may have made one, in which nothing runs. If it can't be deleted now, the sweep does it.

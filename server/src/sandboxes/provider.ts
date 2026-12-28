@@ -22,7 +22,7 @@ export const MAX_TRANSFER_BYTES = 67_108_864;
 export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
 export type ProviderKeys = Pick<Env, 'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN'> &
-  Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'BOAT_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
+  Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'SANDBOX_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
 export type WorkspaceState = Session['workspace']['state'];
 
 /** A sandbox as its provider lists it. `installationId` is the installation that created it, if it carries one. */
@@ -89,7 +89,7 @@ export type CopyRequest = {
   chat: SessionCreation['sessionId'];
   installationId: string;
   /**
-   * Told what Boat answered to the start, as soon as it has. Our own server tells nothing here: the line asks it every
+   * Told what a provider in the cloud answered to the start, as soon as it has. Our own server tells nothing here: the line asks it every
    * few seconds anyway.
    */
   heard?: (failed?: WorkspaceError) => void;
@@ -131,14 +131,14 @@ export type ProviderPolicy = {
   /** How many days an inactive sandbox is kept before the sweep deletes it. */
   keepDays: number;
   /** Idle auto-stop deadline in seconds once a run ends. */
-  idleSeconds: (env: Pick<Env, 'BOAT_IDLE_MINUTES'>) => number;
+  idleSeconds: (env: Pick<Env, 'SANDBOX_IDLE_MINUTES'>) => number;
   /** Whether active runs must keep at least the idle deadline (for providers that lose RAM on sleep). */
   activeFloorIdle: boolean;
   /** Whether a subagent copy starts from a disk snapshot without `/tmp` or caches. */
   copyDropsEphemeral: boolean;
   /** Room-queueing timings and backoff behavior when the provider has no capacity. */
   room: (
-    env: Pick<Env, 'ROOM_WAIT_MS' | 'ROOM_SILENT_MS' | 'BOAT_WAIT_MS' | 'BOAT_SILENT_MS' | 'BOAT_REST_MS'>,
+    env: Pick<Env, 'ROOM_WAIT_MS' | 'ROOM_SILENT_MS' | 'CLOUD_WAIT_MS' | 'CLOUD_SILENT_MS' | 'CLOUD_REST_MS'>,
   ) => RoomPolicy;
 };
 
@@ -183,9 +183,10 @@ export interface Provider {
     signal: AbortSignal,
   ) => Promise<WorkspaceState>;
   /**
-   * Whether it has starts left for what no person asked for. Missing where starts have no limit.
+   * Whether the plan has starts left for what no person asked for, as the provider says now. Missing where starts have no
+   * limit.
    */
-  hasSpareStart?: () => boolean;
+  hasSpareStart?: (env: ProviderKeys, kind: 'creates' | 'wakes', signal: AbortSignal) => Promise<boolean>;
   /**
    * Makes a sandbox with the files of another one, which must be awake, and with nothing of what runs there, and returns
    * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`.

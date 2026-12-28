@@ -86,12 +86,13 @@ export const listSandboxes = (
     ),
   );
 
-/** Whether the provider has starts left for what no person asked for. */
-export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
+/** Whether the provider has starts left for what no person asked for. When nobody can say, it refuses by itself. */
+export const hasSpareStart = async (env: ProviderKeys, provider: WorkspaceProvider, kind: 'creates' | 'wakes') =>
+  (await PROVIDERS[provider].hasSpareStart?.(env, kind, AbortSignal.timeout(6000)).catch(() => true)) ?? true;
 
 /**
- * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. Boat makes one
- * after the other, each in up to a minute.
+ * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. In the cloud one
+ * is made after the other, each in up to a minute.
  */
 export const copyWorkspace = (
   env: ProviderKeys,
@@ -123,7 +124,7 @@ export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number
 
 const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 
-/** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
+/** One that still falls asleep wakes only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, resuming: Resuming = ALONE) =>
   call(made, PROVIDERS[made.provider].policy.timeouts.resume, (provider, signal) =>
     provider.resume(env, made.sandboxId, ttlSeconds, signal, resuming),
@@ -138,8 +139,8 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
 type Looking = ProviderKeys & Pick<Env, 'SANDBOX_LOOK_MS'>;
 
 /**
- * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At our
- * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * Waits until the sandbox can be used, and returns the state it has then. A provider in the cloud can take minutes to find a
+ * machine. At our own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
 export function waitingForWorkspace(env: Looking, made: Made): Effect.Effect<WorkspaceState | WorkspaceError> {

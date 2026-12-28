@@ -21,13 +21,13 @@ const KEEPALIVE = {
 const { active: ACTIVE_TTL, idle: IDLE_TTL } = sandboxTtls(
   {
     KEEPALIVE_INTERVAL_SECONDS: Number(KEEPALIVE.KEEPALIVE_INTERVAL_SECONDS),
-    BOAT_IDLE_MINUTES: 15,
+    SANDBOX_IDLE_MINUTES: 15,
   },
   'docker',
 );
 
 /** The same with the server's own interval. */
-const { active: LONG_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120, BOAT_IDLE_MINUTES: 15 }, 'docker');
+const { active: LONG_TTL } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 120, SANDBOX_IDLE_MINUTES: 15 }, 'docker');
 
 /** Every time that a sandbox was given to stay awake, in seconds. */
 const deadlines = (rig: Rig, workspaceId: string) =>

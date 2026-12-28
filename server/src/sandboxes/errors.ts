@@ -1,8 +1,8 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
 /**
- * Why a sandbox can't start now: our own server has no memory for it, or Boat has no machine, allows no more starts for
- * now, or has too many at once. Nothing was made or woken, so asking again is safe.
+ * Why a sandbox can't start now: our own server has no memory for it, or a provider in the cloud has no machine,
+ * allows no more starts for now, or has too many at once. Nothing was made or woken, so asking again is safe.
  */
 const SHORTAGES = ['no_memory', 'no_machine', 'no_starts', 'too_many'] as const;
 
