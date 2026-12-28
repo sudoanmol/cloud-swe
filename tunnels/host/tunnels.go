@@ -157,7 +157,7 @@ func (s *tunnels) early(w http.ResponseWriter, r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if t := s.all[id]; t == nil || t.address != request.Address {
-		early := s.replace(id, request.Address)
+		early := s.replace(id, request.Address, nil)
 		time.AfterFunc(s.patience, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -172,20 +172,28 @@ func (s *tunnels) early(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// open answers once the sandbox sends its connections to these hosts through the tunnel. The host key comes from the API
-// of whoever runs the sandbox, never from the sandbox.
+// open answers once the sandbox sends its connections to these hosts through the tunnel. The host key, or the gateway that
+// the address is behind, comes from the API of whoever runs the sandbox, never from the sandbox.
 func (s *tunnels) open(w http.ResponseWriter, r *http.Request) error {
 	request, err := body[struct {
-		Chat    string `json:"chat"`
-		Address string `json:"address"`
-		HostKey string `json:"hostKey"`
-		Headers rules  `json:"headers"`
+		Chat    string   `json:"chat"`
+		Address string   `json:"address"`
+		HostKey string   `json:"hostKey"`
+		Gateway *gateway `json:"gateway"`
+		Headers rules    `json:"headers"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(request.HostKey))
-	if err != nil || !request.Headers.valid() {
+	var key ssh.PublicKey
+	if by := request.Gateway; by != nil {
+		if !by.valid() || request.HostKey != "" {
+			return errInvalid
+		}
+	} else if key, _, _, _, err = ssh.ParseAuthorizedKey([]byte(request.HostKey)); err != nil {
+		return errInvalid
+	}
+	if !request.Headers.valid() {
 		return errInvalid
 	}
 	if _, _, err := net.SplitHostPort(request.Address); err != nil {
@@ -198,9 +206,9 @@ func (s *tunnels) open(w http.ResponseWriter, r *http.Request) error {
 	s.proxy.book.replace(id, request.Headers)
 	hosts := s.proxy.book.hosts(id)
 	t := s.all[id]
-	if t == nil || t.address != request.Address || !t.pin(key, hosts) {
-		t = s.replace(id, request.Address)
-		t.pin(key, hosts)
+	if t == nil || t.address != request.Address || !t.pin(key, request.Gateway, hosts) {
+		t = s.replace(id, request.Address, request.Gateway)
+		t.pin(key, request.Gateway, hosts)
 	}
 	s.mu.Unlock()
 	if err := t.setHosts(s.proxy.book); err != nil {
@@ -254,12 +262,12 @@ func (s *tunnels) delete(w http.ResponseWriter, r *http.Request) error {
 }
 
 // replace starts a tunnel in place of the sandbox's last one. The caller holds the lock.
-func (s *tunnels) replace(id, address string) *tunnel {
+func (s *tunnels) replace(id, address string, by *gateway) *tunnel {
 	if last := s.all[id]; last != nil {
 		last.end()
 	}
 	ctx, end := context.WithCancel(context.Background())
-	t := &tunnel{id: id, address: address, ctx: ctx, end: end, pinned: make(chan struct{}), up: make(chan struct{})}
+	t := &tunnel{id: id, address: address, gateway: by, ctx: ctx, end: end, pinned: make(chan struct{}), up: make(chan struct{})}
 	s.all[id] = t
 	go s.keep(t)
 	return t
