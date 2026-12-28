@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { runAbortable, timeoutSignal, tryAsync } from '../lib/concurrency.ts';
 import {
   ANSWER_MS,
+  askUntilSaid,
   CALL_MS,
   type Cloud,
   CLOUD_POLICY,
@@ -25,9 +26,9 @@ import {
   within,
 } from './cloud.ts';
 import { containersOf, removeRemadeContainers } from './copies.ts';
-import { madeNothing, WorkspaceError } from './errors.ts';
+import { WorkspaceError } from './errors.ts';
 import { type Method, query } from './guest.ts';
-import type { CopyRequest, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type { ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 
 const API = 'https://boat.dev/api/v1';
 const LOOK_MS = 250;
@@ -279,35 +280,6 @@ function dropSave(env: BoatKey, name: string) {
 }
 
 /**
- * How long a sandbox is asked for whose answer got lost, and how long to wait before each next time. Boat takes the key of
- * a create that came to nothing for one that still goes on, for two minutes.
- */
-const COPY_ANSWER_MS = 150_000;
-const COPY_RETRY_MS = 3000;
-
-/**
- * Asks for a sandbox with the files of a save, and again when it may have been made without an answer: with the same key,
- * Boat gives the one that it made. Giving up doesn't end this, or nobody would know what to delete.
- */
-function startFrom(env: ProviderKeys, name: string, wanted: object, heard: CopyRequest['heard']) {
-  const since = Date.now();
-  const isCleanRefusal = (error: unknown): error is WorkspaceError =>
-    error instanceof WorkspaceError && madeNothing(error);
-
-  return tryAsync(() => make(env, '/sandboxes', name, { from: name, ...wanted }, timeoutSignal(CALL_MS))).pipe(
-    Effect.tap(() => Effect.sync(() => heard?.())),
-    Effect.tapError((error) => Effect.sync(() => isCleanRefusal(error) && heard?.(error))),
-    // Boat may still be at work on it.
-    Effect.retry({
-      while: (error) => !isCleanRefusal(error) && Date.now() - since <= COPY_ANSWER_MS,
-      schedule: Schedule.spaced(COPY_RETRY_MS),
-    }),
-    Effect.mapError((error) => (isCleanRefusal(error) ? error : new WorkspaceError('uncertain'))),
-    Effect.runPromise,
-  );
-}
-
-/**
  * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again. The containers that
  * may be in the save are for `settle`.
  */
@@ -324,7 +296,10 @@ async function clone(env: ProviderKeys, request: CloneRequest, signal: AbortSign
     // Again, for one that was made only while it went on. A parent that has just been woken has all of its own by now.
     const after = await containersOf(parent, before.at);
     await checkRoom();
-    const { id } = await startFrom(env, name, wanted, heard);
+    const { id } = await askUntilSaid(
+      () => make(env, '/sandboxes', name, { from: name, ...wanted }, timeoutSignal(CALL_MS)),
+      heard,
+    );
     const containers = new Set([...before.names, ...after.names]);
 
     return { id, settle: (copy: SandboxApi) => removeRemadeContainers(copy, containers) };
@@ -341,7 +316,7 @@ const boxAt = (env: BoatKey, sandboxId: string, signal: AbortSignal) => ask(env,
 export const boatApi: Cloud = {
   name: 'boat',
   // One that sleeps loses its programs, so a run keeps its sandbox awake for as long as one that nobody uses stays so.
-  policy: { ...CLOUD_POLICY, activeFloorIdle: true },
+  policy: { ...CLOUD_POLICY, activeFloorIdle: true, copyLacks: ['/tmp', '~/.cache'] },
   look: async (env, sandboxId, signal) => machineOf(One.parse(await boxAt(env, sandboxId, signal)).sandbox),
   async list(env, label, value, signal) {
     const boxes: Box[] = [];

@@ -1,12 +1,12 @@
 # Cloud tunnels rules
 
-For `tunnels/`: the SSH tunnel daemon (`cloud-swe-tunnels`) and guest-side HTTPS redirector (`tunnels-guest`) that keep network-secret values outside cloud sandboxes (Boat, and future SSH-capable providers). The root [`AGENTS.md`](../AGENTS.md) applies too.
+For `tunnels/`: the SSH tunnel daemon (`cloud-swe-tunnels`) and guest-side HTTPS redirector (`tunnels-guest`) that keep network-secret values outside cloud sandboxes (at Boat and InstaBox). The root [`AGENTS.md`](../AGENTS.md) applies too.
 
 | Path     | Holds                                                                                                                                                                                       |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `host/`  | `cloud-swe-tunnels`, in Go: opens inbound SSH tunnels to cloud sandboxes and runs the HTTPS proxy that injects secret headers                                                               |
 | `guest/` | `tunnels-guest`, in Rust: `up` and `keep` redirect secret-bearing HTTPS connections inside the sandbox back through the SSH tunnel and supervise `sandbox-exec serve --unix /run/cswe/exec` |
-| `image/` | Boat's snapshot recipe (`boat.sh`, `files/sandbox.sh`, `files/runc`)                                                                                                                        |
+| `image/` | What sandboxes start from: a recipe per provider (`boat.sh`, `instabox.sh`), what they share (`common.sh`) and `files/`                                                                     |
 | `test/`  | `up.sh`, which checks `tunnels-guest up` and `sandbox-exec serve` on a disposable Linux machine                                                                                             |
 
 ## Rules

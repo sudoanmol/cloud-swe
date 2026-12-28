@@ -22,7 +22,18 @@ export const MAX_TRANSFER_BYTES = 67_108_864;
 export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
 export type ProviderKeys = Pick<Env, 'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN'> &
-  Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'SANDBOX_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
+  Partial<
+    Pick<
+      Env,
+      | 'MASTER_KEY'
+      | 'BOAT_API_KEY'
+      | 'BOAT_SNAPSHOT'
+      | 'INSTABOX_API_KEY'
+      | 'INSTABOX_SNAPSHOT'
+      | 'SANDBOX_IDLE_MINUTES'
+      | 'TUNNELS_SOCKET'
+    >
+  >;
 export type WorkspaceState = Session['workspace']['state'];
 
 /** A sandbox as its provider lists it. `installationId` is the installation that created it, if it carries one. */
@@ -134,8 +145,8 @@ export type ProviderPolicy = {
   idleSeconds: (env: Pick<Env, 'SANDBOX_IDLE_MINUTES'>) => number;
   /** Whether active runs must keep at least the idle deadline (for providers that lose RAM on sleep). */
   activeFloorIdle: boolean;
-  /** Whether a subagent copy starts from a disk snapshot without `/tmp` or caches. */
-  copyDropsEphemeral: boolean;
+  /** The folders of its parent that a copy for a subagent starts without. None where it has them all. */
+  copyLacks: string[];
   /** Room-queueing timings and backoff behavior when the provider has no capacity. */
   room: (
     env: Pick<Env, 'ROOM_WAIT_MS' | 'ROOM_SILENT_MS' | 'CLOUD_WAIT_MS' | 'CLOUD_SILENT_MS' | 'CLOUD_REST_MS'>,

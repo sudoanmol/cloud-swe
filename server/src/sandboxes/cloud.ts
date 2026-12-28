@@ -56,14 +56,13 @@ export const CLOUD_POLICY = {
   timeouts: { copy: '10 minutes', resume: '10 minutes' },
   keepDays: 14,
   idleSeconds,
-  copyDropsEphemeral: true,
   room: (env: Parameters<ProviderPolicy['room']>[0]) => ({
     waitMs: env.CLOUD_WAIT_MS,
     silentMs: env.CLOUD_SILENT_MS,
     pauses: true,
     restMs: env.CLOUD_REST_MS,
   }),
-} satisfies Omit<ProviderPolicy, 'activeFloorIdle'>;
+} satisfies Omit<ProviderPolicy, 'activeFloorIdle' | 'copyLacks'>;
 
 /** What a provider says of one of its sandboxes, in this server's words. */
 export type Machine = {
@@ -162,6 +161,35 @@ export function watch<T>(lookAgain: () => Promise<T>, signal: AbortSignal) {
 
 export const pollAfter = <T>(delay: number, step: () => Promise<T>, until: (seen: T) => boolean, signal: AbortSignal) =>
   runAbortable(Effect.sleep(delay).pipe(Effect.andThen(tryAsync(step)), Effect.repeat({ until })), signal);
+
+/**
+ * How long a copy is asked for whose answer got lost, and how long to wait before each next time. Boat takes the key of a
+ * create that came to nothing for one that still goes on, for two minutes.
+ */
+const COPY_ANSWER_MS = 150_000;
+const COPY_RETRY_MS = 3000;
+
+/**
+ * Asks for a copy, and again when it may have been made without an answer: `start` has one key for all its tries, by which
+ * the provider gives the one that it made. Giving up doesn't end this, or nobody would know what to delete.
+ */
+export function askUntilSaid<T>(start: () => Promise<T>, heard: CopyRequest['heard']) {
+  const since = Date.now();
+  const isCleanRefusal = (error: unknown): error is WorkspaceError =>
+    error instanceof WorkspaceError && madeNothing(error);
+
+  return tryAsync(start).pipe(
+    Effect.tap(() => Effect.sync(() => heard?.())),
+    Effect.tapError((error) => Effect.sync(() => isCleanRefusal(error) && heard?.(error))),
+    // The provider may still be at work on it.
+    Effect.retry({
+      while: (error) => !isCleanRefusal(error) && Date.now() - since <= COPY_ANSWER_MS,
+      schedule: Schedule.spaced(COPY_RETRY_MS),
+    }),
+    Effect.mapError((error) => (isCleanRefusal(error) ? error : new WorkspaceError('uncertain'))),
+    Effect.runPromise,
+  );
+}
 
 /** Deletes a sandbox and its files, unless it is gone. */
 export async function erase(cloud: Cloud, env: ProviderKeys, sandboxId: string, signal: AbortSignal) {

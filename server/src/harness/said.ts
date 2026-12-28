@@ -47,8 +47,9 @@ const subagentOf = (parent: string) =>
   `You are a subagent: you work for the agent that made you, not for the user, who can read along but isn't waiting for you. When you end your turn, your last message goes to that agent as your report, and it sees nothing else of your conversation: say what you did, what you found and what is left. If you can't go on without an answer, ask it: ${through('thread_send', { session: parent, message: '…' })}.`;
 const SHARED = `It and other subagents may be at work there too: change only what your task needs, leave changes and processes that aren't yours alone, and use another port if one is taken. Before you end your turn, stop what you started in the background, unless your task is to leave it running. Leave pushing and pull requests to that agent, unless your task says otherwise.`;
 const OWN = `You have a sandbox of your own, in which nothing runs yet. The base repository is in it on a branch of your own, at that agent's last commit: what it had not committed isn't there.`;
-// What Boat doesn't save.
-const SAVED = `That agent's \`/tmp\` and \`~/.cache\` aren't there, and services that it enabled with \`systemctl\` do run.`;
+/** What a copy differs in where it boots anew from its parent's files, without some folders. */
+const bootedWithout = (folders: string[]) =>
+  `That agent's ${folders.map((folder) => `\`${folder}\``).join(' and ')} ${folders.length === 1 ? "isn't" : "aren't"} there, and services that it enabled with \`systemctl\` do run.`;
 const HAND_OVER = `Commit what the other agent should get, in small commits: your report brings it what you have checked out, or your own branch. You can't push.`;
 
 /** Where a subagent in its parent's sandbox works. */
@@ -87,7 +88,8 @@ export function taskFrom(
   }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; copiedAt?: WorkspaceProvider },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
-  const own = `${copiedAt && providerPolicy(copiedAt).copyDropsEphemeral ? `${OWN} ${SAVED}` : OWN} ${HAND_OVER}`;
+  const lacks = copiedAt ? providerPolicy(copiedAt).copyLacks : [];
+  const own = `${lacks.length > 0 ? `${OWN} ${bootedWithout(lacks)}` : OWN} ${HAND_OVER}`;
 
   return {
     from: { kind: 'task', ...ref },

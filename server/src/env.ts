@@ -41,9 +41,10 @@ const Env = z.object({
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
   GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
-  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), and `docker` is the test double inside
+  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), `instabox` is InstaBox
+  // (sandboxes/instabox.ts), and `docker` is the test double inside
   // `bun run test`.
-  WORKSPACE_BACKEND: z.enum(['boat', 'docker']),
+  WORKSPACE_BACKEND: z.enum(['boat', 'docker', 'instabox']),
   // The default model for a session that names none, at the first provider that has it. It runs at DEFAULT_EFFORT.
   MODEL_ID: z
     .string()
@@ -62,9 +63,12 @@ const Env = z.object({
   OPENCODE_API_KEY: optional,
   DOCKER_SANDBOX_URL: optional,
   DOCKER_SANDBOX_TOKEN: optional,
-  // Boat's key, and the saved snapshot that its sandboxes start from (scripts/boat-snapshot.ts).
+  // Boat's key, and the saved snapshot that its sandboxes start from (scripts/snapshot.ts).
   BOAT_API_KEY: optional,
   BOAT_SNAPSHOT: z.string().default('cloud-swe'),
+  // The same for InstaBox.
+  INSTABOX_API_KEY: optional,
+  INSTABOX_SNAPSHOT: z.string().default('cloud-swe'),
   // How long a sandbox in the cloud stays awake after its last use. Never shorter than what a run asks for each time
   // (sandboxes/settings.ts).
   SANDBOX_IDLE_MINUTES: positive(15).refine((minutes) => minutes >= 6, 'must be 6 or more'),
@@ -132,7 +136,9 @@ export function readEnv(source: Readonly<Record<string, string | undefined>>): E
   const names = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
   // Nobody should land on a backend without having chosen it.
-  const choices = names.has('WORKSPACE_BACKEND') ? '. WORKSPACE_BACKEND is where sandboxes run: `boat`' : '';
+  const choices = names.has('WORKSPACE_BACKEND')
+    ? '. WORKSPACE_BACKEND is where sandboxes run: `boat` or `instabox`'
+    : '';
 
   throw new Error(`Missing or malformed settings: ${[...names].join(', ')}${choices}`);
 }

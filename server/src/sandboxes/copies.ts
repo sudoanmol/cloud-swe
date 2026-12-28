@@ -9,10 +9,37 @@ import type { SandboxApi } from './provider.ts';
 /** While this file is there, the wrapper of runc starts no container (tunnels/image/files/runc). */
 const NO_CONTAINERS = '/run/cswe-no-containers';
 
+// InstaBox's part: a copy has its parent's containers from the start, and Docker starts them as it boots, before anybody
+// could reach it. So the parent holds a note while it is copied, and the image has a service that looks for one before
+// Docker starts (tunnels/image/instabox.sh).
+
+const NOTE = '/var/lib/cswe/copying';
+
+/** Leaves the note that whatever boots from these files soon is a copy. The answer takes it away again. */
+export async function announceCopy(parent: SandboxApi) {
+  await run(parent, 20, `sudo touch ${NOTE}`);
+
+  return () => run(parent, 20, `sudo rm -f ${NOTE}`);
+}
+
+/** Removes every container from a copy, and lets others start from then on. Images and volumes stay. Fails when one ran. */
+export const removeKeptContainers = (copy: SandboxApi) =>
+  run(
+    copy,
+    CONTAINERS_SECONDS + 20,
+    `sudo rm -f ${NOTE}
+    until docker info >/dev/null 2>&1; do [ $SECONDS -lt ${CONTAINERS_SECONDS} ]; sleep 0.2; done
+    kept=$(docker ps -aq)
+    [ -z "$kept" ] || docker rm -f $kept >/dev/null
+    started=$(${pastEvents('start', '0')})
+    [ -z "$started" ]
+    sudo rm -f ${NO_CONTAINERS}`,
+  );
+
 // Boat's part: it makes a copy's containers anew some seconds after the copy is ready, starts each at once, and doesn't say
 // when it is done.
 
-/** How long Boat may take to bring back the containers of a sandbox that is ready. Seen: 6 to 11 seconds. */
+/** How long the containers of a sandbox that is ready may take to come back. Seen at Boat: 6 to 11 seconds. */
 const CONTAINERS_SECONDS = 60;
 
 /** Lists what happened to containers from Docker's own memory. Networks and volumes have events of the same names. */

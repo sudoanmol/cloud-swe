@@ -32,17 +32,21 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 `MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
 
-## Sandboxes at Boat
+## Sandboxes in the cloud
 
-Put a key from [boat.dev](https://boat.dev) into the settings as `BOAT_API_KEY`, and deploy. The key needs to create, read, change, stop, resume and delete sandboxes, run commands in them, set up SSH, change network rules, and read and save snapshots; leave billing and new keys out. It must be allowed to delete every sandbox of the account (`sandbox.delete`), not only those it made (`sandbox.delete-own`): a key lives for a year at most, also a rotated one, and the next one must be able to delete what this one made. On a new account, only the $500 plan can close a sandbox to everybody but this server, and the server asks for that every time. `boat billing extra-starts fail` makes sure that a start past the plan's limit fails instead of being paid from the wallet.
+Put a provider's key into the settings, set `WORKSPACE_BACKEND` to the provider, and deploy. With keys of both, each chat stays where its sandbox was made.
+
+**Boat:** `BOAT_API_KEY`, from [boat.dev](https://boat.dev). The key needs to create, read, change, stop, resume and delete sandboxes, run commands in them, set up SSH, change network rules, and read and save snapshots; leave billing and new keys out. It must be allowed to delete every sandbox of the account (`sandbox.delete`), not only those it made (`sandbox.delete-own`): a key lives for a year at most, also a rotated one, and the next one must be able to delete what this one made. On a new account, only the $500 plan can close a sandbox to everybody but this server, and the server asks for that every time. `boat billing extra-starts fail` makes sure that a start past the plan's limit fails instead of being paid from the wallet.
+
+**InstaBox:** `INSTABOX_API_KEY`, from [instabox.sh](https://instabox.sh), with the scopes `machines:write`, `machines:delete`, `images:write` and `images:delete`. A sandbox there gets none of the secrets, logins and variables kept in the account. The server asks for the plan and what is left of it, so a change of the plan needs no setting. The free plan allows one machine: no second chat's sandbox and no subagent's own, and a deploy can save the snapshot only while there is none.
 
 The deploy then needs Go and [rustup](https://rustup.rs) on your machine, and does this too:
 
 - It runs `cloud-swe-tunnels`, a service that holds the tunnels to the sandboxes and adds the secret headers. A deploy restarts it only when it has changed. Its log is part of `deploy/logs.sh`.
 - It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. The backup has them. On a new machine there are new ones until you restore those, and a sandbox made before then can't use its network secrets.
-- It saves the snapshot that sandboxes start from, `BOAT_SNAPSHOT`, whenever something in it has changed, or its name or the key. That takes a start and about a minute. If it fails, the server and the tunnels stay as they were. To have it made again, for a newer image of Boat's, delete `/opt/cloud-swe/boat-snapshot` and deploy.
+- It saves the snapshot that sandboxes start from at each provider, `BOAT_SNAPSHOT` or `INSTABOX_SNAPSHOT`, whenever something in it has changed, or its name or the key. That takes a start and some minutes. If it fails, the server and the tunnels stay as they were. To have it made again, for a newer image of the provider's, delete `/opt/cloud-swe/boat-snapshot` or `instabox-snapshot` and deploy.
 
-Two servers on one account need a `BOAT_SNAPSHOT` each. A local server, on a Mac or Linux, can be one of them: [`scripts/dev-boat.sh`](../scripts/dev-boat.sh) runs the service and saves the snapshot.
+Two servers on one account need a snapshot name each. A local server, on a Mac or Linux, can be one of them: [`scripts/dev-boat.sh`](../scripts/dev-boat.sh) runs the service and saves the snapshot.
 
 ## Your own skills
 
@@ -87,7 +91,7 @@ chown -R cloud-swe:cloud-swe /var/lib/cloud-swe
 systemctl start cloud-swe cloud-swe-backup.timer
 ```
 
-On a server with sandboxes at Boat, give it back the keys of the tunnels too. Then deploy again, which saves a snapshot that trusts them:
+On a server with sandboxes in the cloud, give it back the keys of the tunnels too. Then deploy again, which saves a snapshot that trusts them:
 
 ```sh
 keys=/var/lib/cloud-swe-tunnels from=/root/restored/run/credentials/cloud-swe-backup.service

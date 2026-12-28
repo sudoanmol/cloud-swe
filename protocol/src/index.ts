@@ -86,7 +86,8 @@ export const ApiErrorCode = z.enum([
   'session_not_idle',
   'input_queue_full',
   // The sandbox could not start now, also not for as long as the server waits. Nothing was started. Our own sandbox server
-  // has no memory left for it, Boat can start none, allows no more starts for now, or has as many as it allows at once.
+  // has no memory left for it, or a provider in the cloud can start none, allows no more starts for now, or has as many as
+  // it allows at once.
   'sandbox_no_memory',
   'sandbox_no_machine',
   'sandbox_no_starts',
@@ -114,9 +115,9 @@ export const ApiError = z.strictObject({
 
 /** What a chat waits for, since when, and when the server asks for a sandbox again, when it knows that. */
 const WorkspaceWait = z.strictObject({
-  // `memory` on our own sandbox server, a `machine` at Boat, `starts`, of which Boat allows some an hour and a day, or its
-  // `limit` on what goes on at once. `answer`: the sandboxes' provider gives none. `sandbox`: this one got starts and
-  // didn't come up, so it is left alone for a while.
+  // `memory` on our own sandbox server, a `machine` in the cloud, `starts`, of which a plan there allows some an hour or a
+  // day, or its `limit` on what goes on at once. `answer`: the sandboxes' provider gives none. `sandbox`: this one got
+  // starts and didn't come up, so it is left alone for a while.
   for: z.enum(['memory', 'machine', 'starts', 'limit', 'answer', 'sandbox']),
   since: Timestamp,
   nextTryAt: Timestamp.optional(),

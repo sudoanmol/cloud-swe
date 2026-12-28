@@ -8,6 +8,7 @@ import { logCallFailed } from '../lib/errors.ts';
 import { boat } from './boat.ts';
 import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
+import { instabox } from './instabox.ts';
 import type {
   CopyRequest,
   CreateStamp,
@@ -21,7 +22,7 @@ import type {
 } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 
-const PROVIDERS = { boat, docker } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker, instabox } satisfies Record<WorkspaceProvider, Provider>;
 
 export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => PROVIDERS[provider].policy;
 
@@ -29,6 +30,7 @@ export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => P
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
+  ...(env.INSTABOX_API_KEY ? (['instabox'] as const) : []),
 ];
 
 /** A sandbox where it was made, which need not be where new ones are. The rest is for the log. */

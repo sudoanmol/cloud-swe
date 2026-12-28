@@ -38,8 +38,14 @@ if [[ ! -f /etc/cloud-swe.env ]]; then
   exit 0
 fi
 
-# Sandboxes at Boat: deploy.sh sends these programs when the settings have a key for it.
-if [[ -x $release/bin/cloud-swe-tunnels ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env; then
+# The cloud providers that the settings have a key for. With one, deploy.sh sends the programs for the tunnels.
+providers=()
+
+for provider in boat instabox; do
+  ! grep -qE "^${provider^^}_API_KEY=.*[[:alnum:]]" /etc/cloud-swe.env || providers+=("$provider")
+done
+
+if [[ -x $release/bin/cloud-swe-tunnels && ${#providers[@]} -gt 0 ]]; then
   tunnels=cloud-swe-tunnels
   keys=/var/lib/$tunnels
   id $tunnels >/dev/null 2>&1 || useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $tunnels
@@ -72,20 +78,24 @@ if [[ -x $release/bin/cloud-swe-tunnels ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum
     fi
   }
 
-  # The snapshot is made with the service's key, so a first one needs it to run. One that runs already is replaced only
-  # after that: Boat may have no machine, and a deploy that ends here leaves the service that knows today's sandboxes.
+  # A snapshot is made with the service's key, so a first one needs it to run. One that runs already is replaced only
+  # after that: a provider may have no machine, and a deploy that ends here leaves the service that knows today's sandboxes.
   systemctl is-active --quiet $tunnels || replace_tunnels
 
-  # What new sandboxes start from, made again when a part of it has changed, or its name or the account.
-  recipe=$({ cat "$release/bin/recipe" $keys/ca/ca.crt && grep -E '^BOAT_(API_KEY|SNAPSHOT)=' /etc/cloud-swe.env; } |
-    sha256sum | cut -d ' ' -f 1)
+  # What new sandboxes start from, made again when a part of it has changed, or its name or the account. The recipe of
+  # another provider is no part of it.
+  for provider in "${providers[@]}"; do
+    recipe=$({ grep -vE '/image/(boat|instabox)\.sh$' "$release/bin/recipe" && grep "/image/$provider\.sh\$" "$release/bin/recipe" &&
+      cat $keys/ca/ca.crt && ssh-keygen -y -f $keys/ssh.key && grep -E "^${provider^^}_(API_KEY|SNAPSHOT)=" /etc/cloud-swe.env; } |
+      sha256sum | cut -d ' ' -f 1)
 
-  if [[ $(cat "$root/boat-snapshot" 2>/dev/null) != "$recipe" ]]; then
-    echo 'Saving the snapshot that sandboxes at Boat start from. This takes some minutes.'
-    systemd-run --quiet --pipe --wait --collect --uid=cloud-swe --gid=cloud-swe --property=EnvironmentFile=/etc/cloud-swe.env \
-      --working-directory="$release/server" "$release/bun" scripts/boat-snapshot.ts "$release/bin/sandbox-exec" "$release/bin/tunnels-guest"
-    echo "$recipe" >"$root/boat-snapshot"
-  fi
+    if [[ $(cat "$root/$provider-snapshot" 2>/dev/null) != "$recipe" ]]; then
+      echo "Saving the snapshot that sandboxes at $provider start from. This takes some minutes."
+      systemd-run --quiet --pipe --wait --collect --uid=cloud-swe --gid=cloud-swe --property=EnvironmentFile=/etc/cloud-swe.env \
+        --working-directory="$release/server" "$release/bun" scripts/snapshot.ts "$provider" "$release/bin/sandbox-exec" "$release/bin/tunnels-guest"
+      echo "$recipe" >"$root/$provider-snapshot"
+    fi
+  done
 
   replace_tunnels
 fi

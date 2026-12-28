@@ -5,7 +5,7 @@
 
   The cast: one chat, with its first sandbox (1) and the two that may replace it (2 and 3), and one subagent, which gets
   a copy of the chat's sandbox (4). The provider has at most one sandbox for each of these numbers (Room.tla). Asked for
-  one that is gone, our own server makes none, and Boat makes it anew. A call to make one may act long after nobody waits
+  one that is gone, our own server makes none, and a provider in the cloud makes it anew. A call to make one may act long after nobody waits
   for its answer any more.
 
   Promises:
@@ -41,7 +41,7 @@
   Variables.tla). Waiting for room, and how a second try finds what the first one made (Room.tla). Subagents that share
   the chat's sandbox and move with it in the same transaction. A chat nobody touched for weeks whose next try begins in
   the very seconds in which the sweep deletes what an old try left: it loses an empty sandbox and gets another. A sandbox
-  that Boat makes anew though a row names the one before: no row names the new one, so the sweep takes it as an orphan. A
+  that a provider makes anew though a row names the one before: no row names the new one, so the sweep takes it as an orphan. A
   set-up that ends with a part undone, as when the repository can't be cloned: it counts as ended.
 
   Run it: bun run verify
@@ -49,7 +49,8 @@
   Last confirmed against the code on 2027-01-01. That a creation notes whether a script began the chat changes no step.
   Putting attached files into a parent before it is copied changes no row of a sandbox. Looking at a subagent's model
   before its sandbox is made writes nothing. That a plan has too few starts left for a copy is found inside `copy`,
-  after the last one was deleted: a refusal like any other.
+  after the last one was deleted: a refusal like any other. InstaBox keeps the key of a create whose sandbox is gone, so
+  `make` asks once more with another key, which is the provider making it anew.
   Sleeping with Effect in provision.ts and removing the vm provider from store.ts and lifecycle.ts change no step.
 *)
 EXTENDS Naturals, FiniteSets

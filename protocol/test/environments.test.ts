@@ -84,6 +84,8 @@ test('hosts are lowercase DNS names, never IPs, ports, wildcards, localhost or e
     'raw.githubusercontent.com',
     'boat.dev',
     'bx-sandbox-3000.boat.dev',
+    'api.instabox.sh',
+    '3000-box.instabox.tech',
     'registry.npmjs.org',
     'pypi.org',
     'files.pythonhosted.org',

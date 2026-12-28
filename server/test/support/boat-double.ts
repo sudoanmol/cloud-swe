@@ -4,10 +4,9 @@ import { mock } from 'node:test';
 
 import { z } from 'zod';
 
-import { CLOUD_RECORDS } from '../../src/sandboxes/cloud.ts';
 import type { Intercept } from './lifecycle-rig.ts';
-import { inside } from './sandbox-double.ts';
 import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
+import { tunnelDouble } from './tunnel-double.ts';
 
 type Box = {
   id: string;
@@ -27,8 +26,6 @@ type Box = {
   isSaved?: boolean;
 };
 
-const Headers = z.record(z.string(), z.record(z.string(), z.string()));
-
 const Save = z.object({ sandboxId: z.string(), name: z.string() });
 
 const Create = z.looseObject({
@@ -41,16 +38,24 @@ const Ttl = z.looseObject({ ttlSeconds: z.number() });
 const Login = z.object({ key: z.string() });
 const Network = z.looseObject({ inboundAllow: z.array(z.string()) });
 
-const Opened = z.looseObject({ address: z.string(), hostKey: z.string(), headers: Headers });
-const HeadersOnly = z.object({ headers: Headers });
-
 /**
- * A double of Boat's API and of the service that holds the tunnels (tunnels/host/tunnels.go), for the calls this
- * server makes to them. What runs in one of its sandboxes runs in the Docker double.
+ * A double of Boat's API, for the calls this server makes to it, and of the service that holds the tunnels
+ * (tunnel-double.ts).
  */
 export function boatDouble() {
   const boxes = new Map<string, Box>();
-  const tunnels = new Map<string, z.infer<typeof Opened>>();
+
+  const { tunnels, commands, tunnel } = tunnelDouble({
+    workspaceOf: (id) => boxes.get(id)?.workspaceId,
+    isAwake: (id) => boxes.get(id)?.state === 'ready',
+    letsIn(id, { hostKey }) {
+      const box = boxes.get(id);
+
+      return !!box?.sshKey && hostKey === `ssh-ed25519 of-${id}` && box.inboundAllow.includes(double.address);
+    },
+    connectMs: () => double.connectMs,
+  });
+
   const made = new Map<string, { body: string; id: string }>();
   /** Until when Boat takes the key of a create that made nothing for one that still goes on. */
   const keys = new Map<string, number>();
@@ -167,7 +172,7 @@ export function boatDouble() {
     /** The starts that were asked for: the call, its key and its body. */
     starts: [] as { call: string; once: string | null; body: unknown }[],
     /** The commands that reached a sandbox. */
-    commands: [] as string[],
+    commands,
     /** The sandbox of a chat, by its workspace ID. */
     of: (workspaceId: string) => [...boxes.values()].find((box) => box.workspaceId === workspaceId),
     /** Puts one to sleep, or only begins to: Boat saves it first. In `error` its machine is lost. */
@@ -324,64 +329,6 @@ export function boatDouble() {
       return new EventEmitter();
     },
   );
-
-  /** Closing a tunnel ends one that is being opened too. */
-  const opening = new Map<string, symbol>();
-  const no = (status: number, error: string) => Response.json({ error }, { status });
-
-  async function tunnel(request: Parameters<Intercept>[0]): Promise<Response> {
-    const { method, body } = request;
-    const [, , what, id = '', route = ''] = request.path.split('/');
-
-    if (what === 'identity')
-      return Response.json({ sshKey: 'ssh-ed25519 of-the-tunnels', certificate: 'of-the-authority' });
-    const box = boxes.get(id);
-
-    if (method === 'DELETE') {
-      tunnels.delete(id);
-      opening.delete(id);
-
-      return Response.json({});
-    }
-
-    if (method === 'PUT' && route === 'early') return Response.json({});
-
-    if (method === 'PUT' && !route) {
-      const wanted = Opened.parse(JSON.parse(body));
-      const turn = Symbol('one that opens');
-      opening.set(id, turn);
-      await Bun.sleep(double.connectMs);
-      const reached = box?.state === 'ready' && box.sshKey && wanted.hostKey === `ssh-ed25519 of-${id}`;
-
-      if (opening.get(id) !== turn || !reached || !box.inboundAllow.includes(double.address))
-        return no(502, 'unreachable');
-      tunnels.set(id, wanted);
-
-      return Response.json({});
-    }
-
-    const open = tunnels.get(id);
-
-    if (!open || !box) return no(409, 'paused');
-
-    // The machine is gone, and the service gives the tunnel up.
-    if (box.state !== 'ready') {
-      tunnels.delete(id);
-
-      return no(409, 'paused');
-    }
-
-    if (route === 'headers') {
-      open.headers = HeadersOnly.parse(JSON.parse(body)).headers;
-
-      return Response.json({});
-    }
-
-    if (route === 'commands') double.commands.push(body);
-
-    // All sandboxes of the Docker double have their records in one folder. A copy must delete its own alone.
-    return inside(box.workspaceId, route, { ...request, body: body.replace(`find ${CLOUD_RECORDS}`, 'find records') });
-  }
 
   return double;
 }

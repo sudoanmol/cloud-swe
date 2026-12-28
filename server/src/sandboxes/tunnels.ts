@@ -8,8 +8,14 @@ import type { HostHeaders, ProviderKeys } from './provider.ts';
 
 type Socket = Pick<ProviderKeys, 'TUNNELS_SOCKET'>;
 
-/** Where a sandbox is reached, and the key it proves itself with: from its provider's API, never from the sandbox. */
-export type Place = { address: string; hostKey: string };
+/**
+ * Where a sandbox is reached, and the key it proves itself with: from its provider's API, never from the sandbox. Behind a
+ * gateway of the provider's the address is one of the sandbox's own, and the gateway is what proves itself. Its token
+ * lets anybody in, so it is a secret.
+ */
+export type Place =
+  | { address: string; hostKey: string }
+  | { address: string; gateway: { address: string; token: string; fingerprint: string } };
 
 const Identity = z.object({ sshKey: z.string().min(1), certificate: z.string().min(1) });
 

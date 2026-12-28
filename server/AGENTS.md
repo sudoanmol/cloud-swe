@@ -27,7 +27,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 ## Working rules
 
 - **The product's agent uses `gh` for everything on GitHub, and nothing it does there needs approval.** Don't bring back pull request tools, approvals or a push policy without the owner's direction.
-- **Boat and our own sandbox server (`vm`) are the sandbox providers; Docker is a test double.** Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
+- **Boat and InstaBox are the sandbox providers; Docker is a test double.** What they share is in `sandboxes/cloud.ts`, and a provider's own file holds only what its API does differently. Go by the row's own `provider`, never by `WORKSPACE_BACKEND`, which only says where new sandboxes go. Say when something was only checked in Docker.
 - **A tool** is made with `defineTool` (`harness/tools.ts`). Set `replay: 'safe'` only if running a call twice does no more than running it once. The harness imports no tool, model or image code: it is given them.
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
@@ -74,7 +74,7 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 | `--anthropic`, `--google`, `--openai`, `--opencode`, `--opencode-go` | That provider's models                                            | Cents       |
 | `--github --anthropic`                                               | Also a real model in a sandbox with real GitHub, secrets included | About $0.05 |
 
-Boat has no flag: its test must run beside the service that holds the tunnels: a deployed one, or `scripts/dev-boat.sh` with its `TUNNELS_SOCKET` and `BOAT_SNAPSHOT`. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
+The cloud providers have no flag: their test must run beside the service that holds the tunnels: a deployed one, or `scripts/dev-boat.sh` with its `TUNNELS_SOCKET` and snapshot name. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/cloud-live.test.ts`, or with `INSTABOX_API_KEY`. It takes six of Boat's starts. On InstaBox's free plan it is free, and skips what needs two sandboxes at once.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
@@ -122,8 +122,16 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - It sees our server at an IPv6 address when there is one, but its sandboxes are reached over IPv4: ask for the own address over IPv4 (`askAddress`).
 - A login may hang on a machine that is just starting. The next try works, so give up early (`connect` in `tunnels/host/tunnel.go`).
 - `/opt`, `/var/lib` and the home folder survive a sleep. `/tmp`, `/var/tmp`, `/var/cache`, `~/.cache` and `/run` don't.
-- A change to `tunnels/image/boat.sh`, `tunnels/guest`, or `deploy/sandbox-exec.sh` reaches new sandboxes with the next deploy, which saves the snapshot again. A sandbox made before keeps the old one.
+- A change to `tunnels/image`, `tunnels/guest`, or `deploy/sandbox-exec.sh` reaches new sandboxes with the next deploy, which saves the snapshot again. A sandbox made before keeps the old one.
 - Letting in one address alone (`boat-only`) needs Boat's $500 plan on a new account.
+
+**InstaBox**
+
+- `state` is what a machine was before the change that goes on (`operationId`): a new one says `stopped`, and one that is about to pause `running`. Go by `desiredState` then.
+- A second change is refused with `operation_conflict` while one goes on, also for a second or two after a machine is ready. The answer belongs to its `Idempotency-Key` for 7 days, so ask again with a new key.
+- A pause keeps the programs and `/tmp`, and a wake takes about 3 seconds. A copy boots anew from the files, without `/tmp`.
+- The first sandbox from a new image took half a minute to boot, and later ones 4 to 14 seconds.
+- Its profile sets lists of certificates of its own, so our file in `/etc/profile.d` must sort last (`zzz-sandbox.sh`).
 
 **Docker double**
 
