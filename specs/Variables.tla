@@ -19,8 +19,8 @@
     server/src/sandboxes/boat.ts       openTunnel, setHeaders, headersOf, hasHeaders
     server/src/services.ts             headersFrom, starts
     server/src/sessions/registry.ts    keyPush
-    sandbox-host/host/tunnels.go       open, setHeaders
-    sandbox-host/guest/src/up.rs       keep
+    tunnels/host/tunnels.go            open, setHeaders
+    tunnels/guest/src/up.rs            keep
 
   What one step is. Syncs and pushes of a sandbox take turns (`turn`), and one start of it is shared (`opening`). A call
   to the sandbox or the service is two steps: it acts, and its answer comes. A call that fails may have acted. The app
@@ -44,7 +44,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts changes no step.
+  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts changes no step. Moving tunnels into tunnels/ changes no step.
 *)
 EXTENDS Naturals
 

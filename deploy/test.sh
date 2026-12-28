@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the tunnels' service under its real unit, whose rules no other test has, and lets it connect to an SSH server on the
 # internet. It installs the service, so run it only on a machine that is thrown away, as root:
-#   test.sh <cswe-host>
+#   test.sh <cloud-swe-tunnels>
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -9,7 +9,7 @@ name=cloud-swe-tunnels
 keys=/var/lib/$name
 useradd --system --user-group --home-dir /var/lib/cloud-swe --no-create-home --shell /usr/sbin/nologin cloud-swe
 useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $name
-install -D -m 755 "$1" /opt/cloud-swe/tunnels/cswe-host
+install -D -m 755 "$1" /opt/cloud-swe/tunnels/cloud-swe-tunnels
 install -d -m 700 $keys $keys/ca
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj '/CN=test' \
   -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign' \

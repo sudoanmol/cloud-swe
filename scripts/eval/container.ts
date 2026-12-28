@@ -23,7 +23,7 @@ const lines = (output: string) => output.split('\n').filter((line) => line !== '
 export async function buildTools() {
   await mkdir(STATE, { recursive: true });
   const build = ['docker', 'build', '--quiet', '--label', LABEL];
-  await sh([...build, '--target', 'cswe-exec', '--tag', EXEC_IMAGE, ROOT]);
+  await sh([...build, '--target', 'sandbox-exec', '--tag', EXEC_IMAGE, ROOT]);
   const recipe = Bun.file(join(import.meta.dirname, 'tools.Dockerfile')).stream();
   await sh([...build, '--build-arg', `EXEC_IMAGE=${EXEC_IMAGE}`, '--tag', TOOLS_IMAGE, '-'], { stdin: recipe });
 
@@ -194,7 +194,7 @@ export async function startBox({ task, workspaceId, port, token, scratch }: Star
   const box = { name, url: `http://127.0.0.1:${port}`, token, workspaceId, workdir, env };
   await waitUntilHealthy(box);
   // As the server's commands find them.
-  await sh(['docker', 'exec', name, 'bash', '-lc', 'command -v cswe-exec && git --version && rg -V']);
+  await sh(['docker', 'exec', name, 'bash', '-lc', 'command -v sandbox-exec && git --version && rg -V']);
 
   return box;
 }

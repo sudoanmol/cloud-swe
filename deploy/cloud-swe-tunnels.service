@@ -1,4 +1,4 @@
-# The SSH tunnels to sandboxes at Boat, and the proxy that adds the secret headers (sandbox-host/host/tunnels.go).
+# The SSH tunnels to cloud sandboxes, and the proxy that adds the secret headers (tunnels/host/tunnels.go).
 # Installed by deploy/install.sh when the server has a key for Boat. Read the log with `journalctl -u cloud-swe-tunnels`.
 [Unit]
 Description=Cloud SWE tunnels to sandboxes
@@ -7,7 +7,7 @@ After=network-online.target
 
 [Service]
 # Not in a release's folder: a deploy restarts it only when it has changed, because that breaks what sandboxes have open.
-ExecStart=/opt/cloud-swe/tunnels/cswe-host -data /var/lib/cloud-swe-tunnels -tunnels /run/cloud-swe-tunnels/api.sock
+ExecStart=/opt/cloud-swe/tunnels/cloud-swe-tunnels -data /var/lib/cloud-swe-tunnels -tunnels /run/cloud-swe-tunnels/api.sock
 Restart=always
 RestartSec=1
 
@@ -51,7 +51,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 SystemCallErrorNumber=EPERM
 DevicePolicy=closed
-# What it holds for sandboxes has a total of 1.7 GB (sandbox-host/host/tunnels.go). Near the end it cleans up more often.
+# What it holds for sandboxes has a total of 1.7 GB (tunnels/host/tunnels.go). Near the end it cleans up more often.
 MemoryMax=2G
 Environment=GOMEMLIMIT=1800MiB
 LimitNOFILE=65536

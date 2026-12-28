@@ -45,7 +45,7 @@ export const commandPrefix = ({ records }: Pick<Sandbox, 'records'>, { workspace
   `${records}/cloud-swe-${workspaceId}-${operationId}`;
 
 /**
- * Runs a command under `cswe-exec supervise` (sandbox-host/guest/src/supervise.rs), one process for each command. It
+ * Runs a command under `sandbox-exec supervise` (from sudoanmol/sandbox-host), one process for each command. It
  * claims the ID first, so a command that is sent twice runs once. `envPath` is the session's env file
  * (environments/sync.ts); its values join the command's environment.
  */
@@ -59,5 +59,5 @@ export function supervisorCommand(
   const command = input.command.toWellFormed();
   const intent = { identity, ...input, command, prefix: commandPrefix(sandbox, identity), envPath };
 
-  return 'cswe-exec supervise ' + quote(JSON.stringify(intent));
+  return 'sandbox-exec supervise ' + quote(JSON.stringify(intent));
 }

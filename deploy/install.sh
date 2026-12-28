@@ -39,7 +39,7 @@ if [[ ! -f /etc/cloud-swe.env ]]; then
 fi
 
 # Sandboxes at Boat: deploy.sh sends these programs when the settings have a key for it.
-if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env; then
+if [[ -x $release/bin/cloud-swe-tunnels ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env; then
   tunnels=cloud-swe-tunnels
   keys=/var/lib/$tunnels
   id $tunnels >/dev/null 2>&1 || useradd --system --home-dir $keys --no-create-home --shell /usr/sbin/nologin $tunnels
@@ -62,9 +62,9 @@ if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /et
   replace_tunnels() {
     local unit=/etc/systemd/system/$tunnels.service
 
-    if ! cmp -s "$release/bin/cswe-host" "$root/tunnels/cswe-host" || ! cmp -s "$release/deploy/$tunnels.service" $unit; then
-      install -D -m 755 "$release/bin/cswe-host" "$root/tunnels/cswe-host.new"
-      mv "$root/tunnels/cswe-host.new" "$root/tunnels/cswe-host"
+    if ! cmp -s "$release/bin/cloud-swe-tunnels" "$root/tunnels/cloud-swe-tunnels" || ! cmp -s "$release/deploy/$tunnels.service" $unit; then
+      install -D -m 755 "$release/bin/cloud-swe-tunnels" "$root/tunnels/cloud-swe-tunnels.new"
+      mv "$root/tunnels/cloud-swe-tunnels.new" "$root/tunnels/cloud-swe-tunnels"
       install -m 644 "$release/deploy/$tunnels.service" $unit
       systemctl daemon-reload
       systemctl enable --quiet $tunnels
@@ -83,7 +83,7 @@ if [[ -x $release/bin/cswe-host ]] && grep -qE '^BOAT_API_KEY=.*[[:alnum:]]' /et
   if [[ $(cat "$root/boat-snapshot" 2>/dev/null) != "$recipe" ]]; then
     echo 'Saving the snapshot that sandboxes at Boat start from. This takes some minutes.'
     systemd-run --quiet --pipe --wait --collect --uid=cloud-swe --gid=cloud-swe --property=EnvironmentFile=/etc/cloud-swe.env \
-      --working-directory="$release/server" "$release/bun" scripts/boat-snapshot.ts "$release/bin/cswe-exec"
+      --working-directory="$release/server" "$release/bun" scripts/boat-snapshot.ts "$release/bin/sandbox-exec" "$release/bin/tunnels-guest"
     echo "$recipe" >"$root/boat-snapshot"
   fi
 

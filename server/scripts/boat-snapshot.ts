@@ -1,6 +1,6 @@
 // Saves the snapshot that sandboxes at Boat start from, under the name in BOAT_SNAPSHOT: Boat's own image with what
-// sandbox-host/image/boat.sh adds. It takes one start and some minutes. deploy/install.sh runs it when a part of it has
-// changed. Usage: bun scripts/boat-snapshot.ts <cswe-exec>
+// tunnels/image/boat.sh adds. It takes one start and some minutes. deploy/install.sh runs it when a part of it has
+// changed. Usage: bun scripts/boat-snapshot.ts <sandbox-exec> <tunnels-guest>
 
 import { Buffer } from 'node:buffer';
 import { join } from 'node:path';
@@ -34,10 +34,11 @@ const env = z
 // Boat says that a save can take minutes. Ours took less than one.
 const SAVE_MS = 10 * 60_000;
 const Ran = z.object({ exitCode: z.number().nullable(), stdout: z.string(), stderr: z.string() });
-const program = process.argv[2];
+const execBin = process.argv[2];
+const guestBin = process.argv[3];
 
-if (!program) throw new Error('Usage: bun scripts/boat-snapshot.ts <cswe-exec>');
-const image = join(import.meta.dirname, '../../sandbox-host/image');
+if (!execBin || !guestBin) throw new Error('Usage: bun scripts/boat-snapshot.ts <sandbox-exec> <tunnels-guest>');
+const image = join(import.meta.dirname, '../../tunnels/image');
 const limit = AbortSignal.timeout(30 * 60_000);
 const { certificate } = await readIdentity(env, limit);
 
@@ -48,7 +49,8 @@ const files = new Bun.Archive(
     'boat.sh': await bytesOf(image, 'boat.sh'),
     'sandbox.sh': await bytesOf(image, 'files/sandbox.sh'),
     runc: await bytesOf(image, 'files/runc'),
-    'cswe-exec': await bytesOf(program),
+    'sandbox-exec': await bytesOf(execBin),
+    'tunnels-guest': await bytesOf(guestBin),
     'ca.crt': certificate,
   },
   { compress: 'gzip' },
@@ -101,7 +103,7 @@ try {
   const ran = await ask(env, 'POST', `${pathOf(id)}/commands`, limit, {
     user: 'root',
     command:
-      'set -o pipefail; mkdir /root/cswe && cd /root/cswe && base64 -d | tar -xz && bash boat.sh 2>&1 | tail -c 4000 && test -s /usr/local/bin/cswe-exec',
+      'set -o pipefail; mkdir /root/cswe && cd /root/cswe && base64 -d | tar -xz && bash boat.sh 2>&1 | tail -c 4000 && test -s /usr/local/bin/sandbox-exec && test -s /usr/local/bin/tunnels-guest',
     stdin: Buffer.from(await files.bytes()).toString('base64'),
     timeoutSeconds: 280,
   });
