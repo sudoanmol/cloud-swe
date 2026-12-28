@@ -1,9 +1,9 @@
-import { setTimeout as sleep } from 'node:timers/promises';
-
 import { ModelChoice, ModelProvider, OperationId, SessionId, SessionTitle, ThinkingEffort } from '@cloud-swe/protocol';
+import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
 import { fitsModel, nearestEffort } from '../account/models.ts';
+import { runAbortable } from '../lib/concurrency.ts';
 import { renderMessage } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { text } from '../lib/tool-result.ts';
@@ -78,12 +78,12 @@ function modelFor(
  * Waits for a subagent's first report. It has none to give once its task was closed. When the person writes meanwhile the
  * call returns without it, or the agent would read their message only after the subagent has ended.
  */
-async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): Promise<string> {
+function awaitReport(host: ToolHost, child: string, signal: AbortSignal): Promise<string> {
   const { store, transcript } = host;
   const { db } = store;
   const inputs = new Inputs(db, store.id, transcript);
 
-  for (;;) {
+  const check = Effect.sync((): string | undefined => {
     const wait = waitOf(db, child);
     const report = firstReport(db, child);
 
@@ -96,8 +96,16 @@ async function awaitReport(host: ToolHost, child: string, signal: AbortSignal): 
     if (waitOf(db, child) === 'let go')
       return `Subagent ${child} goes on with its task: the user sent a message, so this call no longer waits. The report comes to you as a message.`;
 
-    await sleep(REPORT_POLL_MS, undefined, { signal });
-  }
+    return undefined;
+  });
+
+  return runAbortable(
+    check.pipe(
+      Effect.repeat({ until: (answer) => answer !== undefined, schedule: Schedule.spaced(REPORT_POLL_MS) }),
+      Effect.map((answer) => answer ?? ''),
+    ),
+    signal,
+  );
 }
 
 export const delegateTool = (host: ToolHost) =>

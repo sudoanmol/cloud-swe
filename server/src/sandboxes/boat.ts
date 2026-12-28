@@ -5,11 +5,11 @@
 import type { IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { json } from 'node:stream/consumers';
-import { setTimeout } from 'node:timers/promises';
 
+import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import { oneAtATime, untilAborted } from '../lib/concurrency.ts';
+import { oneAtATime, runAbortable, tryAsync, untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { containersOf, removeContainers, removeTraces } from './boat-copy.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
@@ -191,24 +191,23 @@ export const pathOf = (sandboxId: string) => {
 const look = async (env: BoatKey, sandboxId: string, signal: AbortSignal) =>
   One.parse(await ask(env, 'GET', pathOf(sandboxId), within(signal, ANSWER_MS))).sandbox;
 
+const isExpired = (error: unknown) => error instanceof WorkspaceError && error.reason === 'expired';
+
 /** Looks again and again. One look without an answer says nothing, only `SILENT_MS` without any do. */
 function watch<T>(lookAgain: () => Promise<T>, signal: AbortSignal) {
   let answered = Date.now();
 
-  return async (): Promise<T> => {
-    for (;;) {
-      try {
-        const seen = await lookAgain();
-        answered = Date.now();
-
-        return seen;
-      } catch (error) {
-        const isGone = error instanceof WorkspaceError && error.reason === 'expired';
-        if (isGone || signal.aborted || Date.now() - answered > SILENT_MS) throw error;
-        await setTimeout(LOOK_MS, undefined, { signal });
-      }
-    }
-  };
+  return (): Promise<T> =>
+    runAbortable(
+      tryAsync(lookAgain).pipe(
+        Effect.tap(() => Effect.sync(() => void (answered = Date.now()))),
+        Effect.retry({
+          while: (error) => !isExpired(error) && Date.now() - answered <= SILENT_MS,
+          schedule: Schedule.spaced(LOOK_MS),
+        }),
+      ),
+      signal,
+    );
 }
 
 /** `running` is said of a sandbox that Boat calls ready, before anything of ours has reached it. */
@@ -241,7 +240,7 @@ async function inspect(env: ProviderKeys, sandboxId: string, signal: AbortSignal
   try {
     return stateOf(await look(env, sandboxId, signal));
   } catch (error) {
-    if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
+    if (isExpired(error)) return 'deleted';
     throw error;
   }
 }
@@ -362,39 +361,42 @@ export async function untilReady(
   reachable?: (address: string) => void,
 ) {
   const next = watch(() => look(env, sandboxId, signal), signal);
+  let early = false;
 
-  for (let early = false; ; await setTimeout(LOOK_MS, undefined, { signal })) {
-    let box: Box;
+  const box = await runAbortable(
+    tryAsync(next).pipe(
+      Effect.catchIf(isExpired, () => Effect.succeed<Box | 'deleted'>('deleted')),
+      Effect.repeat({
+        until(seen) {
+          if (seen === 'deleted' || stateOf(seen) !== 'starting') return true;
+          if (!early && seen.sshEndpoint && seen.state !== 'provisioning') {
+            early = true;
+            reachable?.(seen.sshEndpoint);
+          }
 
-    try {
-      box = await next();
-    } catch (error) {
-      if (error instanceof WorkspaceError && error.reason === 'expired') return 'deleted';
-      throw error;
-    }
+          return false;
+        },
+        schedule: Schedule.spaced(LOOK_MS),
+      }),
+    ),
+    signal,
+  );
 
-    const state = stateOf(box);
+  if (box === 'deleted') return 'deleted';
+  const state = stateOf(box);
 
-    if (state === 'starting') {
-      if (early || !box.sshEndpoint || box.state === 'provisioning') continue;
-      early = true;
-      reachable?.(box.sshEndpoint);
-      continue;
-    }
+  if (state !== 'running') return state;
 
-    if (state !== 'running') return state;
-
-    // Boat puts the logins of whoever owns the account into a sandbox unless it is told not to. The agent must never get
-    // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason. It may hold a
-    // chat's work, so only a caller that knows better deletes it.
-    if (box.holdsCreatorLogins !== false) {
-      logEvent('Sandbox has logins', { sandbox: sandboxId, provider: 'boat' }, 'error');
-      await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, within(signal, CALL_MS), {});
-      throw new WorkspaceError('has_logins');
-    }
-
-    return state;
+  // Boat puts the logins of whoever owns the account into a sandbox unless it is told not to. The agent must never get
+  // one of those, so a sandbox that isn't certainly without them is not used, whatever the reason. It may hold a
+  // chat's work, so only a caller that knows better deletes it.
+  if (box.holdsCreatorLogins !== false) {
+    logEvent('Sandbox has logins', { sandbox: sandboxId, provider: 'boat' }, 'error');
+    await ask(env, 'POST', `${pathOf(sandboxId)}/stop`, within(signal, CALL_MS), {});
+    throw new WorkspaceError('has_logins');
   }
+
+  return state;
 }
 
 /**
@@ -488,7 +490,7 @@ function open(env: ProviderKeys, sandboxId: string, chat?: string): SandboxApi {
 export async function erase(env: BoatKey, sandboxId: string, signal: AbortSignal) {
   await ask(env, 'DELETE', pathOf(sandboxId), signal, undefined, { 'X-Ascii-Confirm-Delete': sandboxId }).catch(
     (error) => {
-      if (!(error instanceof WorkspaceError && error.reason === 'expired')) throw error;
+      if (!isExpired(error)) throw error;
     },
   );
 }
@@ -550,10 +552,11 @@ const copyNames = (installationId: string) => `cloud-swe-copy-${installationId}-
 const namesInUse = new Set<string>();
 const savePath = (name: string) => `/saved-snapshots/${name}`;
 
-/**
- * Saves a sandbox, awake or not, under a name that new ones can start from. Resolves when that is done. What was written
- * before the call is in it.
- */
+const pollAfter = <T>(delay: number, step: () => Promise<T>, until: (seen: T) => boolean, signal: AbortSignal) =>
+  runAbortable(Effect.sleep(delay).pipe(Effect.andThen(tryAsync(step)), Effect.repeat({ until })), signal);
+
+/** Saves a sandbox, awake or not, under a name that new ones can start from. Resolves when that is done. What was written
+ * before the call is in it. */
 export async function save(env: BoatKey, sandboxId: string, name: string, signal: AbortSignal) {
   await ask(env, 'POST', '/saved-snapshots', within(signal, CALL_MS), { sandboxId, name });
 
@@ -563,32 +566,32 @@ export async function save(env: BoatKey, sandboxId: string, name: string, signal
     return z.object({ snapshot: SavedAs }).parse(answer).snapshot;
   }, signal);
 
-  for (;;) {
-    await setTimeout(LOOK_MS, undefined, { signal });
-    const { status, sourceSandboxId } = await next();
+  // Until the save begins, the name may still stand for an earlier one.
+  const saved = await pollAfter(
+    LOOK_MS,
+    next,
+    ({ sourceSandboxId, status }) => sourceSandboxId === sandboxId && status !== 'saving',
+    signal,
+  );
 
-    // Until the save begins, the name may still stand for an earlier one.
-    if (sourceSandboxId !== sandboxId || status === 'saving') continue;
-    if (status === 'failed') throw new WorkspaceError('unavailable');
-
-    return;
-  }
+  if (saved.status === 'failed') throw new WorkspaceError('unavailable');
 }
 
 /** Deletes a save. Boat refuses that until the save is done, also of one that nobody waits for any more. */
-async function dropSave(env: BoatKey, name: string) {
+function dropSave(env: BoatKey, name: string) {
   const signal = AbortSignal.timeout(DROP_MS);
+  const removeSave = () =>
+    ask(env, 'DELETE', savePath(name), within(signal, CALL_MS), undefined, { 'X-Ascii-Confirm-Delete': name });
 
-  for (;;) {
-    try {
-      return await ask(env, 'DELETE', savePath(name), within(signal, CALL_MS), undefined, {
-        'X-Ascii-Confirm-Delete': name,
-      });
-    } catch (error) {
-      if (!(error instanceof BoatError) || error.code !== 'save_in_progress') throw error;
-      await setTimeout(LOOK_MS, undefined, { signal });
-    }
-  }
+  return runAbortable(
+    tryAsync(removeSave).pipe(
+      Effect.retry({
+        while: (error) => error instanceof BoatError && error.code === 'save_in_progress',
+        schedule: Schedule.spaced(LOOK_MS),
+      }),
+    ),
+    signal,
+  );
 }
 
 /**
@@ -602,26 +605,22 @@ const COPY_RETRY_MS = 3000;
  * Asks for a sandbox with the files of a save, and again when it may have been made without an answer: with the same key,
  * Boat gives the one that it made. Giving up doesn't end this, or nobody would know what to delete.
  */
-async function startFrom(env: ProviderKeys, name: string, wanted: object, heard: CopyRequest['heard']) {
+function startFrom(env: ProviderKeys, name: string, wanted: object, heard: CopyRequest['heard']) {
   const since = Date.now();
+  const isCleanRefusal = (error: unknown): error is WorkspaceError =>
+    error instanceof WorkspaceError && madeNothing(error);
 
-  for (;;) {
-    try {
-      const box = await make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS));
-      heard?.();
-
-      return box;
-    } catch (error) {
-      if (error instanceof WorkspaceError && madeNothing(error)) {
-        heard?.(error);
-        throw error;
-      }
-
-      // Boat may still be at work on it.
-      if (Date.now() - since > COPY_ANSWER_MS) throw new WorkspaceError('uncertain');
-      await setTimeout(COPY_RETRY_MS);
-    }
-  }
+  return tryAsync(() => make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS))).pipe(
+    Effect.tap(() => Effect.sync(() => heard?.())),
+    Effect.tapError((error) => Effect.sync(() => isCleanRefusal(error) && heard?.(error))),
+    // Boat may still be at work on it.
+    Effect.retry({
+      while: (error) => !isCleanRefusal(error) && Date.now() - since <= COPY_ANSWER_MS,
+      schedule: Schedule.spaced(COPY_RETRY_MS),
+    }),
+    Effect.mapError((error) => (isCleanRefusal(error) ? error : new WorkspaceError('uncertain'))),
+    Effect.runPromise,
+  );
 }
 
 /**
@@ -722,7 +721,7 @@ export const boat: Provider = {
       return (await make(env, '/sandboxes', once, wanted, signal)).id;
     } catch (error) {
       // It is the snapshot that is gone.
-      throw error instanceof WorkspaceError && error.reason === 'expired' ? new WorkspaceError('configuration') : error;
+      throw isExpired(error) ? new WorkspaceError('configuration') : error;
     }
   },
   async list(env, installationId, signal) {
@@ -767,10 +766,7 @@ export const boat: Provider = {
         // It is no reason to wait in line, nor for others to. A save that fails shows only now, and the sandbox then has
         // its last one.
         await aside(async () => {
-          do {
-            await setTimeout(1000, undefined, { signal });
-            box = await next();
-          } while (box.state === 'archiving');
+          box = await pollAfter(1000, next, ({ state: current }) => current !== 'archiving', signal);
         });
       }
     }

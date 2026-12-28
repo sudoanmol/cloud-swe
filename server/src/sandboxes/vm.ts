@@ -1,11 +1,11 @@
 // The client of our own sandbox server (sandbox-host/), which runs each sandbox in a VM of its own.
 
-import { setTimeout } from 'node:timers/promises';
-
 import { WorkspaceId } from '@cloud-swe/protocol';
+import { Effect } from 'effect';
 import { z } from 'zod';
 
 import { sandboxDiskKey } from '../db/vault.ts';
+import { runAbortable } from '../lib/concurrency.ts';
 import { WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method, query } from './guest.ts';
 import type { CopyRequest, HostHeaders, Provider, ProviderKeys, SandboxApi } from './provider.ts';
@@ -173,14 +173,21 @@ async function copy(env: ProviderKeys, { from, to, installationId, chat }: CopyR
 
   if (copied === 'deleted') throw new WorkspaceError('expired');
 
-  while (copied === 'starting') {
-    await setTimeout(500, undefined, { signal });
-
-    copied = await state(env, 'GET', to, signal).catch((error: unknown) => {
-      // It is being made, so no answer to this one means that there is none.
-      throw new WorkspaceError('unavailable', error instanceof WorkspaceError ? error.status : undefined);
-    });
-  }
+  if (copied === 'starting')
+    copied = await runAbortable(
+      Effect.sleep('500 millis').pipe(
+        Effect.andThen(
+          Effect.tryPromise({
+            try: () => state(env, 'GET', to, signal),
+            // It is being made, so no answer to this one means that there is none.
+            catch: (error) =>
+              new WorkspaceError('unavailable', error instanceof WorkspaceError ? error.status : undefined),
+          }),
+        ),
+        Effect.repeat({ while: (current) => current === 'starting' }),
+      ),
+      signal,
+    );
 
   if (copied !== 'running') throw new WorkspaceError('unavailable');
 

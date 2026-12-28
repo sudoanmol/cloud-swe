@@ -44,7 +44,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-27.
+  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts changes no step.
 *)
 EXTENDS Naturals
 

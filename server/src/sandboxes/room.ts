@@ -1,7 +1,6 @@
-import { setTimeout } from 'node:timers/promises';
-
 import type { WorkspaceWait } from '@cloud-swe/protocol';
 
+import { sleep } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { isOwnTrouble, isShortage, type Shortage, WorkspaceError } from './errors.ts';
@@ -370,7 +369,7 @@ export class RoomLine {
 
     try {
       for (;;) {
-        await setTimeout(retryMs, undefined, { signal });
+        await sleep(retryMs, signal);
         const needless = unneeded();
 
         if (needless !== undefined) {
