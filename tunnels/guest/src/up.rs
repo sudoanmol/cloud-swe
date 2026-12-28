@@ -203,7 +203,9 @@ fn serve_forever() {
 fn serve_once() -> io::Result<()> {
     let _ = fs::remove_file(HELPER);
     let mut helper = Command::new(EXEC);
-    helper.args(["serve", "--unix", HELPER]);
+    helper
+        .arg0("sandbox-exec")
+        .args(["serve", "--unix", HELPER]);
     fs::create_dir_all(AGENTS)?;
     let group = CString::new(format!("{AGENTS}/cgroup.procs"))?;
     // SAFETY: only system calls, on a path that outlives them.

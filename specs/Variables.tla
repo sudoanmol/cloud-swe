@@ -44,7 +44,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts changes no step. Moving tunnels into tunnels/ changes no step.
+  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
 *)
 EXTENDS Naturals
 
