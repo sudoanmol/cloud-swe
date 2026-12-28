@@ -17,14 +17,12 @@ import type {
   WorkspaceState,
 } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
-import { vm } from './vm.ts';
 
-const PROVIDERS = { boat, docker, vm } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker } satisfies Record<WorkspaceProvider, Provider>;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
-  ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
 ];
 

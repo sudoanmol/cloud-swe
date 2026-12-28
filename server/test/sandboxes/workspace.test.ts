@@ -120,6 +120,5 @@ test('the run deadline is three keep-alive intervals, and each provider says how
     sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: seconds, BOAT_IDLE_MINUTES: 15 }, provider);
   assert.deepEqual(ttls(1, 'docker'), { active: 3, idle: 600, spent: 3 });
   assert.deepEqual(ttls(300, 'docker'), { active: 900, idle: 600, spent: 60 });
-  assert.deepEqual(ttls(120, 'vm'), { active: 360, idle: 3600, spent: 60 });
   assert.deepEqual(ttls(120, 'boat'), { active: 900, idle: 900, spent: 60 });
 });

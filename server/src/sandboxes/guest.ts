@@ -1,5 +1,4 @@
-// The calls inside a sandbox that our helper (sandbox-host/guest) answers: at our own sandbox server, and through the
-// tunnels to sandboxes on other machines (sandbox-host/host/tunnels.go).
+// The calls inside a sandbox that sandbox-exec answers through the tunnels to cloud sandboxes (tunnels/host/tunnels.go).
 
 import { Buffer } from 'node:buffer';
 

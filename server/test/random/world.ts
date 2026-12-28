@@ -157,9 +157,9 @@ export class World {
     const env = readEnv({
       ...settings,
       DATA_DIR: folder,
-      WORKSPACE_BACKEND: 'vm',
-      SANDBOX_HOST_URL: HOST_URL,
-      SANDBOX_HOST_TOKEN: 'fake-token',
+      WORKSPACE_BACKEND: 'docker',
+      DOCKER_SANDBOX_URL: HOST_URL,
+      DOCKER_SANDBOX_TOKEN: 'fake-token',
       ARCHIVE_RETENTION_DAYS: String(RETENTION_DAYS),
       ...(this.#hasKey && { [this.#lab.setting]: this.#lab.key }),
     });
@@ -238,7 +238,7 @@ export class World {
     const { hostname, href, pathname, searchParams } = new URL(request.url);
     const outside = async () => {
       if (href.startsWith(HOST_URL)) {
-        this.note(`→ ${request.method} ${pathname.replace('/v1/sandboxes/', '')} ${searchParams.get('path') ?? ''}`);
+        this.note(`→ ${request.method} ${pathname.replace('/workspaces/', '')} ${searchParams.get('path') ?? ''}`);
 
         return this.boxes.handle(request);
       }

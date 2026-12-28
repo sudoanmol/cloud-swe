@@ -33,18 +33,6 @@ Two files on the server, owned by root with mode 600. systemd reads them; the se
 
 `MASTER_KEY` and `RESTIC_PASSWORD` are in no backup, so keep a copy of both in a password manager. After a change, restart: `ssh my-server sudo systemctl restart cloud-swe`. The GitHub App needs `<APP_URL>/v1/auth/callback/github` on its list of callback URLs.
 
-## Sandboxes on a server of your own
-
-[`sandbox-host/deploy/README.md`](../sandbox-host/deploy/README.md) sets one up. This server may not reach the tailnet, so allow that one address, as root, and restart:
-
-```sh
-mkdir -p /etc/systemd/system/cloud-swe.service.d
-printf '[Service]\nIPAddressAllow=%s\n' <its Tailscale IP> >/etc/systemd/system/cloud-swe.service.d/sandboxes.conf
-systemctl daemon-reload && systemctl restart cloud-swe
-```
-
-`WORKSPACE_BACKEND` in the settings says where new sandboxes go. Chats keep the sandbox they have, so it can be changed back and forth.
-
 ## Sandboxes at Boat
 
 Put a key from [boat.dev](https://boat.dev) into the settings as `BOAT_API_KEY`, and deploy. The key needs to create, read, change, stop, resume and delete sandboxes, run commands in them, set up SSH, change network rules, and read and save snapshots; leave billing and new keys out. It must be allowed to delete every sandbox of the account (`sandbox.delete`), not only those it made (`sandbox.delete-own`): a key lives for a year at most, also a rotated one, and the next one must be able to delete what this one made. On a new account, only the $500 plan can close a sandbox to everybody but this server, and the server asks for that every time. `boat billing extra-starts fail` makes sure that a start past the plan's limit fails instead of being paid from the wallet.

@@ -34,117 +34,39 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: bun scripts/verify-drift.mjs HEAD^
 
-  # The TLA+ models in specs/. The largest takes longer than all the others together, so it has a runner to itself.
+  # The TLA+ models in specs/.
   models:
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    strategy:
-      # Each says something the other doesn't.
-      fail-fast: false
-      matrix:
-        which: [SandboxHost.cfg, --except SandboxHost.cfg]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run verify ${{ matrix.which }}
+      - run: bun run verify
 
-  # The sandbox server's two programs. Each script runs its tests in a container of its own.
-  sandbox-host:
+  # The cloud-tunnels daemon and guest redirector. Each script runs its tests in a container of its own.
+  tunnels:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sandbox-host/host/test.sh
-      - run: sandbox-host/guest/test.sh
-      - run: sandbox-host/deploy/test.sh
+      - run: tunnels/host/test.sh
+      - run: tunnels/guest/test.sh
 
-  # Which connections a sandbox on somebody else's machine sends into its tunnel. That takes systemd, control groups and a
-  # firewall, so it is tried on the runner itself.
-  sandbox-up:
+  # Which connections a cloud sandbox sends into its tunnel. That takes systemd, control groups and a firewall, so it is
+  # tried on the runner itself.
+  tunnels-up:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo sandbox-host/test/up.sh "$(sandbox-host/guest/build.sh)"
+      - run: |
+          bash deploy/sandbox-exec.sh amd64 "$RUNNER_TEMP/sandbox-exec"
+          sudo tunnels/test/up.sh "$(tunnels/guest/build.sh)" "$RUNNER_TEMP/sandbox-exec"
       # The other end of the tunnel, as systemd runs it on the server.
-      - run: CGO_ENABLED=0 go build -C sandbox-host/host -o "$RUNNER_TEMP/cswe-host" . && sudo deploy/test.sh "$RUNNER_TEMP/cswe-host"
-
-  # One small sandbox on a sandbox server installed right here. GitHub's runners can run VMs, but don't promise it.
-  sandbox-vm:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - id: can
-        run: |
-          # Of server/, its client for the sandbox server, and the test and helpers that only this job runs.
-          if git diff --quiet HEAD^ -- sandbox-host server/src/sandboxes/vm.ts \
-            server/test/live/vm-server-live.test.ts server/test/support/vm-live.ts .github/workflows/ci.yml .github/sandbox-image.sh; then
-            echo 'Nothing that this job tests changed.'
-          elif [[ ! -e /dev/kvm ]]; then
-            echo '::warning title=No VM was tested::This runner has no /dev/kvm. Run sandbox-host/test/torture.py on a test server.'
-          else
-            echo run=yes >>"$GITHUB_OUTPUT"
-            # The name to keep the VM image under: the contents, names and modes of all that goes into it. The week is in
-            # there because it also takes packages from the internet, so a broken one shows up within a week.
-            files=$(git ls-tree -r HEAD -- sandbox-host/image sandbox-host/guest sandbox-host/deploy/{deploy,format,install}.sh \
-              .github/sandbox-image.sh .github/workflows/ci.yml)
-            echo "image=sandbox-image-$(date -u +%G-%V)-$(sha256sum <<<"$files" | head -c 64)" >>"$GITHUB_OUTPUT"
-          fi
-      # Only an exact match counts. What a pull request saves, only its own later runs read; what main saves, every pull
-      # request reads.
-      - if: steps.can.outputs.run
-        id: image
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/cswe-image.tar.zst
-          key: ${{ steps.can.outputs.image }}
-      - if: steps.can.outputs.run
-        name: Install a sandbox server
-        run: |
-          # Docker drops what it doesn't forward itself.
-          sudo systemctl stop docker.socket docker
-          sudo iptables -P FORWARD ACCEPT
-          truncate -s 60G "$RUNNER_TEMP/disk"
-          disk=$(sudo losetup --find --show "$RUNNER_TEMP/disk")
-          if [[ '${{ steps.image.outputs.cache-hit }}' == true ]]; then .github/sandbox-image.sh restore "$disk" "$RUNNER_TEMP/cswe-image.tar.zst"; fi
-          sudo install -d -m 700 /etc/cswe
-          printf '%s\n' 'OPTIONS="-memory-mb 2048 -count-mb 2048 -cpus 2 -any-kernel"' 'LOOP_DISK=yes' | sudo tee /etc/cswe/host.env
-          # The installer goes to another machine over SSH. Here that machine is this one.
-          mkdir "$RUNNER_TEMP/bin"
-          printf '#!/bin/sh\n[ "$1" = -n ] && shift\nshift\nexec bash -c "$*"\n' >"$RUNNER_TEMP/bin/ssh"
-          chmod +x "$RUNNER_TEMP/bin/ssh"
-          openssl rand -hex 32 | PATH="$RUNNER_TEMP/bin:$PATH" sandbox-host/deploy/deploy.sh here "$disk"
-      - if: steps.can.outputs.run
-        run: sudo python3 sandbox-host/test/torture.py smoke
-      - if: steps.can.outputs.run
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - if: steps.can.outputs.run
-        name: Run chats on it
-        working-directory: server
-        env:
-          WORKSPACE_BACKEND: vm
-          SANDBOX_HOST_URL: http://127.0.0.1:7070
-        run: |
-          bun install --frozen-lockfile
-          SANDBOX_HOST_TOKEN=$(sudo cat /etc/cswe/token) bun test --timeout 120000 ./test/live/vm-server-live.test.ts
-      # Only an image that passed everything above is kept.
-      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
-        run: .github/sandbox-image.sh pack "$RUNNER_TEMP/cswe-image.tar.zst"
-      - if: steps.can.outputs.run && steps.image.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/cswe-image.tar.zst
-          key: ${{ steps.can.outputs.image }}
-      - if: failure() && steps.can.outputs.run
-        run: sudo journalctl -u cswe-host -n 100 --no-pager
+      - run: CGO_ENABLED=0 go build -C tunnels/host -o "$RUNNER_TEMP/cloud-swe-tunnels" . && sudo deploy/test.sh "$RUNNER_TEMP/cloud-swe-tunnels"
 
   leaks:
     runs-on: ubuntu-latest

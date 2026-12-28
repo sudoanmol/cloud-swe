@@ -53,8 +53,6 @@ const PLATFORM_KEYS = [
   'GITHUB_APP_CLIENT_SECRET',
   'GITHUB_APP_PRIVATE_KEY',
   'MASTER_KEY',
-  'SANDBOX_HOST_DISK_KEY',
-  'SANDBOX_HOST_TOKEN',
 ] as const satisfies ReadonlyArray<keyof Env>;
 
 type CredentialEnv = Pick<

@@ -134,7 +134,7 @@ export class Workspaces {
         outage: () => void this.keepAwake(provider),
       });
 
-    this.rooms = { boat: room('boat'), docker: room('docker'), vm: room('vm') };
+    this.rooms = { boat: room('boat'), docker: room('docker') };
 
     this.provisioner = new Provisioner(
       db,

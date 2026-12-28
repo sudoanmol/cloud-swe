@@ -6,8 +6,8 @@ import { z } from 'zod';
 
 import { BOAT_RECORDS } from '../../src/sandboxes/boat.ts';
 import type { Intercept } from './lifecycle-rig.ts';
+import { inside } from './sandbox-double.ts';
 import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
-import { inside } from './vm-double.ts';
 
 type Box = {
   id: string;
@@ -45,7 +45,7 @@ const Opened = z.looseObject({ address: z.string(), hostKey: z.string(), headers
 const HeadersOnly = z.object({ headers: Headers });
 
 /**
- * A double of Boat's API and of the service that holds the tunnels (sandbox-host/host/tunnels.go), for the calls this
+ * A double of Boat's API and of the service that holds the tunnels (tunnels/host/tunnels.go), for the calls this
  * server makes to them. What runs in one of its sandboxes runs in the Docker double.
  */
 export function boatDouble() {

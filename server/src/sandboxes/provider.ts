@@ -20,10 +20,7 @@ export const MAX_TRANSFER_BYTES = 67_108_864;
 
 export const FileContent = z.strictObject({ content: z.string().max(400_000) });
 
-export type ProviderKeys = Pick<
-  Env,
-  'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN' | 'SANDBOX_HOST_URL' | 'SANDBOX_HOST_TOKEN' | 'SANDBOX_HOST_DISK_KEY'
-> &
+export type ProviderKeys = Pick<Env, 'DOCKER_SANDBOX_URL' | 'DOCKER_SANDBOX_TOKEN'> &
   Partial<Pick<Env, 'MASTER_KEY' | 'BOAT_API_KEY' | 'BOAT_SNAPSHOT' | 'BOAT_IDLE_MINUTES' | 'TUNNELS_SOCKET'>>;
 export type WorkspaceState = Session['workspace']['state'];
 

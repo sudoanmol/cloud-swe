@@ -13,17 +13,14 @@ import { boatDouble } from '../support/boat-double.ts';
 import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { call, printed, refusal, waitFor } from '../support/rig.ts';
+import { sandboxDouble } from '../support/sandbox-double.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
-import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', BOAT_REST_MS: '200' };
 
 const NO_KEYS = {
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
-  SANDBOX_HOST_URL: undefined,
-  SANDBOX_HOST_TOKEN: undefined,
-  SANDBOX_HOST_DISK_KEY: undefined,
 };
 
 /** A server whose new chats get their sandbox from Boat. */
@@ -937,11 +934,11 @@ test('a wake that Boat already works on is waited for', async () => {
   assert.equal(double.starts.filter(({ call: how }) => how === 'resume').length, 1);
 });
 
-test('a chat that waits for Boat holds up none on our own server', async () => {
-  const vm = vmDouble();
-  await using server = await atBoat({ ...vm.settings, WORKSPACE_BACKEND: 'vm' });
+test('a chat that waits for Boat holds up none on another provider', async () => {
+  const other = sandboxDouble();
+  await using server = await atBoat({ ...other.settings, WORKSPACE_BACKEND: 'docker' });
   const { rig, double } = server;
-  rig.setIntercept(async (request) => (await vm.intercept(request)) ?? double.intercept(request));
+  rig.setIntercept(async (request) => (await other.intercept(request)) ?? double.intercept(request));
   const own = await rig.create();
   await rig.restart(undefined, { WORKSPACE_BACKEND: 'boat' });
 
@@ -949,11 +946,11 @@ test('a chat that waits for Boat holds up none on our own server', async () => {
   const waiting = await rig.begin();
   await rig.accepted(await rig.send(waiting.id, 'go', undefined, rig.bash('true')));
   await waits(rig, waiting.id);
-  vm.sleep(own.workspace.id);
+  other.sleep(own.workspace.id);
   await rig.run(own.id, 'go', rig.bash('echo here'));
   assert.match(rig.lastOutput(), /here/);
   assert.equal((await rig.session(waiting.id)).workspace.state, 'waiting');
-  await vm[Symbol.asyncDispose]();
+  await other[Symbol.asyncDispose]();
 });
 
 test('keeping a chat awake takes a place in line, for as long as its run needs it', async () => {

@@ -109,7 +109,7 @@ test('sessions are created once each, and survive a restart', async (t) => {
 });
 
 test('a provider with no key fails closed', async () => {
-  await using rig = await lifecycleRig({ WORKSPACE_BACKEND: 'vm' });
+  await using rig = await lifecycleRig({ WORKSPACE_BACKEND: 'boat' });
 
   assert.deepEqual(await refusal(await rig.createResponse()), { status: 503, code: 'sandbox_not_configured' });
   assert.deepEqual((await rig.list()).sessions, []);

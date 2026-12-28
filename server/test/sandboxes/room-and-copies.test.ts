@@ -4,19 +4,24 @@ import test from 'node:test';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { putEnvironment, setNetworkSecret, setVariable } from '../../src/environments/environments.ts';
+import { sandboxTtls } from '../../src/sandboxes/settings.ts';
 import { holdProvisioning, readWorkspace } from '../../src/sandboxes/store.ts';
+import { boatDouble } from '../support/boat-double.ts';
 import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { isSubagents, newReport, toolResults } from '../support/provider-request.ts';
 import { call, model, refusal, runEnded, waitFor } from '../support/rig.ts';
+import { sandboxDouble } from '../support/sandbox-double.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
-import { vmDouble } from '../support/vm-double.ts';
 
 const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50' };
 
-/** A server whose new chats get their sandbox from our own server. */
+const isCopyCreate = ({ method, path }: SandboxRequest, parentId: string) =>
+  method === 'PUT' && /^\/workspaces\/[^/]+$/.test(path) && !path.endsWith(`/${parentId}`);
+
+/** A server whose new chats get their sandbox from a controllable double. */
 async function ownServer(settings: Record<string, string> = {}) {
-  const vm = vmDouble();
+  const vm = sandboxDouble();
   const rig = await lifecycleRig({ ...vm.settings, ...FAST, ...settings });
   rig.setIntercept(vm.intercept);
 
@@ -188,15 +193,15 @@ test('without room for long enough the agent is told, and an app read is refused
 });
 
 test('a chat keeps the sandbox provider it was made on when new ones go elsewhere', async () => {
-  await using vm = vmDouble();
+  await using boat = boatDouble();
   await using rig = await lifecycleRig();
-  rig.setIntercept(vm.intercept);
+  rig.setIntercept(boat.intercept);
   const old = await rig.create();
   await rig.run(old.id, 'write', rig.bash('echo kept > file'));
 
-  await rig.restart(undefined, vm.settings);
+  await rig.restart(undefined, boat.settings);
   const young = await rig.create();
-  assert.ok(vm.boxes.has(young.workspace.id));
+  assert.ok(boat.of(young.workspace.id));
   // It sleeps and wakes where it is, with its files.
   await rig.sandbox(old.workspace.id, '/stop', '{}');
   await rig.run(old.id, 'read', rig.bash('cat file'));
@@ -210,7 +215,7 @@ test('a chat keeps the sandbox provider it was made on when new ones go elsewher
   await rig.expire(old.workspace.id);
   await rig.expire(young.workspace.id);
   assert.equal(await rig.boxState(old.workspace.id), 'deleted');
-  assert.equal(vm.boxes.has(young.workspace.id), false);
+  assert.equal(boat.of(young.workspace.id), undefined);
   const states = [old, young].map(({ workspace }) => readWorkspace(rig.services().db, workspace.id)?.state);
   assert.deepEqual(states, ['deleted', 'deleted']);
 });
@@ -654,18 +659,19 @@ test('a server that dies while commits are on their way brings them, and the rep
 });
 
 test("a subagent's sandbox sleeps once its work was taken, never while it works, and wakes in the middle of it", async () => {
-  await using server = await ownServer();
+  await using server = await ownServer({ KEEPALIVE_INTERVAL_SECONDS: '1' });
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
+  const { spent } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1, BOAT_IDLE_MINUTES: 15 }, 'docker');
   const renewed: string[] = [];
 
   rig.setIntercept((request) => {
-    if (request.path.endsWith('/renew') && !request.path.includes(sandbox)) renewed.push(request.body);
+    if (request.path.endsWith('/ttl') && !request.path.includes(sandbox)) renewed.push(request.body);
 
     return vm.intercept(request);
   });
   await rig.run(id, 'Go', delegate('Fix it'));
-  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  await waitFor(() => renewed.at(-1)?.includes(`"ttlSeconds":${spent}`), Boolean);
   const child = await titled(rig, 'Fix it');
   const isRunning = () => vm.boxes.get(child.workspace.id)?.state === 'running';
   await waitFor(() => !isRunning(), Boolean);
@@ -685,9 +691,9 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   assert.equal(rig.lastOutput(), 'awake\n');
 
   // Whoever reads its files probably reads on.
-  await waitFor(() => renewed.at(-1)?.includes('"idleSeconds":60'), Boolean);
+  await waitFor(() => renewed.at(-1)?.includes(`"ttlSeconds":${spent}`), Boolean);
   await rig.services().workspaces.whileActive(child.id, child.workspace.id, async () => undefined);
-  assert.match(renewed.at(-1) ?? '', /"idleSeconds":\d{3,}/);
+  assert.match(renewed.at(-1) ?? '', /"ttlSeconds":\d{3,}/);
 });
 
 test('a clone that waits for its sandbox lists no repository yet, so a stop of the server leaves none', async () => {
@@ -745,20 +751,18 @@ const NONE = {
   ],
   'the copy is refused': [
     /because no sandbox of its own could be started: a copy of yours could not be made\./,
-    ({ rig, vm }) =>
+    ({ rig, vm, sandbox }) =>
       rig.setIntercept((request) =>
-        request.path.endsWith('/copies')
-          ? Response.json({ error: 'disk_full' }, { status: 507 })
-          : vm.intercept(request),
+        isCopyCreate(request, sandbox) ? Response.json({ error: 'disk_full' }, { status: 507 }) : vm.intercept(request),
       ),
   ],
   'the answer is lost and the copy is deleted': [
     /because no sandbox of its own could be started: a copy of yours could not be made\./,
-    ({ rig, vm }) =>
+    ({ rig, vm, sandbox }) =>
       rig.setIntercept(async (request) => {
         const answer = await vm.intercept(request);
 
-        return request.path.endsWith('/copies') ? new Response('from a proxy', { status: 504 }) : answer;
+        return isCopyCreate(request, sandbox) ? new Response('from a proxy', { status: 504 }) : answer;
       }),
   ],
   'the copy cannot be set up': [
@@ -809,7 +813,7 @@ test('when nobody knows whether a copy was made, nothing is started, and the age
     if (request.method === 'DELETE') return new Response('from a proxy', { status: 502 });
     const answer = await vm.intercept(request);
 
-    return request.path.endsWith('/copies') ? new Response('from a proxy', { status: 504 }) : answer;
+    return isCopyCreate(request, sandbox) ? new Response('from a proxy', { status: 504 }) : answer;
   });
   await rig.run(id, 'Go', delegate('Lost'));
   assert.equal(rig.lastResult()?.isError, true);
@@ -906,7 +910,7 @@ test('at most 4 subagents work in worktrees, also when they were to have sandbox
 });
 
 for (const [when, isIt] of [
-  ['made', ({ path }: SandboxRequest) => path.endsWith('/copies')],
+  ['made', (request: SandboxRequest, sandbox: string) => isCopyCreate(request, sandbox)],
   ['set up', ({ body }: SandboxRequest) => body.includes('--no-track -B')],
 ] as const) {
   test(`stopping a chat while a copy is ${when} for it leaves no chat and no sandbox`, async () => {
@@ -919,7 +923,7 @@ for (const [when, isIt] of [
     rig.setIntercept(async (request) => {
       const answer = await vm.intercept(request);
 
-      if (isIt(request)) {
+      if (isIt(request, sandbox)) {
         done.resolve();
         await heard.promise;
       }
@@ -1024,7 +1028,7 @@ for (const { state, days } of [
     await rig.run(id, 'go', rig.bash('echo $STAGE'));
     // As it stands before the set-up is done.
     const { db } = rig.services();
-    holdProvisioning(db, workspace.id, 'vm');
+    holdProvisioning(db, workspace.id, 'docker');
     db.sql.query('UPDATE provisioning SET since = since - ?').run(days * 24 * 3_600_000);
     await rig.restart(async () => {
       rig.setIntercept(vm.intercept);

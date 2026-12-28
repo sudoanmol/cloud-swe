@@ -1,3 +1,0 @@
-# Rust's own linker, so a Mac needs no Linux toolchain.
-[target.'cfg(target_env = "musl")']
-linker = "rust-lld"

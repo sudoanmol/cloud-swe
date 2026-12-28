@@ -69,11 +69,10 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 
 | Flag                                  | Real                                                                    | Cost        |
 | ------------------------------------- | ----------------------------------------------------------------------- | ----------- |
-| `--vm`                                | Sandboxes on a sandbox server, which must be a test one                 | Free        |
 | `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up                        | Free        |
 | `--anthropic`, `--google`, `--openai` | That provider's models                                                  | Cents       |
 | `--opencode`                          | OpenAI's models through OpenCode, in the test of the prompt cache alone | Cents       |
-| `--vm --github --anthropic`           | Also a real model in a real sandbox, secrets included                   | About $0.05 |
+| `--github --anthropic`                | Also a real model in a sandbox with real GitHub, secrets included       | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
@@ -95,7 +94,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 ## Models
 
-`specs/` holds eight TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once), `Sandboxes` (a chat has one sandbox, set up before it is used, and none is left over), `Variables` (a command gets its variables, and a deleted key is gone) and `SandboxHost` (our own sandbox server loses no work and starts nothing twice). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
+`specs/` holds seven TLA+ models, where the wrong order of steps does real harm: `Room` (a chat that waits for room gets one sandbox or an end), `Commands` (a command runs at most once), `Inputs` (no message or answer is lost), `Delegation` (what chats send each other arrives once), `Wakes` (a command that goes on after its call wakes the agent once), `Sandboxes` (a chat has one sandbox, set up before it is used, and none is left over), and `Variables` (a command gets its variables, and a deleted key is gone). `bun run verify` tries every order. The `formal-verification` skill teaches how to read and write one.
 
 - **Changed a file a model lists?** Re-read the model. If a step, its order or a guard changed, change the model too. If not, update its "Last confirmed" line and say why. `bun scripts/verify-drift.mjs main` reminds you; it can't tell whether you did the reading.
 - **`Model.cfg` must pass.** Each `Model.Switch.cfg` brings back one bug or assumption and must fail, which shows the check works. A new fix gets its own, and a test that replays the steps against the real code.
@@ -120,9 +119,9 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 - Its API refuses a delete without the sandbox's ID in the header `X-Ascii-Confirm-Delete`.
 - For two minutes after a create that came to nothing, its key counts as in use.
 - It sees our server at an IPv6 address when there is one, but its sandboxes are reached over IPv4: ask for the own address over IPv4 (`askAddress`).
-- A login may hang on a machine that is just starting. The next try works, so give up early (`connect` in `sandbox-host/host/tunnel.go`).
+- A login may hang on a machine that is just starting. The next try works, so give up early (`connect` in `tunnels/host/tunnel.go`).
 - `/opt`, `/var/lib` and the home folder survive a sleep. `/tmp`, `/var/tmp`, `/var/cache`, `~/.cache` and `/run` don't.
-- A change to `sandbox-host/image/boat.sh` or `cswe-exec` reaches new sandboxes with the next deploy, which saves the snapshot again. A sandbox made before keeps the old one.
+- A change to `tunnels/image/boat.sh`, `tunnels/guest`, or `deploy/sandbox-exec.sh` reaches new sandboxes with the next deploy, which saves the snapshot again. A sandbox made before keeps the old one.
 - Letting in one address alone (`boat-only`) needs Boat's $500 plan on a new account.
 
 **Docker double**

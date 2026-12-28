@@ -43,9 +43,6 @@ const {
 const env = {
   DOCKER_SANDBOX_URL: undefined,
   DOCKER_SANDBOX_TOKEN: undefined,
-  SANDBOX_HOST_URL: undefined,
-  SANDBOX_HOST_TOKEN: undefined,
-  SANDBOX_HOST_DISK_KEY: undefined,
   BOAT_API_KEY,
   BOAT_SNAPSHOT,
   BOAT_IDLE_MINUTES: 15,

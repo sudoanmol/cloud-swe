@@ -4,15 +4,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 import type { Intercept, SandboxRequest } from './lifecycle-rig.ts';
-import { sandboxFetch, sandboxRun } from './sandbox-reader.ts';
+import { sandboxFetch } from './sandbox-reader.ts';
 
-const URL_OF_IT = 'https://sandbox-server.test:7070';
+const URL_OF_IT = 'https://sandbox-double.test:7070';
 
 type Box = { state: 'starting' | 'running' | 'stopped'; installationId: string; headers: string };
 
 const Json = z.record(z.string(), z.unknown());
 
-/** What the double's `heard` command answer looks like at the sandbox server: a first line, and the end when it ends. */
+/** What the double's `heard` command answer looks like at the tunnels daemon: a first line, and the end when it ends. */
 function startedThen(ended: Response): Response {
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -25,7 +25,7 @@ function startedThen(ended: Response): Response {
   return new Response(body);
 }
 
-/** A call inside a sandbox, done by the Docker double's workspace of the same ID. */
+/** A call inside a sandbox, done by the Docker double's workspace of the same ID (for boatDouble). */
 export async function inside(
   id: string,
   route: string,
@@ -66,10 +66,10 @@ export async function inside(
 }
 
 /**
- * A double of our own sandbox server (sandbox-host/) for the calls the app server makes about a sandbox: what runs in one
- * runs in the Docker double. `room` is how many may be awake, which the real one decides by its memory.
+ * A controllable double over the Docker sandbox provider for testing room queueing, sleep/wake races, subagent copies,
+ * and network-secret sync. `room` caps how many sandboxes may be awake at once.
  */
-export function vmDouble() {
+export function sandboxDouble() {
   const boxes = new Map<string, Box>();
   const falling = new Set<string>();
   const deleted = new Set<string>();
@@ -77,12 +77,12 @@ export function vmDouble() {
   const awake = () => [...boxes.values()].filter(({ state }) => state !== 'stopped').length;
 
   const double = {
-    settings: { WORKSPACE_BACKEND: 'vm', SANDBOX_HOST_URL: URL_OF_IT, SANDBOX_HOST_TOKEN: 'test' },
+    settings: { WORKSPACE_BACKEND: 'docker', DOCKER_SANDBOX_URL: URL_OF_IT, DOCKER_SANDBOX_TOKEN: 'test' },
     boxes,
     room: Infinity,
     /** The one kind of call that fails, such as `headers`. */
     failing: '',
-    /** Whether the server is restarting: nobody answers but what is in front of it. */
+    /** Whether the provider is temporarily unreachable: nobody answers but a proxy in front of it. */
     away: false,
     /** Whether an ask to wake a sandbox gets no answer at all. */
     stuck: false,
@@ -102,7 +102,7 @@ export function vmDouble() {
     fleeting: 0,
     /** The asks for room, by sandbox, in the order they came. */
     asked: [] as string[],
-    /** Puts a sandbox to sleep, as the server does by itself. */
+    /** Puts a sandbox to sleep, as the provider does by itself. */
     sleep(id: string) {
       const box = boxes.get(id);
 
@@ -114,11 +114,11 @@ export function vmDouble() {
     intercept: (async (request): Promise<Response | undefined> => {
       if (request.host !== new URL(URL_OF_IT).hostname) return undefined;
       if (double.away) return new Response('from a proxy', { status: 502 });
-      const { method, path, body } = request;
-      const [, , , id = '', route = ''] = path.split('/');
+      const { method, path, body, search } = request;
+      const [, , id = '', route = ''] = path.split('/');
 
       if (!id) {
-        const wanted = new URLSearchParams(request.search).get('installationId');
+        const wanted = new URLSearchParams(search).get('installationId');
 
         if (!wanted) return refuse(400, 'invalid');
 
@@ -164,7 +164,7 @@ export function vmDouble() {
         deleted.add(id);
         await sandboxFetch(id, '', { method: 'DELETE' });
 
-        return Response.json({});
+        return Response.json({ state: 'stopped' });
       }
 
       if (route && route === double.failing) return refuse(500, 'failed');
@@ -195,7 +195,7 @@ export function vmDouble() {
       if (box.state !== 'running' || falling.has(id)) return refuse(409, 'not_running');
       if (route === 'commands') double.commands.push(body);
 
-      if (route === 'pause') {
+      if (route === 'stop') {
         falling.add(id);
         await delay(double.sleepMs);
         falling.delete(id);
@@ -204,24 +204,9 @@ export function vmDouble() {
         return state();
       }
 
-      if (route === 'copies') {
-        const copy = Json.parse(JSON.parse(body));
-        const to = String(copy.id);
-        const made = boxes.get(to);
+      if (route === 'ttl') return state();
 
-        if (made) return Response.json({ state: made.state });
-        if (deleted.has(to)) return refuse(410, 'deleted');
-        double.asked.push(to);
-
-        if (awake() >= double.room) return refuse(503, 'no_memory');
-        await sandboxFetch(to, '', { method: 'PUT', body: '{}' });
-        boxes.set(to, { state: 'running', installationId: String(copy.installationId), headers: '' });
-        const { code, output } = await sandboxRun(to, `cp -a ../${id}/. .`);
-
-        return code === 0 ? Response.json({ state: 'running' }) : refuse(500, output);
-      }
-
-      return route === 'renew' ? state() : inside(id, route, request);
+      return sandboxFetch(id, `/${route}${search}`, { method, body: method === 'GET' ? undefined : body });
     }) satisfies Intercept,
     async [Symbol.asyncDispose]() {
       await Promise.all([...boxes.keys()].map((id) => sandboxFetch(id, '', { method: 'DELETE' })));

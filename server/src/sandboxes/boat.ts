@@ -1,5 +1,5 @@
 // The client of Boat (boat.dev), which runs each sandbox in a VM of its own, and of the tunnels to them
-// (sandbox-host/host/tunnels.go). Boat's API makes, wakes and stops a sandbox. All that happens inside one goes through
+// (tunnels/host/tunnels.go). Boat's API makes, wakes and stops a sandbox. All that happens inside one goes through
 // its tunnel, and so do the requests that get a secret header.
 
 import type { IncomingMessage } from 'node:http';
