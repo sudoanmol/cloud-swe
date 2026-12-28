@@ -6,6 +6,7 @@ import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { isRefusal, WorkspaceError } from './errors.ts';
+import { errorName } from './guest.ts';
 import {
   checkFileSize,
   FileContent,
@@ -25,7 +26,7 @@ export const DockerWorkspaceInfo = z.strictObject({ state: z.enum(['running', 's
 export const DockerExecResult = z.strictObject({ exitCode: z.int(), stdout: z.string().max(4_194_304) });
 
 // The double keeps which installation created a workspace; one made without it carries none.
-export const DockerCreate = z.strictObject({ installationId: z.string().optional() });
+export const DockerCreate = z.strictObject({ installationId: z.string().optional(), chat: z.string().optional() });
 
 export const DockerListed = z.array(
   z.strictObject({ sandboxId: WorkspaceId, installationId: z.string(), startedAt: z.number() }),
@@ -35,7 +36,7 @@ type Method = 'GET' | 'PUT' | 'POST' | 'DELETE';
 
 type Body =
   | { ttlSeconds: number }
-  | { installationId: string }
+  | { installationId: string; chat?: string }
   | { path: string; content?: string; base64?: true }
   | { command: string; timeoutMs?: number; heard?: true }
   | { headers: HostHeaders };
@@ -63,7 +64,12 @@ async function workspaceState(
   if (!WorkspaceId.safeParse(sandboxId).success) throw new WorkspaceError('invalid_response');
   const response = await send(env, method, `/workspaces/${sandboxId}${route}`, signal, body);
 
-  if (response.status === 404) return 'deleted' as const;
+  if (response.status === 404 || response.status === 410) {
+    if (method === 'PUT' && response.status === 410) throw new WorkspaceError('expired');
+
+    return 'deleted' as const;
+  }
+  if (response.status === 503 && (await errorName(response)) === 'no_memory') throw new WorkspaceError('no_memory');
 
   if (!response.ok) throw new WorkspaceError(isRefusal(response.status) ? 'refused' : 'unavailable');
 
@@ -131,11 +137,31 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
 }
 
 export const docker: Provider = {
-  // The double's create is idempotent itself, so there is nothing to recover.
-  recover: async () => null,
+  policy: {
+    recordsDir: '/tmp',
+    timeouts: { copy: '2 minutes', resume: '30 seconds' },
+    keepDays: 7,
+    idleSeconds: () => 600,
+    activeFloorIdle: false,
+    copyDropsEphemeral: false,
+    room: (env) => ({
+      waitMs: env.ROOM_WAIT_MS,
+      silentMs: env.ROOM_SILENT_MS,
+      pauses: false,
+      restMs: 0,
+    }),
+  },
+  async recover(env, { workspaceId }, signal) {
+    try {
+      return (await workspaceState(env, 'GET', workspaceId, signal)) === 'deleted' ? null : workspaceId;
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.reason === 'expired') return null;
+      throw error;
+    }
+  },
   // It names each workspace directory by its app workspace ID.
-  async create(env, { workspaceId }, { installationId }, signal) {
-    await workspaceState(env, 'PUT', workspaceId, signal, '', { installationId });
+  async create(env, { workspaceId, sessionId }, { installationId }, signal) {
+    await workspaceState(env, 'PUT', workspaceId, signal, '', { installationId, chat: sessionId });
 
     return workspaceId;
   },
@@ -155,8 +181,9 @@ export const docker: Provider = {
   },
   delete: remove,
   open,
-  async copy(env, { from, to, installationId }, signal) {
-    await workspaceState(env, 'PUT', to, signal, '', { installationId });
+  async copy(env, { from, to, chat, installationId }, signal) {
+    if ((await workspaceState(env, 'GET', to, signal)) !== 'deleted') return to;
+    await workspaceState(env, 'PUT', to, signal, '', { installationId, chat });
     const { exitCode } = await open(env, to).exec(`cp -a ../${from}/. .`, 60_000);
 
     if (exitCode !== 0) throw new WorkspaceError('unavailable');

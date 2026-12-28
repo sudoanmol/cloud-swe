@@ -10,7 +10,7 @@ const Model = z.object({ provider: ModelProvider, id: z.string() });
 // A creation's model with the effort it asked for, or (as granted) the effort the session starts with.
 const RequestedModel = Model.extend({ effort: ThinkingEffort.optional() });
 const GrantedModel = Model.extend({ effort: ThinkingEffort });
-export const WorkspaceProvider = z.enum(['docker', 'vm', 'boat']);
+export const WorkspaceProvider = z.enum(['docker', 'boat']);
 
 export type WorkspaceProvider = z.infer<typeof WorkspaceProvider>;
 

@@ -13,7 +13,6 @@ import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
 import { type Call, runEnded, storedText, waitFor } from '../support/rig.ts';
 import { realFetch } from '../support/server.ts';
-import { host, live as vm, env as vmEnv } from '../support/vm-live.ts';
 
 // Public, owned by the project's owner and set aside for this; the App is installed with contents and pull requests write.
 const OWNER = 'sudoanmol';
@@ -91,14 +90,12 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   const calls: Call[][] = [];
   const bodies: string[] = [];
   let server: Awaited<ReturnType<typeof gitServer>> | undefined;
-  let workspace: string | undefined;
   let suffix: string | undefined;
 
   try {
-    server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies, vm ? vmEnv : {});
+    server = await gitServer({ appSettings: app, handle: realFetch }, calls, bodies);
     const { api } = server;
     const session = await createSession(api, `https://github.com/${SLUG}`);
-    workspace = session.workspace.id;
     suffix = branchSuffix(session.id);
     const branch = `cloud-swe/live-test-${suffix}`;
 
@@ -156,7 +153,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
       assert.equal(author?.login, 'cloud-swe[bot]', 'GitHub links the commit to the bot account');
 
       // The Docker double mounts the workspace noexec, so Git skips the hook there; a real sandbox runs it.
-      if (vm) assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
+      assert.match(commit.message, /\n\nCo-authored-by: Octo Cat <42\+octo@users\.noreply\.github\.com>$/);
     });
 
     await t.test(
@@ -203,7 +200,6 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
   } finally {
     await server?.[Symbol.asyncDispose]();
 
-    if (vm && workspace) await host('DELETE', `/sandboxes/${workspace}`);
     if (suffix) await cleanUp(token, suffix);
   }
 
@@ -213,7 +209,7 @@ test('the agent clones, pushes and uses gh on real GitHub', { skip: !live, timeo
 
 test(
   "the real model pushes, asks for a key's site, uses the key and loses it once it's deleted",
-  { skip: !live || !vm || !thinking, timeout: 900_000 },
+  { skip: !live || !thinking, timeout: 900_000 },
   async (t) => {
     const { app, token } = await connect();
     const startBranches = await branches(token);
@@ -228,14 +224,12 @@ test(
         : realFetch(request.url, { method: 'POST', headers: request.headers, body });
 
     const server = await gitServer({ appSettings: app, handle: realFetch, answer }, [], [], {
-      ...vmEnv,
       ANTHROPIC_API_KEY: modelKey,
       // A deleted secret stops with the next tick, which is 2 minutes away by default.
       KEEPALIVE_INTERVAL_SECONDS: '20',
     });
 
     const { api } = server;
-    let workspace: string | undefined;
     let suffix: string | undefined;
 
     try {
@@ -245,7 +239,6 @@ test(
       assert.equal(saved.status, 200, await saved.text());
 
       const session = await createSession(api, `https://github.com/${SLUG}`, 'dev');
-      workspace = session.workspace.id;
       suffix = branchSuffix(session.id);
       const branch = `cloud-swe/live-model-${suffix}`;
       let seen = 0;
@@ -392,8 +385,6 @@ test(
       });
     } finally {
       await server[Symbol.asyncDispose]();
-
-      if (workspace) await host('DELETE', `/sandboxes/${workspace}`);
 
       if (suffix) await cleanUp(token, suffix);
     }

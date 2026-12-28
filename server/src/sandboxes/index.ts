@@ -1,9 +1,9 @@
 import { posix } from 'node:path';
 
-import { type Duration, Effect } from 'effect';
+import { type Duration, Effect, Schedule } from 'effect';
 
 import { logCallFailed } from '../lib/errors.ts';
-import { boat, BOAT_RECORDS } from './boat.ts';
+import { boat } from './boat.ts';
 import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import type {
@@ -12,19 +12,20 @@ import type {
   ListedSandbox,
   Provider,
   ProviderKeys,
+  ProviderPolicy,
   Resuming,
   SandboxApi,
   WorkspaceState,
 } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
-import { vm } from './vm.ts';
 
-const PROVIDERS = { boat, docker, vm } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker } satisfies Record<WorkspaceProvider, Provider>;
+
+export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => PROVIDERS[provider].policy;
 
 /** The providers the server has what it needs to ask for a sandbox. New ones are made at `WORKSPACE_BACKEND`. */
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
-  ...(env.SANDBOX_HOST_URL && env.SANDBOX_HOST_TOKEN ? (['vm'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
 ];
 
@@ -98,7 +99,7 @@ export const copyWorkspace = (
 ) =>
   call(
     { provider: from.provider, id: request.to, sessionId: request.chat },
-    from.provider === 'boat' ? '10 minutes' : '2 minutes',
+    PROVIDERS[from.provider].policy.timeouts.copy,
     (provider, signal) => provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
   );
 
@@ -122,7 +123,7 @@ const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 
 /** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, resuming: Resuming = ALONE) =>
-  call(made, made.provider === 'boat' ? '10 minutes' : '30 seconds', (provider, signal) =>
+  call(made, PROVIDERS[made.provider].policy.timeouts.resume, (provider, signal) =>
     provider.resume(env, made.sandboxId, ttlSeconds, signal, resuming),
   );
 
@@ -137,20 +138,31 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
  * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
-export async function waitForWorkspace(env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> {
+export function waitingForWorkspace(env: ProviderKeys, made: Made): Effect.Effect<WorkspaceState | WorkspaceError> {
   const { started } = PROVIDERS[made.provider];
 
-  if (started) return call(made, '10 minutes', (_, signal) => started(env, made.sandboxId, made.sessionId, signal));
+  if (started)
+    return Effect.promise(() =>
+      call(made, '10 minutes', (_, signal) => started(env, made.sandboxId, made.sessionId, signal)),
+    );
+  let unanswered = 0;
 
-  for (let looks = 1, unanswered = 0; ; looks++) {
-    const state = await inspectWorkspace(env, made);
-    const failed = state instanceof WorkspaceError && state.reason === 'unavailable';
-    unanswered = failed ? unanswered + 1 : 0;
-
-    if ((state !== 'starting' && !failed) || looks === 30 || unanswered === 5) return state;
-    await Bun.sleep(2_000);
-  }
+  return Effect.promise(() => inspectWorkspace(env, made)).pipe(
+    Effect.tap((state) =>
+      Effect.sync(() => {
+        unanswered = state instanceof WorkspaceError && state.reason === 'unavailable' ? unanswered + 1 : 0;
+      }),
+    ),
+    Effect.repeat({
+      until: (state) => (state !== 'starting' && unanswered === 0) || unanswered === 5,
+      times: 29,
+      schedule: Schedule.spaced('2 seconds'),
+    }),
+  );
 }
+
+export const waitForWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
+  Effect.runPromise(waitingForWorkspace(env, made));
 
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */
 export type Sandbox = SandboxApi & {
@@ -172,7 +184,8 @@ async function findRoot(api: SandboxApi): Promise<string> {
 }
 
 /** The folder for the records of commands in a sandbox. */
-export const recordsAt = (provider: WorkspaceProvider | undefined) => (provider === 'boat' ? BOAT_RECORDS : '/tmp');
+export const recordsAt = (provider: WorkspaceProvider | undefined) =>
+  provider ? PROVIDERS[provider].policy.recordsDir : '/tmp';
 
 /** Reaches the sandbox a stored entry names, at the provider it was made at. */
 export function openSandbox(

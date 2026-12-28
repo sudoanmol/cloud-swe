@@ -41,9 +41,9 @@ const Env = z.object({
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
   GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
-  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), `vm` is a server of our own (sandbox-host/), and
-  // `docker` is the test double inside `bun run test`.
-  WORKSPACE_BACKEND: z.enum(['boat', 'vm', 'docker']),
+  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), and `docker` is the test double inside
+  // `bun run test`.
+  WORKSPACE_BACKEND: z.enum(['boat', 'docker']),
   // The default model for a session that names none. It runs at DEFAULT_EFFORT.
   MODEL_ID: z.enum(Object.values(MODEL_IDS).flat()).default('claude-opus-5-6'),
   // Each provider's key while no client has set one (account/credentials.ts).
@@ -52,11 +52,6 @@ const Env = z.object({
   OPENAI_API_KEY: optional,
   DOCKER_SANDBOX_URL: optional,
   DOCKER_SANDBOX_TOKEN: optional,
-  // Our own sandbox server: its https address on the tailnet, and its API token.
-  SANDBOX_HOST_URL: z.url().refine(isSafeAddress).optional(),
-  SANDBOX_HOST_TOKEN: optional,
-  // The key of its data disk, only for tests. Otherwise it is made from MASTER_KEY.
-  SANDBOX_HOST_DISK_KEY: optional,
   // Boat's key, the saved snapshot that its sandboxes start from (scripts/boat-snapshot.ts), and how long one stays awake
   // after its last use.
   BOAT_API_KEY: optional,
@@ -124,8 +119,8 @@ export function readEnv(source: Readonly<Record<string, string | undefined>>): E
   if (parsed.success) return parsed.data;
   const names = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  // Nobody should land on one of the two without having chosen it.
-  const choices = names.has('WORKSPACE_BACKEND') ? '. WORKSPACE_BACKEND is where sandboxes run: `boat` or `vm`' : '';
+  // Nobody should land on a backend without having chosen it.
+  const choices = names.has('WORKSPACE_BACKEND') ? '. WORKSPACE_BACKEND is where sandboxes run: `boat`' : '';
 
   throw new Error(`Missing or malformed settings: ${[...names].join(', ')}${choices}`);
 }

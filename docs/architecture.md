@@ -10,7 +10,7 @@ Bun process on 127.0.0.1:8787, run by systemd
   sign-in, routes, body limits                    app.ts, account/
   one controller per chat                         sessions/controller.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI
-    tools and commands                            tools/, commands/  --> a sandbox per chat, at Boat or on our own server
+    tools and commands                            tools/, commands/  --> a sandbox per chat, at Boat
     MCP servers                                   mcp/  --> each server's own address
   hourly sweep                                    services.ts
       |
@@ -45,7 +45,7 @@ The sandbox owns the files, processes and Docker data of its chat. Which sandbox
 A command can outlive the request, the server and a pause of its sandbox. These rules make sure it never runs twice:
 
 1. The server saves the command's ID and intent, then sends it.
-2. In the sandbox, a small supervisor of its own (`cswe-exec supervise`, in `sandbox-host/guest`) claims that ID. A second delivery of the same ID finds the claim and does nothing.
+2. In the sandbox, a small supervisor of its own (`sandbox-exec supervise`, pinned in `deploy/sandbox-exec.sh` from `sudoanmol/sandbox-host`) claims that ID. A second delivery of the same ID finds the claim and does nothing.
 3. The supervisor writes a heartbeat every 200 ms, the output, and the exit. The server stays connected to a command it waits for, to read the end at once, and otherwise reads every half second. After any interruption it reads those by ID. When the kernel killed something for want of memory meanwhile, the output ends with a line that says so.
 4. A command that stops reporting ends as `lost`. A cancel marker is written first, so it can't start late. What it already did may have happened, and the agent is told so.
 5. While the sandbox can't be read, the outcome is `uncertain`, and the chat takes no new work until it is known.
@@ -72,20 +72,20 @@ created -> running <-> paused -> deleted
                 deadline   tool call   a time without activity
 ```
 
-Two **sandbox providers** can run them: [Boat](https://boat.dev), and [a server of our own](../sandbox-host/AGENTS.md) with a VM per sandbox. `WORKSPACE_BACKEND` says where new ones go, and the server doesn't start without it. A chat keeps the one its sandbox was made at, so both can be in use.
+[Boat](https://boat.dev) runs sandboxes in production (`WORKSPACE_BACKEND=boat`), and Docker stands in as the test double (`WORKSPACE_BACKEND=docker`). The self-hosted Cloud Hypervisor backend was extracted to [`sudoanmol/sandbox-host`](https://github.com/sudoanmol/sandbox-host). A chat keeps the provider its sandbox was made at, so multiple providers can run side by side.
 
-|                                | Boat                                                                                            | Our own server                                  |
-| ------------------------------ | ----------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| How many run at once           | As the plan says; on the $20 one 100, with at most 12 starts a minute, 60 an hour and 200 a day | As many as its memory holds; the server decides |
-| No room                        | The chat waits in line, 23 hours at most                                                        | The chat waits in line, 10 minutes at most      |
-| Stays awake after a run        | `BOAT_IDLE_MINUTES`, 15 without it                                                              | 1 hour, or until another chat needs the memory  |
-| After a sleep                  | Programs are gone, but for a wake within minutes                                                | Programs go on                                  |
-| Deleted without activity after | 14 days                                                                                         | 30 days, or sooner when its disk is nearly full |
-| A changed or deleted key       | Reaches it at once, or as it wakes                                                              | Reaches it at once, asleep too                  |
+|                                | Boat                                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| How many run at once           | As the plan says; on the $20 one 100, with at most 12 starts a minute, 60 an hour and 200 a day |
+| No room                        | The chat waits in line, 23 hours at most                                                        |
+| Stays awake after a run        | `BOAT_IDLE_MINUTES`, 15 without it                                                              |
+| After a sleep                  | Programs are gone, but for a wake within minutes                                                |
+| Deleted without activity after | 14 days                                                                                         |
+| A changed or deleted key       | Reaches it at once, or as it wakes                                                              |
 
 - **A new chat** is answered with `workspace.state` `starting`. The sandbox is made in the background and gets its environment, and then the clone of the base repository starts first in it. Meanwhile the chat takes messages and asks the model. Only a tool call or something the app reads from the sandbox waits, all on the same attempt (`Provisioner` in `sandboxes/provision.ts`), and stopping the run ends a tool's wait.
 - **One that can't be made** fails the tool that waited, with the reason for the agent, and the chat reads `unreachable`, or `stopped` when the provider clearly refused. The next message, tool call or app read tries again. A server that stops in between goes on after its start, with a sandbox that isn't made or isn't set up yet. After more than a day it leaves that to the next message, tool call or app read. A clone that fails, or that a crash cut off once it ran, is left to the agent's `git_clone`.
-- **At Boat,** the API makes, wakes and stops a sandbox. All that happens inside goes through an SSH tunnel that our server opens to it, held by a service beside the app server (`cswe-host -tunnels`, unit `cloud-swe-tunnels`). The sandbox's address and host key come from Boat's API, never from the sandbox. Only its requests to hosts with a key come back through the tunnel, where that service sets the header. All others go straight to the internet. The services that systemd starts in a sandbox get no keys, only what the agent and its containers run.
+- **At Boat,** the API makes, wakes and stops a sandbox. All that happens inside goes through an SSH tunnel that our server opens to it, held by a service beside the app server (`tunnels/`, unit `cloud-swe-tunnels`). The sandbox's address and host key come from Boat's API, never from the sandbox. Only its requests to hosts with a key come back through the tunnel, where that service sets the header. All others go straight to the internet. The services that systemd starts in a sandbox get no keys, only what the agent and its containers run.
 - **No login of the account's owner at Boat:** Boat can copy those into a sandbox. Every start asks for none (`noEnv`), and one that Boat doesn't confirm to be without is stopped before anything of ours runs in it (`untilReady` in `sandboxes/boat.ts`). It is deleted only when no chat has worked in it yet. Otherwise its files stay, the tool call fails, and the log has an error.
 - **A sandbox at Boat wakes on another machine,** with its files and without its programs, `/tmp` and caches. Within 10 minutes of the stop it mostly gets the same one back, as it was, but nothing may rely on that. So the records of commands are in `/var/lib/cswe/commands` there, and a command that ran is `lost`. One that Boat lost goes back to its last save, which is mostly a minute old: the log has a warning, and the model is told with its next request. So before each start, at either provider, the server forgets what it wrote into the sandbox, and the next command brings the variables again.
 - **Creation:** our own server takes the ID the sandbox should have, so asking twice makes one. It may answer while the VM still starts, and the sandbox gets its row once it runs: if the wait for it fails, the next try finds the same one, wakes it if it sleeps, and sets it up. One that the server deleted before then counts as deleted. Boat takes a key with a create and keeps it for a day. The key stays the same while an earlier try may have made the sandbox, and is new after a clear refusal, because Boat takes the old one for a create that still goes on. Each sandbox there is labelled with the chat's workspace ID, and before a create the server lists by that label, also when others wait in line. One match is used; more than one, or an incomplete list, stops with an error instead of making another.

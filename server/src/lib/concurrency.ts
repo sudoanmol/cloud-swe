@@ -1,22 +1,51 @@
-import { Effect } from 'effect';
+import { type Duration, Effect, Fiber, Semaphore } from 'effect';
 
-/** Concurrent calls for one key share the first call's promise until it settles. */
+/** Runs a promise inside Effect while keeping its thrown error intact. */
+export const tryAsync = <A>(work: (signal: AbortSignal) => Promise<A>) =>
+  Effect.tryPromise({ try: work, catch: (error) => error });
+
+/** Runs an Effect until it settles, or rejects with `signal.reason` when `signal` aborts first. */
+export async function runAbortable<A>(effect: Effect.Effect<A, unknown>, signal?: AbortSignal): Promise<A> {
+  signal?.throwIfAborted();
+
+  try {
+    return await Effect.runPromise(effect, { signal });
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
+  }
+}
+
+/** Waits `duration`, or rejects with `signal.reason` when `signal` aborts first. */
+export const sleep = (duration: Duration.Input, signal?: AbortSignal): Promise<void> =>
+  runAbortable(Effect.sleep(duration), signal);
+
+/** Concurrent calls for one key share the first call's fiber until it settles. */
 export function singleFlight<T>() {
-  const inFlight = new Map<string, Promise<T>>();
+  const inFlight = new Map<string, Fiber.Fiber<T, unknown>>();
 
   return {
     run(key: string, task: () => Promise<T>): Promise<T> {
       const running = inFlight.get(key);
 
-      if (running) return running;
-      const started = task().finally(() => inFlight.delete(key));
-      inFlight.set(key, started);
+      if (running) return Effect.runPromise(Fiber.join(running));
 
-      return started;
+      const fiber = tryAsync(task).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (inFlight.get(key) === fiber) inFlight.delete(key);
+          }),
+        ),
+        Effect.runFork,
+      );
+
+      if (fiber.pollUnsafe() === undefined) inFlight.set(key, fiber);
+
+      return Effect.runPromise(Fiber.join(fiber));
     },
     has: (key: string) => inFlight.has(key),
     /** Once every call in flight now has settled, failed or not. */
-    settled: async () => void (await Promise.allSettled(inFlight.values())),
+    settled: () => Effect.runPromise(Effect.forEach([...inFlight.values()], Fiber.await, { discard: true })),
   };
 }
 
@@ -51,18 +80,20 @@ export const untilAborted = <T>(work: Promise<T>, signal: AbortSignal | undefine
 
 /** Runs work one at a time for each key: a call waits for the one before it, failed or not. */
 export function oneAtATime() {
-  const last = new Map<string, Promise<unknown>>();
+  const gates = new Map<string, { semaphore: Semaphore.Semaphore; waiting: number }>();
 
   return <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    const turn = (last.get(key) ?? Promise.resolve()).then(work, work);
-    last.set(key, turn);
+    const gate = gates.get(key) ?? { semaphore: Semaphore.makeUnsafe(1), waiting: 0 };
+    gate.waiting++;
+    gates.set(key, gate);
 
-    const over = () => {
-      if (last.get(key) === turn) last.delete(key);
-    };
-
-    void turn.then(over, over);
-
-    return turn;
+    return gate.semaphore.withPermit(tryAsync(work)).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (--gate.waiting === 0 && gates.get(key) === gate) gates.delete(key);
+        }),
+      ),
+      Effect.runPromise,
+    );
   };
 }

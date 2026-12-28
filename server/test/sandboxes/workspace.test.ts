@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { inspectWorkspace, openSandbox, waitForWorkspace } from '../../src/sandboxes/index.ts';
+import { Clock, Duration, Effect, Exit, Scope } from 'effect';
+import { TestClock } from 'effect/testing';
+
+import { inspectWorkspace, openSandbox, waitingForWorkspace } from '../../src/sandboxes/index.ts';
 import { sandboxTtls } from '../../src/sandboxes/settings.ts';
 import { SessionCreation } from '../../src/sandboxes/store.ts';
 import {
@@ -40,13 +43,27 @@ const sandboxInfo = (state: string) => Response.json({ state });
 test('readiness polling waits until a sandbox leaves starting and stops after 30 inspections', async (t) => {
   const states = ['starting', 'running'];
   const waits: number[] = [];
-
-  t.mock.method(Bun, 'sleep', async (ms: number) => {
-    waits.push(ms);
-  });
   let reply = () => sandboxInfo(states.shift() ?? 'running');
   t.mock.method(globalThis, 'fetch', async () => reply());
-  assert.equal(await waitForWorkspace(dockerConfig, { provider: 'docker', sandboxId }), 'running');
+
+  const runOnClock = async () => {
+    const scope = Effect.runSync(Scope.make());
+    const base = await Effect.runPromise(TestClock.make().pipe(Scope.provide(scope)));
+    const clock: Clock.Clock = {
+      ...base,
+      sleep: (duration) => Effect.sync(() => void waits.push(Duration.toMillis(duration))),
+    };
+
+    try {
+      return await Effect.runPromise(
+        Effect.provideService(waitingForWorkspace(dockerConfig, { provider: 'docker', sandboxId }), Clock.Clock, clock),
+      );
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  };
+
+  assert.equal(await runOnClock(), 'running');
   assert.deepEqual(waits, [2000]);
   assert.deepEqual(states, []);
 
@@ -58,7 +75,7 @@ test('readiness polling waits until a sandbox leaves starting and stops after 30
     return sandboxInfo('starting');
   };
 
-  assert.equal(await waitForWorkspace(dockerConfig, { provider: 'docker', sandboxId }), 'starting');
+  assert.equal(await runOnClock(), 'starting');
   assert.equal(waits.length, 30, 'one wait between two inspections');
   assert.equal(inspections, 30);
 });
@@ -103,6 +120,5 @@ test('the run deadline is three keep-alive intervals, and each provider says how
     sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: seconds, BOAT_IDLE_MINUTES: 15 }, provider);
   assert.deepEqual(ttls(1, 'docker'), { active: 3, idle: 600, spent: 3 });
   assert.deepEqual(ttls(300, 'docker'), { active: 900, idle: 600, spent: 60 });
-  assert.deepEqual(ttls(120, 'vm'), { active: 360, idle: 3600, spent: 60 });
   assert.deepEqual(ttls(120, 'boat'), { active: 900, idle: 900, spent: 60 });
 });

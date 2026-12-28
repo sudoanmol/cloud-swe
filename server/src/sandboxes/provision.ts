@@ -2,7 +2,7 @@ import type { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { singleFlight } from '../lib/concurrency.ts';
+import { singleFlight, sleep } from '../lib/concurrency.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { tracedWake } from '../telemetry.ts';
 import { isOwnTrouble, madeNothing, shortageOf, WORKSPACE_API_ERROR, WorkspaceError } from './errors.ts';
@@ -259,7 +259,7 @@ export class Provisioner {
     if (isBehind) return refused(isBehind);
     const wait = (this.landing.get(workspaceId) ?? 0) - Date.now();
 
-    if (wait > 0) await Bun.sleep(wait);
+    if (wait > 0) await sleep(wait);
     const since = Date.now();
     const found = await findWorkspace(this.env, provider, creation);
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
 import { cutText } from '../lib/text.ts';
+import { providerPolicy } from '../sandboxes/index.ts';
 import type { WorkspaceProvider } from '../sandboxes/store.ts';
 import { through } from './tool-call.ts';
 
@@ -86,7 +87,7 @@ export function taskFrom(
   }: { text: string; hasOwnSandbox: boolean; hasWorktree?: boolean; copiedAt?: WorkspaceProvider },
 ): Delivered {
   const { ref, name } = sessionOf(db, sender);
-  const own = `${copiedAt === 'boat' ? `${OWN} ${SAVED}` : OWN} ${HAND_OVER}`;
+  const own = `${copiedAt && providerPolicy(copiedAt).copyDropsEphemeral ? `${OWN} ${SAVED}` : OWN} ${HAND_OVER}`;
 
   return {
     from: { kind: 'task', ...ref },

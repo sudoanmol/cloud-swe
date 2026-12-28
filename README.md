@@ -8,7 +8,7 @@ flowchart TD
     Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
     Disk["SQLite and image files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google or OpenAI"]
-    Sandbox["A sandbox per chat<br/>at Boat or on a server of your own"]
+    Sandbox["A sandbox per chat<br/>at Boat (cloud VM)"]
     GitHub["GitHub"]
 
     Client -- "HTTPS and live stream, over Tailscale only" --> Server
@@ -26,9 +26,7 @@ It is one person's server: one GitHub account can sign in, and every device sign
    - Callback URL: `<APP_URL>/v1/auth/callback/github`. Leave "Request user authorization during installation" off, and the webhook off.
    - Repository permissions: Contents and Pull requests read and write. Add what else agents should reach with `gh`, such as Issues or Actions.
    - Nothing an agent does on GitHub asks you first. These permissions, the repositories you pick and your branch rules are the only limits, so put a ruleset on `main`.
-2. **Somewhere to run sandboxes,** one of:
-   - A [Boat](https://boat.dev) account: [`deploy/README.md`](deploy/README.md#sandboxes-at-boat).
-   - A physical Linux machine of your own: [`sandbox-host/deploy/README.md`](sandbox-host/deploy/README.md).
+2. **Somewhere to run sandboxes:** a [Boat](https://boat.dev) account ([`deploy/README.md`](deploy/README.md#sandboxes-at-boat)). The standalone self-hosted VM host lives in [`sudoanmol/sandbox-host`](https://github.com/sudoanmol/sandbox-host).
 3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
 4. **The app:** [`ios/AGENTS.md`](ios/AGENTS.md) says how to build it and put it on a phone.
 

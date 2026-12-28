@@ -17,7 +17,7 @@
     server/src/commands/state.ts       the record, transition, judge
     server/src/commands/records.ts     readProgress, look, reconcileCommand, moveCommand
     server/src/commands/interrupt.ts   interruptCommands, for a cancel or the reconciler
-    sandbox-host/guest/src/supervise.rs  the supervisor that runs inside the sandbox
+    deploy/sandbox-exec.sh             pins sandbox-exec supervise from sudoanmol/sandbox-host
     server/src/commands/background.ts  startBackground and refreshBackground (see below)
 
   The background path is covered for the marker before `lost` and the single dispatch only. Its
@@ -43,7 +43,7 @@
 
   Each switch has a .cfg that sets it alone and must fail. Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-26. Which provider a sandbox is at, and where it keeps the
+  Last confirmed against the code on 2026-12-27. Which provider a sandbox is at, and where it keeps the
   records, change no step. A call that runs again after a restart may have to wait until its sandbox can be reached,
   which is a ToolRead that comes late. A silent verdict on a command nobody asked to stop is confirmed by watching for
   one more heartbeat: that is one more ToolRead before ToolSilent, and time is left out, so it has no step of its own. A call aborted after its record is saved leaves the

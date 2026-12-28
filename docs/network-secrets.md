@@ -1,6 +1,6 @@
 # How a network secret reaches an API
 
-The sandbox never gets your real key. Its environment variable holds a **placeholder**, such as `OPENAI_API_KEY=cloudswe_ph_OPENAI_API_KEY_3f9a…`. A **proxy** of ours puts the real key into each request after it has left the sandbox: [our own sandbox server](../sandbox-host/AGENTS.md) for the sandboxes on it, and for those at Boat a service beside the app server. Code that uses the key doesn't change.
+The sandbox never gets your real key. Its environment variable holds a **placeholder**, such as `OPENAI_API_KEY=cloudswe_ph_OPENAI_API_KEY_3f9a…`. A **proxy** of ours puts the real key into each request after it has left the sandbox: [`tunnels/`](../tunnels/AGENTS.md), running beside the app server. Code that uses the key doesn't change.
 
 ```text
  inside the sandbox                the proxy, outside it                 the internet
@@ -39,4 +39,4 @@ The header must be one made for keys, and not for a proxy. Servers repeat others
 - **A key in the URL or body, or a signed request** (AWS SigV4), needs a variable. The agent and the transcript can see a variable, so use a dev-only key there.
 - **A program with a fixed certificate list** (Python `stripe`) needs its own setting pointed at `$SSL_CERT_FILE`.
 
-**What it doesn't cover:** code in the sandbox can use the key on its hosts while the chat runs, and a host that repeats request headers gives it away. Allow only hosts you trust. Our own sandbox server holds the finished headers in a database on its encrypted disk, and the service beside the app server only in memory. So the app server brings them each time it opens a tunnel, and works them out anew when it has just restarted.
+**What it doesn't cover:** code in the sandbox can use the key on its hosts while the chat runs, and a host that repeats request headers gives it away. Allow only hosts you trust. The tunnel service beside the app server holds the finished headers only in memory, so the app server brings them each time it opens a tunnel and works them out anew when it has just restarted.

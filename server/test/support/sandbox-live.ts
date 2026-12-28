@@ -82,7 +82,7 @@ export async function checkSandboxListing(
   assert.deepEqual(await list(crypto.randomUUID()), [], 'another installation sees none of these sandboxes');
 }
 
-export async function commandExited(sandbox: Sandbox, identity: ReturnType<typeof CommandIdentity.parse>) {
+async function commandExited(sandbox: Sandbox, identity: ReturnType<typeof CommandIdentity.parse>) {
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
       const json = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', signal());
@@ -99,7 +99,7 @@ export async function commandExited(sandbox: Sandbox, identity: ReturnType<typeo
   throw new Error('Command did not exit');
 }
 
-export const newCommand = (sandbox: Sandbox) =>
+const newCommand = (sandbox: Sandbox) =>
   CommandIdentity.parse({ workspaceId: sandbox.id, operationId: crypto.randomUUID() });
 
 /** The end of a command is heard, and a listener closed early leaves its command running to the end. */

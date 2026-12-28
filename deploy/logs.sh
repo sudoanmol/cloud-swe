@@ -39,7 +39,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # A chat's own lines, and the ones that explain a gap in them: a server that started, ended or ran short.
-about="$chat|\"event\":\"(Server st|Memory is short|Listening|Unlocked)|(cloud-swe(-tunnels)?|cswe-host)\\.service"
+about="$chat|\"event\":\"(Server st|Memory is short|Listening|Unlocked)|(cloud-swe(-tunnels)?|sandbox-host)\\.service"
 
 journal() { # <server> <its units> <name>
   # Through bash there too: the login shell may be another one.
@@ -87,7 +87,7 @@ PYTHON
 }
 
 journal "${hosts[0]}" 'cloud-swe -u cloud-swe-tunnels' app >"$work/app"
-[[ -z ${hosts[1]:-} ]] || journal "${hosts[1]}" cswe-host sandboxes >"$work/sandboxes"
+[[ -z ${hosts[1]:-} ]] || journal "${hosts[1]}" sandbox-host sandboxes >"$work/sandboxes"
 [[ -z $chat ]] || records "${hosts[0]}" >"$work/records" || echo "The database could not be read: no messages or commands below." >&2
 
 # What happened to a server before the chat began says nothing about it.

@@ -1,5 +1,5 @@
-// Our own sandbox server (sandbox-host/) for the random test, with everything in memory: its sandboxes, the files the app
-// server reads and writes there, and the commands under `cswe-exec supervise`. A command here does nothing but take time.
+// In-memory sandbox provider for the random test, speaking the Docker double's HTTP API: its sandboxes, the files the app
+// server reads and writes there, and the commands under `sandbox-exec supervise`. A command here does nothing but take time.
 
 import { Buffer } from 'node:buffer';
 
@@ -190,7 +190,7 @@ export class Boxes {
 
   async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const [, , , id = '', route = ''] = url.pathname.split('/');
+    const [, , id = '', route = ''] = url.pathname.split('/');
     const body = request.method === 'GET' ? '' : Buffer.from(await request.arrayBuffer()).toString();
     const fault = this.time.now() < this.outage.until ? this.outage.how : this.faults.shift();
     if (fault) this.failedAt = this.time.now();
@@ -198,7 +198,7 @@ export class Boxes {
 
     if (fault === 'away') return new Response('from a proxy', { status: 502 });
 
-    const needsRoom = (request.method === 'PUT' && !route) || route === 'resume' || route === 'copies';
+    const needsRoom = (request.method === 'PUT' && !route) || route === 'resume';
 
     if (fault === 'full' && needsRoom && this.all.get(id)?.state !== 'running') return refuse(503, 'no_memory');
     if (fault === 'dead') return new Promise(() => undefined);
@@ -233,7 +233,7 @@ export class Boxes {
     if (method === 'DELETE') {
       this.lose(id);
 
-      return Response.json({});
+      return Response.json({ state: 'stopped' });
     }
 
     if (!box) return this.#deleted.has(id) ? refuse(410, 'deleted') : refuse(404, 'not_found');
@@ -243,7 +243,7 @@ export class Boxes {
 
     if (route === 'resume') {
       box.wake();
-      box.marksWorking(z.looseObject({ workingSeconds: z.number() }).parse(JSON.parse(body)).workingSeconds * 1000);
+      box.marksWorking(z.looseObject({ ttlSeconds: z.number() }).parse(JSON.parse(body)).ttlSeconds * 1000);
 
       return state();
     }
@@ -251,25 +251,14 @@ export class Boxes {
     if (box.state !== 'running') return refuse(409, 'not_running');
 
     switch (route) {
-      case 'renew':
-        box.marksIdle(z.looseObject({ idleSeconds: z.number() }).parse(JSON.parse(body)).idleSeconds * 1000);
+      case 'ttl':
+        box.marksIdle(z.looseObject({ ttlSeconds: z.number() }).parse(JSON.parse(body)).ttlSeconds * 1000);
 
         return state();
-      case 'pause':
+      case 'stop':
         box.sleep('asked');
 
         return state();
-      case 'copies': {
-        const to = z.looseObject({ id: z.string() }).parse(JSON.parse(body)).id;
-        const there = this.all.get(to);
-        if (there && there.state !== 'deleted') return Response.json({ state: there.state });
-        const copy = this.#make(to, body);
-        if (!copy) return refuse(410, 'deleted');
-        for (const [path, text] of box.files) copy.files.set(path, text);
-
-        return Response.json({ state: copy.state });
-      }
-
       default:
         return this.#inside(box, `${method} ${route}`, query.get('path') ?? '', body);
     }
@@ -284,12 +273,23 @@ export class Boxes {
         const text = command ? box.report(command) : box.files.get(path);
         if (text === undefined) return refuse(404, 'not_found');
 
+        return Response.json({ content: text });
+      }
+      case 'GET bytes': {
+        const command = path.endsWith('.json') && box.commands.get(path.slice(0, -5));
+        const text = command ? box.report(command) : box.files.get(path);
+        if (text === undefined) return refuse(404, 'not_found');
+
         return new Response(text, { headers: { 'Content-Length': String(Buffer.byteLength(text)) } });
       }
 
-      case 'PUT file': {
-        box.files.set(path, body);
-        const command = path.endsWith('.cancel') && box.commands.get(path.slice(0, -7));
+      case 'POST file': {
+        const write = z
+          .looseObject({ path: z.string(), content: z.string(), base64: z.boolean().optional() })
+          .parse(JSON.parse(body));
+        const text = write.base64 ? Buffer.from(write.content, 'base64').toString() : write.content;
+        box.files.set(write.path, text);
+        const command = write.path.endsWith('.cancel') && box.commands.get(write.path.slice(0, -7));
 
         if (command) {
           command.cancelledAt ??= box.clock();
@@ -304,13 +304,27 @@ export class Boxes {
       case 'POST exec':
         return this.#exec(box, z.looseObject({ command: z.string() }).parse(JSON.parse(body)).command);
       case 'POST commands':
-        return this.#begin(box, z.looseObject({ command: z.string() }).parse(JSON.parse(body)).command);
+        return this.#begin(
+          box,
+          z.looseObject({ command: z.string(), heard: z.boolean().optional() }).parse(JSON.parse(body)),
+        );
       default:
         throw new Error(`The sandboxes have no answer for ${call}`);
     }
   }
 
   #exec(box: Box, script: string): Response {
+    const copy = /^cp -a \.\.\/([^/]+)\/\. \.$/.exec(script);
+
+    if (copy) {
+      const source = this.all.get(copy[1] ?? '');
+
+      if (!source || source.state === 'deleted') return Response.json({ exitCode: 1, stdout: '' });
+      for (const [path, text] of source.files) box.files.set(path, text);
+
+      return Response.json({ exitCode: 0, stdout: '' });
+    }
+
     const [, from = '', to = ''] = /^mv -f '([^']+)' '([^']+)'$/.exec(script) ?? [];
     const text = box.files.get(from);
     if (text === undefined) throw new Error(`The sandboxes can't run: ${script}`);
@@ -320,14 +334,13 @@ export class Boxes {
     return Response.json({ exitCode: 0, stdout: '' });
   }
 
-  #begin(box: Box, text: string): Response {
+  #begin(box: Box, { command: text, heard }: { command: string; heard?: boolean }): Response {
     const intent = Intent.parse(JSON.parse(text.slice(text.indexOf("'") + 1, -1).replaceAll(`'\\''`, "'")));
     const [, number, ms, exitCode] = WORK.exec(intent.command) ?? [];
     if (number === undefined) throw new Error(`Not a scripted command: ${intent.command}`);
-    const first = '{"started":true}\n';
 
     // The second of two with one ID ends at once.
-    if (box.commands.has(intent.prefix)) return new Response(first);
+    if (box.commands.has(intent.prefix)) return Response.json({});
     const command: Command = {
       number: Number(number),
       ms: Number(ms),
@@ -341,9 +354,14 @@ export class Boxes {
     box.commands.set(intent.prefix, command);
     if (command.cancelledAt === undefined) this.begun.push({ number: command.number, box, command });
 
+    if (!heard) {
+      box.watch();
+
+      return Response.json({});
+    }
+
     const lines = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode(first));
         command.heard.push(() => {
           try {
             controller.close();
