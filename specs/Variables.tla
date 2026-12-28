@@ -44,7 +44,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-27. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
+  Last confirmed against the code on 2026-12-28. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
+  Nor does the sign-in with ChatGPT in services.ts, whose tokens never go to a tunnel.
 *)
 EXTENDS Naturals
 

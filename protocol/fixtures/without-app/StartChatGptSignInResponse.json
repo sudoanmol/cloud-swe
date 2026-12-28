@@ -1,0 +1,4 @@
+{
+  "url": "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&state=aZ3",
+  "redirectUrl": "http://127.0.0.1:1455/auth/callback"
+}

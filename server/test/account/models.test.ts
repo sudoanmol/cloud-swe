@@ -26,7 +26,9 @@ test("a provider's key rotates, survives a restart, and once deleted doesn't fal
     return ModelCredentialStatus.parse(await response.json()).source;
   };
 
-  const key = (provider: ModelProvider) => server.services().credentials.modelKey(provider);
+  const key = (provider: ModelProvider) => server.services().credentials.modelCredential(provider)?.key;
+  // ChatGPT is signed in to instead: server/test/account/chatgpt.test.ts.
+  const withKeys = ModelProvider.options.filter((provider) => provider !== 'chatgpt');
 
   assert.equal((await fetch(server.url(keyPath('anthropic')))).status, 401);
   assert.equal(await status('anthropic'), 'server');
@@ -35,14 +37,14 @@ test("a provider's key rotates, survives a restart, and once deleted doesn't fal
   const unknown = await call(server, keyPath('mistral'));
   assert.deepEqual(await refusal(unknown), { status: 400, code: 'unsupported_provider' });
 
-  for (const provider of ModelProvider.options) {
+  for (const provider of withKeys) {
     assert.equal(await status(provider, 'PUT', { key: `first-${provider}` }), 'client');
     assert.equal(await status(provider, 'PUT', { key: ` client-key-${provider} ` }), 'client');
   }
 
   await server.restart();
 
-  for (const provider of ModelProvider.options) assert.equal(key(provider), `client-key-${provider}`);
+  for (const provider of withKeys) assert.equal(key(provider), `client-key-${provider}`);
 
   assert.equal(await status('anthropic', 'DELETE'), 'disabled');
   await server.restart();

@@ -53,23 +53,27 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
   if (why) throw new Error(why);
 }
 
-/** The model a subagent runs at: the agent's own, unless the call names another. */
+/**
+ * The model a subagent runs at: the agent's own, unless the call names another. Whoever pays for the agent also pays for
+ * the subagent if they offer the model. Otherwise it is the first who can.
+ */
 function modelFor(
   host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
   asked: { model?: string; effort?: ThinkingEffort },
 ): RunModel {
   const own = host.transcript.requireConversation(host.store.requireSession().conversationId).model;
   const hasKey = ({ provider }: Pick<ModelChoice, 'provider'>) => host.credentials.modelStatus(provider).configured;
-  const listed = MODELS_BY_PRICE.find(({ id }) => id === (asked.model ?? own.id));
+  const offers = MODELS_BY_PRICE.filter(({ id }) => id === (asked.model ?? own.id));
+  const listed = offers.find(({ provider }) => provider === own.provider) ?? offers.find(hasKey) ?? offers[0];
 
   if (!listed) throw new Error(`There is no model ${asked.model ?? own.id}`);
   const choice = ModelChoice.parse({ provider: listed.provider, id: listed.id });
 
   if (!hasKey(choice)) {
-    const others = MODELS_BY_PRICE.filter(hasKey).map(({ id }) => id);
+    const others = new Set(MODELS_BY_PRICE.filter(hasKey).map(({ id }) => id));
 
     throw new Error(
-      `The user has no key for ${choice.provider}, so ${choice.id} can't run. These can: ${others.join(', ')}`,
+      `The user has no key for ${choice.provider}, so ${choice.id} can't run. These can: ${[...others].join(', ')}`,
     );
   }
 
@@ -134,7 +138,7 @@ Its report comes to you as a message, also after you ended your turn, so don't w
         .describe('`shared` for one that changes nothing, and as a rule `sandbox` for one that changes files'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z
-        .enum(MODELS_BY_PRICE.map(({ id }) => id))
+        .enum([...new Set(MODELS_BY_PRICE.map(({ id }) => id))])
         .optional()
         .describe(
           "Default yours. Listed from cheap to dear: take a cheaper one for simple work or another company's for a second opinion, and a dearer one only when the user asked for it",

@@ -10,7 +10,7 @@ import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { noImages, userSaid } from '../support/fakes.ts';
-import { breaksAt, LABS } from '../support/prompt-cache.ts';
+import { breaksAt, PAYERS, paying } from '../support/prompt-cache.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
@@ -124,7 +124,7 @@ const GPT = { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' } as const
 async function cachedChat({ model = CLAUDE, answers }: { model?: RunModel; answers: Said[] }) {
   const world = providers({ text: 'First' }, { text: 'Second' }, ...answers, { text: 'Done' });
   answerFetch(world.outbound);
-  const models = sessionModels({ modelKey: () => 'key' }, noImages);
+  const models = sessionModels(paying(), noImages);
   const build = defineTool({
     name: 'build',
     description: 'Builds it',
@@ -176,15 +176,16 @@ test('a summary is asked for over the chat as the provider has it in its cache, 
   assert.match(added, /"effort":"low"/);
 });
 
-test('where a changed effort would lose the cache, a summary has the one that the chat has', async () => {
-  const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
-  await using rig = await cachedChat({ model: LABS.google.model, answers: [{ text }] });
-  assert.equal(await rig.compact(), text);
-  assert.equal(rig.isToldAsText(), false);
-  const [, last, summary] = rig.asked;
-  assert.ok(last && summary);
-  assert.equal(breaksAt(last, summary), undefined);
-});
+for (const provider of ['google', 'chatgpt', 'opencode'] as const)
+  test(`where a changed effort would lose the cache, as at ${provider}, a summary has the one that the chat has`, async () => {
+    const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
+    await using rig = await cachedChat({ model: PAYERS[provider].model, answers: [{ text }] });
+    assert.equal(await rig.compact(), text);
+    assert.equal(rig.isToldAsText(), false);
+    const [, last, summary] = rig.asked;
+    assert.ok(last && summary);
+    assert.equal(breaksAt(last, summary), undefined);
+  });
 
 test('a request that the provider refused changes nothing about what it has in its cache', async () => {
   const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';

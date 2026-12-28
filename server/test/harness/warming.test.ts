@@ -8,6 +8,7 @@ import { prepared } from '../../src/commands/state.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { noImages } from '../support/fakes.ts';
+import { paying } from '../support/prompt-cache.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, printed, waitFor } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
@@ -36,7 +37,7 @@ async function building(text = PROMPT, ...then: Said[]) {
     },
   });
 
-  const models = sessionModels({ modelKey: () => 'key' }, noImages);
+  const models = sessionModels(paying(), noImages);
   const rig = await runnerRig([build], { models });
   rig.transcript.setModel(rig.conversationId, { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' });
   const { operationId, runId } = rig.send(text);

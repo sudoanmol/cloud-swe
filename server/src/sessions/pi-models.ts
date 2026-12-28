@@ -12,6 +12,7 @@ import type {
 } from '@earendil-works/pi-ai';
 import { createModels, type Provider } from '@earendil-works/pi-ai/models';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
+import { ModelsError } from '@earendil-works/pi-ai/utils/models-error';
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow';
 import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 
@@ -171,16 +172,18 @@ export function sessionProvider<TApi extends Api>(
   };
 }
 
-export type ModelKeys = Pick<Credentials, 'modelKey'>;
+export type ModelKeys = Pick<Credentials, 'modelCredential' | 'renew'>;
 
 export function sessionModels(keys: ModelKeys, images: Images, trace?: SessionTrace) {
   const models = createModels({
     credentials: keyStore(keys),
     // Never fall back to the server's own environment or files for a key.
     authContext: { env: async () => undefined, fileExists: async () => false },
+    // OpenCode asks each program to send its own name.
+    identity: { userAgent: { custom: 'cloud-swe' } },
   });
 
-  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider<Api>(provider, images, trace));
+  for (const provider of Object.values(PROVIDERS)) models.setProvider(sessionProvider(provider, images, trace));
 
   return models;
 }
@@ -201,12 +204,21 @@ export async function readyProvider(
   { provider, id }: RunModel,
 ): Promise<Result<ModelProvider>> {
   if (!models.getModel(provider, id)) return failure('unknown_model');
-  if (!(await models.checkAuth(provider))) return failure('model_unavailable', { provider: PROVIDERS[provider].name });
+  if (!(await models.checkAuth(provider))) {
+    const { name } = PROVIDERS[provider];
+
+    return failure('model_unavailable', {
+      step: provider === 'chatgpt' ? 'Sign in with ChatGPT' : `Add your ${name} API key`,
+    });
+  }
 
   return success(provider);
 }
 
-/** The account's model keys, read for each request, so a key changed in Settings counts from the next one. */
+/**
+ * The account's model keys and its sign-in with ChatGPT, read for each request, so a key changed in Settings counts from
+ * the next one. pi-ai renews the sign-in when a request needs that.
+ */
 function keyStore(keys: ModelKeys): CredentialStore {
   const readOnly = async () => {
     throw new Error('Model keys are changed through the API only');
@@ -215,16 +227,29 @@ function keyStore(keys: ModelKeys): CredentialStore {
   return {
     async read(providerId) {
       const provider = ModelProvider.safeParse(providerId);
-      const key = provider.success ? keys.modelKey(provider.data) : undefined;
 
-      return key ? { type: 'api_key', key } : undefined;
+      return provider.success ? keys.modelCredential(provider.data) : undefined;
     },
     async list() {
-      return ModelProvider.options
-        .filter((provider) => keys.modelKey(provider) !== undefined)
-        .map((providerId) => ({ providerId, type: 'api_key' }));
+      return ModelProvider.options.flatMap((providerId) => {
+        const type = keys.modelCredential(providerId)?.type;
+
+        return type ? [{ providerId, type }] : [];
+      });
     },
-    modify: readOnly,
+    async modify(providerId, change) {
+      if (providerId !== 'chatgpt') return readOnly();
+
+      try {
+        return await keys.renew(change);
+      } catch (error) {
+        // It was stopped.
+        if (!(error instanceof ModelsError)) throw error;
+        // OpenAI couldn't be asked, which is no reason to end the run: this text has it tried again. pi-ai writes the
+        // cause of an error into the answer, so OpenAI's own words may not be one.
+        throw new ModelsError('oauth', failureMessage('internal'));
+      }
+    },
     delete: readOnly,
   };
 }

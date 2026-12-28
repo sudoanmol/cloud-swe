@@ -93,7 +93,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
   const outbound = async (request: Request): Promise<Response | undefined> => {
     const url = new URL(request.url);
 
-    if (providerOf(request.url)) return answerModel(request);
+    if (providerOf(request)) return answerModel(request);
     const bytes = new Uint8Array(await request.arrayBuffer());
     const body = new TextDecoder().decode(bytes);
 

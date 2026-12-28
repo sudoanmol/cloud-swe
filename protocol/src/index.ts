@@ -73,8 +73,11 @@ export const ApiErrorCode = z.enum([
   'attachment_dimensions_too_large',
   // Not one of ImageMediaType, or a model copy whose bytes aren't an image of its type.
   'attachment_type_unsupported',
-  // The app's sign-in code is unknown, used, expired, or its verifier doesn't match. One code, so none is told apart.
+  // The app's sign-in code is unknown, used, expired, or its verifier doesn't match. One code, so none is told apart. Also
+  // when no sign-in with ChatGPT is under way.
   'invalid_sign_in_code',
+  // OpenAI refused the sign-in with ChatGPT, or couldn't be asked, or the person declined.
+  'chatgpt_sign_in_failed',
   // The login route was given a redirect other than APP_REDIRECT_URI.
   'invalid_redirect',
   // GET /v1/account before sign-in has stored the account's GitHub profile.
@@ -102,6 +105,7 @@ export const ApiErrorCode = z.enum([
   'sandbox_creation_unconfirmed',
   // The sandbox service definitively refused to create a sandbox; nothing was created.
   'sandbox_refused',
+  // The model's provider has no key, or nobody is signed in there.
   'model_unavailable',
   'cancel_unconfirmed',
   'internal_error',

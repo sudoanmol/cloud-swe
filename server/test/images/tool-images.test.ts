@@ -20,7 +20,7 @@ import { imageRoom, sessionModels } from '../../src/sessions/pi-models.ts';
 import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { breaksAt, LABS } from '../support/prompt-cache.ts';
+import { breaksAt, PAYERS, paying } from '../support/prompt-cache.ts';
 import { answering } from '../support/providers.ts';
 import { type Call, call, printed, storedText } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
@@ -179,7 +179,7 @@ for (const provider of ModelProvider.options)
       calls: looks++ < 45 ? [call('look', { at: looks })] : [],
     }));
     answerFetch(world.outbound);
-    const all = sessionModels({ modelKey: () => LABS[provider].key }, images);
+    const all = sessionModels(paying(), images);
 
     const models: RunnerHost['models'] = {
       // Beside the 4 MB that are kept free for text there is room for 200 characters of images.
@@ -195,7 +195,7 @@ for (const provider of ModelProvider.options)
       models,
       imagesLeftOut: (messages, model) => imagesLeftOut(messages, images, imageRoom(model)),
     });
-    rig.transcript.setModel(rig.conversationId, LABS[provider].model);
+    rig.transcript.setModel(rig.conversationId, PAYERS[provider].model);
 
     const logs = await printed(async () => {
       try {

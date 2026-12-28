@@ -7,7 +7,7 @@ flowchart TD
     Client["iPhone app"]
     Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
     Disk["SQLite and image files<br/>chats, history, encrypted keys"]
-    Models["Anthropic, Google or OpenAI"]
+    Models["Anthropic, Google, OpenAI or OpenCode"]
     Sandbox["A sandbox per chat<br/>at Boat (cloud VM)"]
     GitHub["GitHub"]
 
@@ -28,7 +28,8 @@ It is one person's server: one GitHub account can sign in, and every device sign
    - Nothing an agent does on GitHub asks you first. These permissions, the repositories you pick and your branch rules are the only limits, so put a ruleset on `main`.
 2. **Somewhere to run sandboxes:** a [Boat](https://boat.dev) account ([`deploy/README.md`](deploy/README.md#sandboxes-at-boat)). The standalone self-hosted VM host lives in [`sudoanmol/sandbox-host`](https://github.com/sudoanmol/sandbox-host).
 3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
-4. **The app:** [`ios/AGENTS.md`](ios/AGENTS.md) says how to build it and put it on a phone.
+4. **A way to pay for models:** an API key of Anthropic, Google, OpenAI or OpenCode, from the settings or a client, or a ChatGPT plan, which a client signs in to ([how](protocol/README.md)).
+5. **The app:** [`ios/AGENTS.md`](ios/AGENTS.md) says how to build it and put it on a phone.
 
 To call the API yourself, sign in at `<APP_URL>/v1/auth/login` in a browser and use the token it shows as `Authorization: Bearer <token>`.
 

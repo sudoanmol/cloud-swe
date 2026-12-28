@@ -1,6 +1,7 @@
 import { type ModelProvider, SESSION_TITLE_LIMIT } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
-import type { StreamOptions } from '@earendil-works/pi-ai';
+import type { Api, StreamOptions } from '@earendil-works/pi-ai';
+import { getOpenCodeSessionHeaders } from '@earendil-works/pi-ai/utils/identity';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
@@ -13,11 +14,14 @@ import { cutText } from '../lib/text.ts';
 import { titlePrompt } from '../prompts/index.ts';
 import type { sessionModels } from './pi-models.ts';
 
-/** Each provider's title model: small and quick. A session is titled by the provider it runs on, whose key is there. */
+/** Each provider's title model: small and quick. A session is titled by the provider it runs on, which pays for it. */
 const TITLE_MODELS = {
   anthropic: 'claude-haiku-5-5',
   google: 'gemini-helium',
   openai: 'gpt-6-luna',
+  chatgpt: 'gpt-6-luna',
+  opencode: 'claude-haiku-5-5',
+  'opencode-go': 'claude-haiku-5-5',
 } as const satisfies Record<ModelProvider, string>;
 
 // Enough thinking to find the subject under a long request.
@@ -41,28 +45,28 @@ const SCHEMA = {
 const Part = z.looseObject({}).optional();
 
 /**
- * pi-ai's request with the answer's format added: it has no option of its own for it, and each provider names it
- * differently, beside settings pi-ai made.
+ * pi-ai's request with the answer's format added: it has no option of its own for it, and each API names it differently,
+ * beside settings pi-ai made.
  */
-const WITH_FORMAT = {
-  anthropic: (payload) => {
+const WITH_FORMAT: Partial<Record<Api, NonNullable<StreamOptions['onPayload']>>> = {
+  'anthropic-messages': (payload) => {
     const request = z.looseObject({ output_config: Part }).parse(payload);
 
     return { ...request, output_config: { ...request.output_config, format: { type: 'json_schema', schema: SCHEMA } } };
   },
-  google: (payload) => {
+  'google-generative-ai': (payload) => {
     const request = z.looseObject({ config: Part }).parse(payload);
     const format = { responseMimeType: 'application/json', responseJsonSchema: SCHEMA };
 
     return { ...request, config: { ...request.config, ...format } };
   },
-  openai: (payload) => {
+  'openai-responses': (payload) => {
     const request = z.looseObject({ text: Part }).parse(payload);
     const format = { type: 'json_schema', name: 'title', strict: true, schema: SCHEMA };
 
     return { ...request, text: { ...request.text, format } };
   },
-} as const satisfies Record<ModelProvider, NonNullable<StreamOptions['onPayload']>>;
+};
 
 export type TitleHost = {
   env: Env;
@@ -149,7 +153,9 @@ export async function writeTitle(host: TitleHost): Promise<void> {
         reasoning: TITLE_EFFORT,
         maxTokens: TITLE_MAX_TOKENS,
         signal: AbortSignal.timeout(host.env.TITLE_TIMEOUT_MS),
-        onPayload: WITH_FORMAT[provider],
+        onPayload: WITH_FORMAT[model.api],
+        // Undefined elsewhere. pi-ai adds it to the requests of a chat, and this one isn't told to be of any.
+        headers: getOpenCodeSessionHeaders(model, store.id),
       },
     );
 

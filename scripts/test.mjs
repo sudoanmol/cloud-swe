@@ -1,6 +1,6 @@
 // Runs the test suite in Docker Compose; each flag swaps one double for the real service (--github: real GitHub on the
-// scratch repository, --anthropic, --google, --openai: that provider's billed real models, --opencode: OpenAI's, billed
-// by OpenCode), and flags compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
+// scratch repository, --anthropic, --google, --openai, --opencode, --opencode-go: that provider's billed real models), and
+// flags compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,7 +12,9 @@ const FLAGS = {
   '--anthropic': { needs: ['ANTHROPIC_API_KEY'] },
   '--google': { needs: ['GEMINI_API_KEY'] },
   '--openai': { needs: ['OPENAI_API_KEY'] },
-  '--opencode': { needs: ['OPENCODE_API_KEY'] },
+  // One key pays at both, so each says that it is meant.
+  '--opencode': { needs: ['OPENCODE_API_KEY'], sets: { OPENCODE: '1' } },
+  '--opencode-go': { needs: ['OPENCODE_API_KEY'], sets: { OPENCODE_GO: '1' } },
 };
 
 const args = process.argv.slice(2);
@@ -21,22 +23,22 @@ const flags = new Set(args.filter((arg) => !files.includes(arg)));
 
 if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
   throw new Error(
-    'Usage: bun run test [--github] [--anthropic] [--google] [--openai] [--opencode] [server/test/<folder>/<name>.test.ts …]',
+    'Usage: bun run test [--github] [--anthropic] [--google] [--openai] [--opencode] [--opencode-go] [server/test/<folder>/<name>.test.ts …]',
   );
 }
 
 const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake' };
 
-for (const [flag, { needs, sets }] of Object.entries(FLAGS)) {
-  if (!flags.has(flag)) {
-    // Compose would otherwise read them from the root .env.
-    for (const name of needs) env[name] = '';
-    continue;
-  }
+// Compose would otherwise read them from the root .env.
+for (const { needs, sets = {} } of Object.values(FLAGS))
+  for (const name of [...needs, ...Object.keys(sets)]) env[name] = '';
 
+for (const [flag, { needs, sets }] of Object.entries(FLAGS)) {
+  if (!flags.has(flag)) continue;
   const missing = needs.filter((name) => !process.env[name]);
 
   if (missing.length > 0) throw new Error(`${flag} requires ${missing.join(' and ')} in the environment`);
+  for (const name of needs) env[name] = process.env[name];
   Object.assign(env, sets);
 }
 

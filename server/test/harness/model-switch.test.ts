@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { ModelProvider } from '@cloud-swe/protocol';
+import { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { threadTools } from '../../src/harness/orchestrator.ts';
@@ -9,21 +9,16 @@ import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { noImages, noThreads } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
+import { PAYERS, paying } from '../support/prompt-cache.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call } from '../support/rig.ts';
 import { runnerRig } from '../support/runner-rig.ts';
 import { answerFetch, realFetch } from '../support/server.ts';
 
-const MODELS = {
-  anthropic: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
-  google: { provider: 'google', id: 'gemini-4-neon', effort: 'high' },
-  openai: { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' },
-} as const;
-
 const words = (count: number) => 'word '.repeat(count);
 
-/** A chat whose model is one of the three real providers' doubles, with a tool that can change it. */
-async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic', 'google', 'openai']) {
+/** A chat whose model is one of the real providers' doubles, with a tool that can change it. */
+async function chat(script: Said[], keys: readonly ModelProvider[] = ModelProvider.options) {
   const world = providers(...script);
   answerFetch(world.outbound);
 
@@ -32,7 +27,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
     description: 'Looks at something',
     parameters: z.object({
       at: z.string(),
-      next: z.enum(['anthropic', 'google', 'openai']).optional(),
+      next: ModelProvider.optional(),
       notes: z.string().optional(),
     }),
     execute: async ({ at, next }) => {
@@ -51,7 +46,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
     },
   });
 
-  const models = sessionModels({ modelKey: (provider) => (keys.includes(provider) ? 'key' : undefined) }, noImages);
+  const models = sessionModels(paying(keys), noImages);
 
   const tools = [look];
   const runner = await runnerRig(tools, { models });
@@ -60,7 +55,7 @@ async function chat(script: Said[], keys: readonly ModelProvider[] = ['anthropic
   const rig = {
     ...runner,
     ...world,
-    switchTo: (provider: ModelProvider) => runner.transcript.setModel(runner.conversationId, MODELS[provider]),
+    switchTo: (provider: ModelProvider) => runner.transcript.setModel(runner.conversationId, PAYERS[provider].model),
     /** Sends a message and waits for the end of its run, which is what its status then says. */
     ask: async (text: string) => {
       const { operationId } = runner.send(text);
@@ -153,6 +148,32 @@ test('the model can change between a tool call and the next request, whoever mad
   );
 
   assert.equal(rig.asked.at(-1)?.results.length, 7);
+});
+
+test('a chat moves between those who sell the same model, and none gets what another has signed', async () => {
+  const order = ['openai', 'chatgpt', 'opencode', 'openai', 'opencode-go', 'anthropic', 'chatgpt'] as const;
+  await using rig = await chat([
+    ...order.map((_, at) => ({
+      thinking: `Thought ${at}`,
+      calls: [look(`${at}`, { next: order[at + 1] })],
+    })),
+    { text: 'Done' },
+  ]);
+
+  rig.switchTo(order[0]);
+  assert.equal((await rig.ask('Look around'))?.status, 'done', rig.refused.join());
+  assert.deepEqual(rig.refused, []);
+  assert.deepEqual(
+    rig.asked.map(({ provider }) => provider),
+    [...order, 'chatgpt'],
+  );
+  assert.equal(rig.asked.at(-1)?.results.length, order.length);
+
+  // Each gets back what it signed itself.
+  const [, , , again] = rig.asked;
+  assert.match(again?.body ?? '', /Thought 0/);
+  assert.doesNotMatch(again?.body ?? '', /Thought [12]/);
+  assert.match(rig.asked.at(-1)?.body ?? '', /Thought 1.*Thought 6/);
 });
 
 test('a chat too long for the model it moves to is summarized by that model first', async () => {

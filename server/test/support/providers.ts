@@ -1,7 +1,7 @@
 import type { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { cacheable } from './prompt-cache.ts';
+import { cacheable, type Lab, labOf } from './prompt-cache.ts';
 import type { Call } from './rig.ts';
 
 /**
@@ -27,19 +27,21 @@ export type Asked = {
   results: string[];
   images: number;
   tokens: number;
+  /** The conversation that OpenCode is told it belongs to. */
+  session: string | null;
 };
 
 // Fewer than an estimate expects, as in a chat full of code.
 const CHARS_PER_TOKEN = 2.5;
 
 // The most a request may hold, as each provider documents it for the models a session offers.
-const WINDOW: Record<ModelProvider, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000 };
+const WINDOW: Record<Lab, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000 };
 
 // The shortest prompt that each provider caches, as it documents it. Gemini also reads the last 2,050 tokens again.
-const SHORTEST_CACHED: Record<ModelProvider, number> = { anthropic: 512, google: 4096, openai: 1024 };
+const SHORTEST_CACHED: Record<Lab, number> = { anthropic: 512, google: 4096, openai: 1024 };
 const GEMINI_READS_AGAIN = 2050;
 
-const TOO_LONG: Record<ModelProvider, string> = {
+const TOO_LONG: Record<Lab, string> = {
   anthropic: 'prompt is too long',
   google: 'The input token count exceeds the maximum number of tokens allowed',
   openai: 'Your input exceeds the context window of this model',
@@ -50,8 +52,8 @@ const NOT_SIGNED = 'skip_thought_signature_validator';
 // What a call's ID and a tool's name may be.
 const NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
-/** What a model signs its thinking with. No other one accepts it. */
-const signature = (model: string) => Buffer.from(`signed by ${model}`.padEnd(33)).toString('base64');
+/** What a model signs its thinking with. No other one accepts it, nor the same one when somebody else pays for it. */
+const signature = (signer: string) => Buffer.from(`signed by ${signer}`.padEnd(48)).toString('base64');
 
 function need(isTrue: boolean, problem: string): asserts isTrue {
   if (!isTrue) throw new Error(problem);
@@ -81,7 +83,7 @@ const AnthropicRequest = z.looseObject({
   messages: z.array(z.looseObject({ role: z.string(), content: z.union([z.string(), z.array(AnthropicBlock)]) })),
 });
 
-function checkAnthropic(body: unknown, model: string): Checked {
+function checkAnthropic(body: unknown, signer: string): Checked {
   const { messages } = AnthropicRequest.parse(body);
   const checked: Checked = { results: [], images: 0 };
   let open: string[] = [];
@@ -99,7 +101,7 @@ function checkAnthropic(body: unknown, model: string): Checked {
 
     for (const block of blocks)
       if (block.type === 'thinking')
-        need(block.signature === signature(model), 'Invalid `signature` in `thinking` block');
+        need(block.signature === signature(signer), 'Invalid `signature` in `thinking` block');
 
     for (const { content: result } of results) {
       const parts = typeof result === 'string' ? [{ type: 'text', text: result }] : result;
@@ -131,7 +133,7 @@ const GoogleRequest = z.looseObject({
   contents: z.array(z.looseObject({ role: z.enum(['user', 'model']), parts: z.array(GooglePart).min(1) })),
 });
 
-function checkGoogle(body: unknown, model: string): Checked {
+function checkGoogle(body: unknown, signer: string): Checked {
   const { contents } = GoogleRequest.parse(body);
   const checked: Checked = { results: [], images: 0 };
   let open: string[] = [];
@@ -150,7 +152,10 @@ function checkGoogle(body: unknown, model: string): Checked {
     open = calls.flatMap(({ functionCall }) => (functionCall ? [functionCall.id] : []));
 
     for (const { thoughtSignature: signed } of parts)
-      need(signed === undefined || signed === signature(model) || signed === NOT_SIGNED, 'Corrupted thought signature');
+      need(
+        signed === undefined || signed === signature(signer) || signed === NOT_SIGNED,
+        'Corrupted thought signature',
+      );
 
     need(
       at < turn || calls.length === 0 || calls[0]?.thoughtSignature !== undefined,
@@ -179,7 +184,7 @@ const OpenAiItem = z.looseObject({
 
 const OpenAiRequest = z.looseObject({ input: z.array(OpenAiItem) });
 
-function checkOpenAi(body: unknown, model: string): Checked {
+function checkOpenAi(body: unknown, signer: string): Checked {
   const { input } = OpenAiRequest.parse(body);
   const checked: Checked = { results: [], images: 0 };
   const callIds = (type: string) => input.flatMap((item) => (item.type === type ? [item.call_id ?? ''] : []));
@@ -190,7 +195,7 @@ function checkOpenAi(body: unknown, model: string): Checked {
       need(id === undefined || id.startsWith('fc_'), `Expected an ID that begins with 'fc'`);
 
     if (type === 'reasoning') {
-      need(signed === signature(model), 'The encrypted content could not be verified');
+      need(signed === signature(signer), 'The encrypted content could not be verified');
       need(input[at + 1]?.type !== undefined, 'reasoning was provided without its required following item');
     }
 
@@ -205,6 +210,22 @@ function checkOpenAi(body: unknown, model: string): Checked {
 
 const CHECKS = { anthropic: checkAnthropic, google: checkGoogle, openai: checkOpenAi };
 
+// What OpenAI refuses of a sign-in with ChatGPT.
+const NOT_ON_A_PLAN = ['max_output_tokens', 'prompt_cache_options', 'prompt_cache_retention', 'temperature'];
+
+/** What a payer asks of a request beside what the model's lab does. */
+function checkPayer(provider: ModelProvider, body: object, headers: Headers) {
+  if (provider === 'chatgpt') {
+    for (const name of NOT_ON_A_PLAN) need(!(name in body), `Unsupported parameter: ${name}`);
+    need(!JSON.stringify(body).includes('"configuration_update"'), 'Unsupported item: configuration_update');
+  }
+
+  if (provider.startsWith('opencode')) {
+    need(headers.has('x-opencode-session'), 'No x-opencode-session');
+    need(headers.get('user-agent') === 'cloud-swe', 'Not our own user agent');
+  }
+}
+
 const stream = (
   events: readonly ({ type: string; [key: string]: unknown } | { candidates: object[]; usageMetadata: object })[],
 ) =>
@@ -217,11 +238,11 @@ const stream = (
     },
   );
 
-type Answer = (said: Said, model: string, tokens: number, cached: number) => Response;
+type Answer = (said: Said, signer: string, tokens: number, cached: number) => Response;
 
-const anthropicAnswer: Answer = ({ thinking, text, calls = [], by }, model, tokens, cached) => {
+const anthropicAnswer: Answer = ({ thinking, text, calls = [], by }, signer, tokens, cached) => {
   const blocks = [
-    ...(thinking === undefined ? [] : [{ type: 'thinking', thinking, signature: signature(model) }]),
+    ...(thinking === undefined ? [] : [{ type: 'thinking', thinking, signature: signature(signer) }]),
     ...(text === undefined ? [] : [{ type: 'text', text }]),
     ...calls.map(({ id, name, arguments: input }) => ({ type: 'tool_use', id, name, input })),
   ];
@@ -238,7 +259,7 @@ const anthropicAnswer: Answer = ({ thinking, text, calls = [], by }, model, toke
   return stream([
     {
       type: 'message_start',
-      message: { id: 'msg', type: 'message', role: 'assistant', model: by ?? model, content: [], usage },
+      message: { id: 'msg', type: 'message', role: 'assistant', model: by, content: [], usage },
     },
     ...blocks.flatMap((block, index) => [
       {
@@ -259,7 +280,7 @@ const anthropicAnswer: Answer = ({ thinking, text, calls = [], by }, model, toke
   ]);
 };
 
-const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cached) =>
+const googleAnswer: Answer = ({ thinking, text, calls = [] }, signer, tokens, cached) =>
   stream([
     {
       candidates: [
@@ -272,7 +293,7 @@ const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cac
               // Only the first of the calls made together is signed.
               ...calls.map(({ id, name, arguments: args }, at) => ({
                 functionCall: { id, name, args },
-                ...(at === 0 && { thoughtSignature: signature(model) }),
+                ...(at === 0 && { thoughtSignature: signature(signer) }),
               })),
             ],
           },
@@ -288,7 +309,7 @@ const googleAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cac
     },
   ]);
 
-const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cached) => {
+const openAiAnswer: Answer = ({ thinking, text, calls = [] }, signer, tokens, cached) => {
   const id = crypto.randomUUID();
 
   const items = [
@@ -299,7 +320,7 @@ const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cac
             type: 'reasoning',
             id: `rs_${id}`,
             summary: [{ type: 'summary_text', text: thinking }],
-            encrypted_content: signature(model),
+            encrypted_content: signature(signer),
           },
         ]),
     ...(text === undefined
@@ -334,17 +355,26 @@ const openAiAnswer: Answer = ({ thinking, text, calls = [] }, model, tokens, cac
 
 const ANSWERS = { anthropic: anthropicAnswer, google: googleAnswer, openai: openAiAnswer };
 
-const HOSTS: Readonly<Record<string, ModelProvider>> = {
-  'api.anthropic.com': 'anthropic',
-  'generativelanguage.googleapis.com': 'google',
-  'api.openai.com': 'openai',
-};
-
 /** The provider a request goes to, or undefined for any other address. */
-export const providerOf = (url: string) => HOSTS[new URL(url).hostname];
+export function providerOf({ url, headers }: Pick<Request, 'url' | 'headers'>): ModelProvider | undefined {
+  const { hostname, pathname } = new URL(url);
+
+  switch (hostname) {
+    case 'api.anthropic.com':
+      return 'anthropic';
+    case 'generativelanguage.googleapis.com':
+      return 'google';
+    case 'api.openai.com':
+      return headers.get('authorization')?.startsWith('Bearer sk-') ? 'openai' : 'chatgpt';
+    case 'opencode.ai':
+      return pathname.startsWith('/inference/go/') ? 'opencode-go' : 'opencode';
+    default:
+      return undefined;
+  }
+}
 
 /**
- * The three providers, answering a script in its order. Each checks a request as the real one does and refuses it with
+ * The providers, answering a script in its order. Each checks a request as the real one does and refuses it with
  * status 400. `asked` holds the requests they took, `refused` why they took none.
  */
 export const providers = (...script: Said[]) => answering(() => script.shift());
@@ -359,7 +389,7 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
   /** Keeps the request, and says how many tokens of it were there already. Nothing is ever forgotten. */
   const cachedTokens = (request: Asked) => {
     // Claude keeps only what is marked.
-    if (request.provider === 'anthropic' && !request.body.includes('"cache_control"')) return 0;
+    if (labOf(request.model) === 'anthropic' && !request.body.includes('"cache_control"')) return 0;
     let beginning = '';
     let chars = 0;
     let found = 0;
@@ -371,27 +401,37 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
       beginnings.add(beginning);
     }
 
-    const most = request.tokens - (request.provider === 'google' ? GEMINI_READS_AGAIN : 0);
+    const most = request.tokens - (labOf(request.model) === 'google' ? GEMINI_READS_AGAIN : 0);
     const cached = Math.min(Math.floor(found / CHARS_PER_TOKEN), most);
 
-    return cached < SHORTEST_CACHED[request.provider] ? 0 : cached;
+    return cached < SHORTEST_CACHED[labOf(request.model)] ? 0 : cached;
   };
 
   const outbound = async (request: Request) => {
     const { pathname } = new URL(request.url);
-    const provider = providerOf(request.url);
+    const provider = providerOf(request);
 
     if (!provider) return undefined;
     const body = await request.text();
-    const parsed: unknown = JSON.parse(body);
+    const parsed = z.looseObject({}).parse(JSON.parse(body));
     const model = /\/models\/([^:]+):/.exec(pathname)?.[1] ?? z.looseObject({ model: z.string() }).parse(parsed).model;
+    const lab = labOf(model);
+    const signer = `${provider} ${model}`;
     const tokens = Math.ceil(body.length / CHARS_PER_TOKEN);
 
     let taken: Asked;
 
     try {
-      taken = { provider, model, body, tokens, ...CHECKS[provider](parsed, model) };
-      need(tokens <= WINDOW[provider], TOO_LONG[provider]);
+      taken = {
+        provider,
+        model,
+        body,
+        tokens,
+        session: request.headers.get('x-opencode-session'),
+        ...CHECKS[lab](parsed, signer),
+      };
+      checkPayer(provider, parsed, request.headers);
+      need(tokens <= WINDOW[lab], TOO_LONG[lab]);
       asked.push(taken);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -407,12 +447,12 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
     const { status } = said;
     if (status) return Response.json({ error: { message: status === 529 ? 'Overloaded' : 'Refused' } }, { status });
 
-    return ANSWERS[provider](said, model, said.tokens ?? tokens, said.cached ?? cached);
+    return ANSWERS[lab]({ ...said, by: said.by ?? model }, signer, said.tokens ?? tokens, said.cached ?? cached);
   };
 
   /** The same for a rig, which has read the request already. */
-  const answer = async (body: string, { url }: Request) => {
-    const response = await outbound(new Request(url, { method: 'POST', body }));
+  const answer = async (body: string, { url, headers }: Request) => {
+    const response = await outbound(new Request(url, { method: 'POST', body, headers }));
 
     if (!response) throw new Error(`No model answers ${url}`);
 

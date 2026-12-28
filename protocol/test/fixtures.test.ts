@@ -8,7 +8,7 @@ import { Account, ListRepositoriesResponse } from '../src/account.ts';
 import { Attachment } from '../src/attachments.ts';
 import { BackgroundCommand, BackgroundOutput } from '../src/background.ts';
 import { Changes, GitRefs } from '../src/changes.ts';
-import { AuthToken, ModelCredentialStatus } from '../src/credentials.ts';
+import { AuthToken, ModelCredentialStatus, StartChatGptSignInResponse } from '../src/credentials.ts';
 import { EnvironmentView, ListEnvironmentsResponse, SecretRequest } from '../src/environments.ts';
 import { DirectoryListing, FileContent, FileSearchResult } from '../src/files.ts';
 import {
@@ -586,6 +586,16 @@ const FIXTURES = new Map<string, Sample>([
           { ...mcpServer, auth: 'none', tools: null },
           { ...mcpServer, name: 'notes', origin: 'http://localhost:3000', auth: 'key', tools: 4 },
         ],
+      },
+    ],
+  ],
+  [
+    'without-app/StartChatGptSignInResponse',
+    [
+      StartChatGptSignInResponse,
+      {
+        url: 'https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&state=aZ3',
+        redirectUrl: 'http://127.0.0.1:1455/auth/callback',
       },
     ],
   ],

@@ -12,6 +12,7 @@ import { cleanTitle, TITLE_INPUT_LIMIT, titleRequest, writeTitle } from '../../s
 import { baseRepo, fakeSession, noImages, storedSession, transcriptOf } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { generatedTitle, providerError, titleAnswer, titledMessage } from '../support/model-answer.ts';
+import { paying } from '../support/prompt-cache.ts';
 import { providers } from '../support/providers.ts';
 import { printed, waitFor } from '../support/rig.ts';
 import { answerFetch, realFetch, settings } from '../support/server.ts';
@@ -76,7 +77,7 @@ test('every provider is asked for the title as JSON', async () => {
         env: readEnv({ ...settings, DATA_DIR: 'unused' }),
         store,
         inputs,
-        models: sessionModels({ modelKey: () => 'key' }, noImages),
+        models: sessionModels(paying(), noImages),
         secrets: () => [],
         provider,
         changed: () => {},
@@ -84,6 +85,7 @@ test('every provider is asked for the title as JSON', async () => {
 
       assert.deepEqual(world.refused, []);
       assert.match(world.asked[0]?.body ?? '', /"additionalProperties":false/, provider);
+      assert.equal(world.asked[0]?.session, provider.startsWith('opencode') ? store.id : null);
       assert.equal(store.requireSession().title, 'Fix the parser');
       store.db.close();
     }

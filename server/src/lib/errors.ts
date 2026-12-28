@@ -98,6 +98,7 @@ const API_ERRORS = {
     message: "That file type can't be attached. Attach a PNG, JPEG, GIF or WebP image.",
   },
   invalid_sign_in_code: { status: 400, message: 'That sign-in expired or was already used. Sign in again.' },
+  chatgpt_sign_in_failed: { status: 502, message: "ChatGPT didn't complete the sign-in. Start it again." },
   invalid_redirect: {
     status: 400,
     message: "This sign-in can't return to your app. Update the app, then sign in again.",
@@ -168,7 +169,7 @@ const API_ERRORS = {
   },
   model_unavailable: {
     status: 503,
-    message: 'Add your {provider} API key in Settings, then try again.',
+    message: '{step} in Settings, then try again.',
   },
   cancel_unconfirmed: { status: 503, message: "We couldn't confirm the work was stopped. Try cancelling again." },
   internal_error: { status: 500, message: 'Something went wrong on our side. Try again in a moment.' },

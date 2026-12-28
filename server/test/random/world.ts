@@ -17,7 +17,10 @@ import { Time } from './time.ts';
 const { newProcess } = await import('./process.ts');
 const { settings, signIn } = await import('../support/server.ts');
 const { answering } = await import('../support/providers.ts');
-const { breaksAt, LABS } = await import('../support/prompt-cache.ts');
+const { breaksAt, FAKE_KEYS, PAYERS } = await import('../support/prompt-cache.ts');
+
+// A sign-in with ChatGPT takes OpenAI's own page, and has its own tests.
+const WITH_KEY = Object.values(PAYERS).flatMap(({ setting, ...payer }) => (setting ? [{ setting, ...payer }] : []));
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -89,13 +92,13 @@ export class World {
   #folders = 0;
   readonly #console = console.error;
   readonly #random: () => number;
-  /** Whose models the chats run at. */
-  readonly #lab: (typeof LABS)[keyof typeof LABS];
+  /** Who the chats are paid to. */
+  readonly #payer: (typeof WITH_KEY)[number];
   readonly #models = answering((asked) => this.#answer(asked));
 
   constructor(seed: number) {
     this.#random = numbers(seed);
-    this.#lab = Object.values(LABS)[seed % 3] ?? LABS.anthropic;
+    this.#payer = WITH_KEY[seed % WITH_KEY.length] ?? { ...PAYERS.anthropic, setting: 'ANTHROPIC_API_KEY' };
     this.boxes = new Boxes(this.time, () => 1 + Math.floor(this.#random() * 40));
     Math.random = this.#random;
     crypto.randomUUID = () => this.#uuid();
@@ -161,7 +164,7 @@ export class World {
       DOCKER_SANDBOX_URL: HOST_URL,
       DOCKER_SANDBOX_TOKEN: 'fake-token',
       ARCHIVE_RETENTION_DAYS: String(RETENTION_DAYS),
-      ...(this.#hasKey && { [this.#lab.setting]: this.#lab.key }),
+      ...(this.#hasKey && { [this.#payer.setting]: FAKE_KEYS[this.#payer.setting] }),
     });
     const services = new Services(env);
     services.db.sql.run('PRAGMA synchronous = OFF');
@@ -317,7 +320,7 @@ export class World {
     );
     const beginning = JSON.stringify([summaries, this.chats().find(({ id }) => id === chat)?.conversation]);
     const isAnew = last?.beginning !== beginning;
-    const broken = last && !isAnew && now - last.at < this.#lab.keepsMs && breaksAt(last.asked, asked);
+    const broken = last && !isAnew && now - last.at < this.#payer.keepsMs && breaksAt(last.asked, asked);
 
     // It is what the last answer was given to. A request that failed since may have held more, and the next one does again.
     if (broken && isWarming && !breaksAt(asked, last.asked)) {
@@ -457,7 +460,7 @@ export class World {
   }
 
   newChat() {
-    this.#ask('POST', '/sessions', { operationId: crypto.randomUUID(), model: this.#lab.model });
+    this.#ask('POST', '/sessions', { operationId: crypto.randomUUID(), model: this.#payer.model });
   }
 
   say(chat: { id: string; conversation: string }, mode: string, turns: Turn[]) {
@@ -576,8 +579,8 @@ export class World {
   #setKey(isThere: boolean) {
     if (isThere === this.#hasKey) return;
     this.#hasKey = isThere;
-    const path = `/credentials/models/${this.#lab.model.provider}`;
-    if (isThere) this.#ask('PUT', path, { key: this.#lab.key });
+    const path = `/credentials/models/${this.#payer.model.provider}`;
+    if (isThere) this.#ask('PUT', path, { key: FAKE_KEYS[this.#payer.setting] });
     else this.#ask('DELETE', path);
   }
 

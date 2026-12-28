@@ -10,7 +10,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | --------------- | ---------------------------------------------------------------------------- |
 | `lib/`          | Small helpers with no feature of their own: errors, IDs, locks, timers, text |
 | `db/`           | `state.db`: tables, access, sealing                                          |
-| `account/`      | Sign-in, model keys, models, GitHub's App and account                        |
+| `account/`      | Sign-in, what pays for models, models, GitHub's App and account              |
 | `sandboxes/`    | Creating, waking, pausing and deleting sandboxes; one client per provider    |
 | `harness/`      | The agent's loop, its transcript and queue, subagents, and tools in general  |
 | `environments/` | Variables, network secrets, and putting both into a sandbox                  |
@@ -67,18 +67,17 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 
 Each swaps one double for the real service and needs its variables: `bun --env-file=.env scripts/test.mjs <flags>`. They combine.
 
-| Flag                                  | Real                                                                    | Cost        |
-| ------------------------------------- | ----------------------------------------------------------------------- | ----------- |
-| `--github`                            | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up                        | Free        |
-| `--anthropic`, `--google`, `--openai` | That provider's models                                                  | Cents       |
-| `--opencode`                          | OpenAI's models through OpenCode, in the test of the prompt cache alone | Cents       |
-| `--github --anthropic`                | Also a real model in a sandbox with real GitHub, secrets included       | About $0.05 |
+| Flag                                                                 | Real                                                              | Cost        |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------- |
+| `--github`                                                           | GitHub, on `sudoanmol/cloud-swe-e2e`, cleaned up                  | Free        |
+| `--anthropic`, `--google`, `--openai`, `--opencode`, `--opencode-go` | That provider's models                                            | Cents       |
+| `--github --anthropic`                                               | Also a real model in a sandbox with real GitHub, secrets included | About $0.05 |
 
 Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
-**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, with `--opencode` in place of `--openai` for an account there. It prints what each request read and cost. Google promises no cache, so run a failure at Gemini once more before you look for a bug.
+**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, and with `--opencode` or `--opencode-go` for an account there. It prints what each request read and cost. ChatGPT has no flag, because only a person signs in to it: run a chat on it and see that the server logs no `Prompt cache lost`. Google promises no cache, so run a failure at Gemini once more before you look for a bug.
 
 ### Benchmark
 
@@ -109,6 +108,7 @@ Run the last after changing `prompts/environment.md` or the `request_network_sec
 
 - Order of admission isn't order of runs. The run that ended last is the message with the highest `placed_entry_id` (`lastPlaced` in `harness/inputs.ts`).
 - pi-ai decides what is retried by reading an error's text, so each text in `harness/failures.ts` must keep its class (`server/test/sessions/model-errors.test.ts`).
+- pi-ai writes the causes of an error it is given into the answer, which is stored: throw it none that holds a provider's words.
 - With tools in a request to Anthropic, pi-ai adds one deferred `__pi_deferred_placeholder__`. The model never sees it, and it keeps the cache warm when tools change later.
 - On Sonnet and Opus, an answer after a tool result arrives in one piece, so test live streaming on a message that needs no tool.
 - A zod object keeps the schema's order of keys, not the input's: compare stored JSON only with JSON that went through the same schema.
