@@ -10,6 +10,7 @@ import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { noImages, userSaid } from '../support/fakes.ts';
+import { breaksAt, LABS } from '../support/prompt-cache.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, waitFor } from '../support/rig.ts';
 import { refuses, runnerRig, says, saysCut } from '../support/runner-rig.ts';
@@ -50,7 +51,7 @@ test('a summary the model was too busy for is asked for again, as an answer is',
   rig.answer(
     refuses('overloaded'),
     refuses('rate_limited'),
-    says('What was said'),
+    says('## Goal\nWhat was said\n\n## Next Steps\n1. Go on'),
     refuses('overloaded'),
     says('Done'),
   );
@@ -59,7 +60,7 @@ test('a summary the model was too busy for is asked for again, as an answer is',
   await rig.pass(await rig.retryIn());
   // The answer after it has all its tries again.
   assert.ok((await rig.retryIn()) <= 2000);
-  assert.equal(rig.summary(), 'What was said');
+  assert.match(rig.summary() ?? '', /What was said/);
   await rig.pass(2000);
   await rig.idle();
   assert.deepEqual([rig.input(operationId)?.status, rig.asked()], ['done', 5]);
@@ -150,6 +151,7 @@ async function cachedChat({ model = CLAUDE, answers }: { model?: RunModel; answe
       return newest?.kind === 'compaction' ? newest.compaction.summary : undefined;
     },
     refused: world.refused,
+    asked: world.asked,
     /** Whether the last request but the answer's told the chat as text. */
     isToldAsText: () => world.asked.at(-2)?.body.includes('<conversation>') ?? false,
     sent: () => world.asked.map(({ body }) => Sent.parse(plain(JSON.parse(body)))),
@@ -172,6 +174,16 @@ test('a summary is asked for over the chat as the provider has it in its cache, 
   const added = JSON.stringify(summary.messages.slice(last.messages.length));
   assert.match(added, /do NOT call a tool/);
   assert.match(added, /"effort":"low"/);
+});
+
+test('where a changed effort would lose the cache, a summary has the one that the chat has', async () => {
+  const text = '## Goal\nShip it\n\n## Next Steps\n1. Test it';
+  await using rig = await cachedChat({ model: LABS.google.model, answers: [{ text }] });
+  assert.equal(await rig.compact(), text);
+  assert.equal(rig.isToldAsText(), false);
+  const [, last, summary] = rig.asked;
+  assert.ok(last && summary);
+  assert.equal(breaksAt(last, summary), undefined);
 });
 
 test('a request that the provider refused changes nothing about what it has in its cache', async () => {
@@ -257,7 +269,7 @@ test('results that the model has not read yet stay whole, also when a message ca
   let asked = '';
   rig.answer(
     says('Reading', ...['one', 'two', 'three'].map((name) => call('big', { name }))),
-    says('What was said'),
+    says('## Goal\nWhat was said\n\n## Next Steps\n1. Go on'),
     (context) => {
       asked = JSON.stringify(context.messages);
 

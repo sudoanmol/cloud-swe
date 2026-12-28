@@ -113,7 +113,7 @@ test('the tenth summary still has the first message as it was written, and none 
   const sizes: number[] = [];
 
   for (let round = 1; round <= 10; round++) {
-    rig.answer(says(WORK), says(`## Goal\nSummary ${round}`), says('Went on'));
+    rig.answer(says(WORK), says(`## Goal\nThe thing\n\n## Next Steps\nSummary ${round}`), says('Went on'));
     rig.send(`Round ${round}`);
     await rig.idle();
     rig.send('Go on');
@@ -139,7 +139,7 @@ test('a summary makes room for a while, however much the person writes', async (
       if (!JSON.stringify(messages).includes('structured context checkpoint summary')) return says('Done');
       summarized.push(round);
 
-      return says(`## Goal\n${'summary '.repeat(4000)}`);
+      return says(`## Goal\n${'summary '.repeat(4000)}\n\n## Next Steps\n1. Go on`);
     };
 
     rig.answer(step, step);
@@ -161,7 +161,7 @@ test('a rewind to before a summary goes on without it, and the next one quotes o
   const cut = rig.send('Take this back');
   await rig.idle();
   rig.shrink(60_000);
-  rig.answer(says('## Goal\nFirst summary'), says('Three'));
+  rig.answer(says('## Goal\nFirst summary\n\n## Next Steps\n1. Go on'), says('Three'));
   const asked = await askedOver(rig, 'More');
   assert.match(asked, /Keep this[^]*Take this back[^]*First summary/);
 
@@ -185,7 +185,7 @@ test('a rewind to before a summary goes on without it, and the next one quotes o
 test('a subagent has its task as it was given after a summary', async () => {
   await using rig = await runnerRig();
   rig.shrink(60_000);
-  rig.answer(says(WORK), says(WORK), says('## Goal\nReview'), says('Done'));
+  rig.answer(says(WORK), says(WORK), says('## Goal\nReview\n\n## Next Steps\n1. Go on'), says('Done'));
   rig.send('Review `a.ts` and say OK or not OK', {
     ...from('task', PARENT),
     before: '[Task]\n',

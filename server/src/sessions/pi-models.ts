@@ -133,7 +133,9 @@ function purposeOf({ sessionId, cacheRetention, maxTokens }: StreamOptions = {})
   if (sessionId === undefined) return 'title';
   if (maxTokens === 1) return 'warming';
 
-  return cacheRetention === 'none' || maxTokens === SUMMARY_TOKENS ? 'compaction' : 'answer';
+  const isSummary = maxTokens === SUMMARY_TOKENS.low || maxTokens === SUMMARY_TOKENS.own;
+
+  return cacheRetention === 'none' || isSummary ? 'compaction' : 'answer';
 }
 
 /** A provider as a session uses it: each request carries the bytes of its images, and no error of its own gets out. */

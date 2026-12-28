@@ -324,8 +324,7 @@ for (const provider of ModelProvider.options)
         'the first message',
         'the next one, just in time',
         'the one after that',
-        // Asked over the chat itself, and elsewhere over a text.
-        ...(provider === 'google' ? [] : ['a summary']),
+        'a summary',
         'the one after the summary',
         'the last one',
       ],

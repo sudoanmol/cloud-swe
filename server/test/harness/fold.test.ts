@@ -293,7 +293,9 @@ test('what a summary kept as it is stays so until the model has answered over it
 
 test('OpenAI keeps a chat in its cache for longer', () => {
   const chat = chatOf(Array(16).fill([{}])).map((entry) =>
-    entry.kind === 'assistant' ? { ...entry, message: { ...entry.message, provider: 'openai' } } : entry,
+    entry.kind === 'assistant'
+      ? { ...entry, message: { ...entry.message, provider: 'openai', api: 'openai-responses' } }
+      : entry,
   );
   const foldsAfter = (minutes: number) => {
     const model = { provider: 'openai', id: 'some-model' };

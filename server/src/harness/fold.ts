@@ -13,9 +13,9 @@ const MIN_BYTES = 1000;
 
 /**
  * How long a provider keeps a prompt at least. After that, all of it is written again anyway. Google may keep one for a
- * day, but promises no more than Anthropic does.
+ * day, but promises no more than Anthropic does. It goes by the API, since a model behaves the same whoever is paid for it.
  */
-export const cacheLifetime = (provider: string) => (provider === 'openai' ? 30 : 5) * 60_000;
+export const cacheLifetime = (api: Api) => (api === 'openai-responses' ? 30 : 5) * 60_000;
 const MIN_SAVED = 2500;
 
 const HEAD_LINES = 2;
@@ -144,7 +144,7 @@ function isCacheCold(entries: readonly Entry[], { model, now, warmedAt }: State)
   if (!newest || newest.id < summary) return false;
   if (newest.message.provider !== model.provider || newest.message.model !== model.id) return true;
 
-  return now - Math.max(Date.parse(newest.createdAt), warmedAt) > cacheLifetime(model.provider);
+  return now - Math.max(Date.parse(newest.createdAt), warmedAt) > cacheLifetime(newest.message.api);
 }
 
 /**

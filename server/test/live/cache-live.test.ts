@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ModelProvider } from '@cloud-swe/protocol';
-import type { Usage } from '@earendil-works/pi-ai';
+import type { Api, Model, Usage } from '@earendil-works/pi-ai';
 
 import { PROVIDERS } from '../../src/account/models.ts';
 import { RESERVE_TOKENS } from '../../src/harness/context.ts';
@@ -27,6 +27,13 @@ const MODELS: Record<ModelProvider, string> = {
   openai: 'gpt-6.2-sol',
 };
 
+function modelOf(provider: ModelProvider): Model<Api> {
+  const model: Model<Api> | undefined = PROVIDERS[provider].getModels().find(({ id }) => id === MODELS[provider]);
+  assert.ok(model);
+
+  return model;
+}
+
 /** A request to the model, and what its provider counted. */
 type Sent = { step: string; isSummary: boolean; usage: Usage };
 
@@ -41,8 +48,7 @@ const LONG_WORDS = 'responsibilities characteristics recommendations administrat
 
 /** One chat, with its requests added to `sent` as they are answered. */
 async function chatAt(provider: ModelProvider, keys: Record<string, string>, answer: Answer, sent: Sent[]) {
-  const model = PROVIDERS[provider].getModels().find(({ id }) => id === MODELS[provider]);
-  assert.ok(model);
+  const model = modelOf(provider);
   const { contextWindow } = model;
   const choice = { provider, id: model.id };
 
@@ -103,19 +109,19 @@ async function chatAt(provider: ModelProvider, keys: Record<string, string>, ans
 }
 
 /**
- * The requests whose provider read the one before again, though it should have had it in its cache. A summary at Claude or
- * GPT is also one when the first answer was none: it is asked for again over a text, and only the second is kept.
+ * The requests whose provider read the one before again, though it should have had it in its cache. A summary is also one
+ * when the first answer was none: it is asked for again over a text, and only the second is kept.
  */
 const lost = (provider: ModelProvider, sent: readonly Sent[]) =>
-  sent.filter(({ step, isSummary, usage }, at) => {
+  sent.filter(({ step, usage }, at) => {
     const before = sent[at - 1];
 
     // The chat begins with the summary from here on.
     if (!before || before.isSummary) return false;
-    // Gemini takes no other effort in the middle of a chat, and a summary has one of its own.
-    if (provider === 'google' && (isSummary || (step === EFFORT && before.step !== EFFORT))) return false;
+    // Gemini takes no other effort in the middle of a chat.
+    if (provider === 'google' && step === EFFORT && before.step !== EFFORT) return false;
 
-    return promptTokens(before.usage) - usage.cacheRead > readAgain(provider);
+    return promptTokens(before.usage) - usage.cacheRead > readAgain(modelOf(provider).api);
   });
 
 const passOn =
@@ -169,8 +175,9 @@ for (const { name, provider, key, keys, ...more } of LIVE)
     }
 
     assert.ok(
-      // No request is held against a summary, which is short at Gemini: it is asked for over a text.
-      sent.slice(1).every(({ isSummary, usage }) => isSummary || promptTokens(usage) > readAgain(provider)),
+      sent
+        .slice(1)
+        .every(({ isSummary, usage }) => isSummary || promptTokens(usage) > readAgain(modelOf(provider).api)),
       'the chat is too short to tell',
     );
     assert.deepEqual(

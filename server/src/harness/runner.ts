@@ -50,10 +50,15 @@ const RETRY_WAIT = { baseDelayMs: 2000, maxAgentDelayMs: 60_000 };
  * only the few tokens behind its last message. Gemini reads its last 2,050 again, and all of it when fewer than 4,096
  * are left.
  */
-export const readAgain = (provider: string) => (provider === 'google' ? 2050 + 4096 : 1000);
+export const readAgain = (api: Api) => (api === 'google-generative-ai' ? 2050 + 4096 : 1000);
 /** How long the prompt was that this answers, as the provider counted it. */
 const promptTokens = ({ usage: { input, cacheRead, cacheWrite } }: AssistantMessage) => input + cacheRead + cacheWrite;
+/** Whether a model takes another effort in the middle of a chat. Elsewhere that changes how the request begins. */
+const changesEffort = ({ compat }: Model<Api>) =>
+  compat !== undefined && 'supportsMidConvoEffort' in compat && compat.supportsMidConvoEffort === true;
 const answeredBy = (model: Model<Api>, { responseModel }: AssistantMessage) => responseModel ?? model.id;
+// Thinking counts towards the output limit, and a summary needs little of it.
+const SUMMARY_EFFORT = 'low';
 const FAULT: Failure = { code: 'internal', message: 'The run ended because of an internal fault' };
 const NO_MODEL: Failure = { code: 'internal', message: 'The configured model is not available' };
 
@@ -645,14 +650,9 @@ export class Runner {
 
     if (!last || last.promptTokens === 0) return undefined;
     if (last.model.provider !== model.provider || last.model.id !== model.id) return undefined;
-    if (now - last.usedAt > cacheLifetime(model.provider)) return undefined;
+    if (now - last.usedAt > cacheLifetime(model.api)) return undefined;
 
-    // Elsewhere another effort changes how the request begins.
-    const keepsCache =
-      last.options.reasoning === effort ||
-      (model.compat && 'supportsMidConvoEffort' in model.compat && model.compat.supportsMidConvoEffort);
-
-    return keepsCache ? last : undefined;
+    return last.options.reasoning === effort || changesEffort(model) ? last : undefined;
   }
 
   /** Logs that the provider read less from its cache than it should have, unless this request had to begin another way. */
@@ -669,7 +669,7 @@ export class Runner {
     if (!last || answer.stopReason === 'error' || promptTokens(answer) === 0) return;
     // Once the person went back, the chat goes on from an earlier place.
     if (last.conversation !== conversation || last.answeredBy !== answeredBy(model, answer)) return;
-    if (last.promptTokens - cached <= readAgain(model.provider)) return;
+    if (last.promptTokens - cached <= readAgain(model.api)) return;
     if (imagesLeftOut(last.context.messages, model) !== imagesLeftOut(context.messages, model)) return;
 
     logEvent(
@@ -679,11 +679,16 @@ export class Runner {
     );
   }
 
-  /** The request for a summary that the provider reads from its cache, if it still has the chat there. */
-  #cachedSummary(model: Model<Api>, { entries, reason }: Shortening, now: number): Context | undefined {
-    const last = reason === 'overflow' ? undefined : this.#cached(model, 'low', now);
+  /**
+   * The request for a summary that the provider reads from its cache, if it still has the chat there, and its effort: a low
+   * one, or the chat's own where another would have the whole chat read anew.
+   */
+  #cachedSummary(model: Model<Api>, { entries, reason }: Shortening, now: number) {
+    const reasoning = changesEffort(model) ? SUMMARY_EFFORT : this.#lastRequest?.options.reasoning;
+    const last = reason === 'overflow' ? undefined : this.#cached(model, reasoning, now);
+    const context = last && cachedSummaryRequest(last.context, entries);
 
-    return last && cachedSummaryRequest(last.context, entries);
+    return context && { context, reasoning };
   }
 
   /**
@@ -704,8 +709,7 @@ export class Runner {
     const room = (model.contextWindow - RESERVE_TOKENS) / density(entries);
     const { parent = null } = thread(store.db, store.id) ?? {};
 
-    // Thinking counts towards the output limit, and a summary needs little of it.
-    const options = { sessionId: store.id, reasoning: 'low', maxRetries: 0 } as const;
+    const options = { sessionId: store.id, reasoning: SUMMARY_EFFORT, maxRetries: 0 } as const;
 
     const ask = (now: number) =>
       settled(async (signal) => {
@@ -719,8 +723,13 @@ export class Runner {
         const cached = this.#cachedSummary(model, shortening, now);
 
         if (cached) {
-          const message = await send(cached, { maxTokens: SUMMARY_TOKENS });
-          this.#checkCache({ conversation, model, context: cached, options, sentAt: now }, message, first.runId);
+          const { context, reasoning } = cached;
+          const message = await send(context, {
+            reasoning,
+            maxTokens: reasoning === SUMMARY_EFFORT ? SUMMARY_TOKENS.low : SUMMARY_TOKENS.own,
+          });
+          const sent = { conversation, model, context, options: { ...options, reasoning }, sentAt: now };
+          this.#checkCache(sent, message, first.runId);
 
           if (signal.aborted || isSummary(message) || isRetryableAssistantError(message)) return message;
           // It went on with the work, wrote too much or nothing, or was refused as too long, which costs nothing.
