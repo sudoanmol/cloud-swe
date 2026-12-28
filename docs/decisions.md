@@ -56,6 +56,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Commits are by the app's bot, with the owner as co-author** (2026-11-02). The agent's work and the owner's are told apart, and the credit still counts. A Git hook adds the line, so it doesn't depend on the agent.
 - **Pull requests merge with a merge commit** (2026-11-02), as the owner does it, unless asked otherwise.
 - **GitHub's token and the network secrets are added outside the sandbox** (2026-12-21). Programs work unchanged, whatever they use. A proxy of ours runs beside the app server (`tunnels/`, unit `cloud-swe-tunnels`, 2026-12-25): cloud providers' own features for keys would hold ours, and only requests with a key take the way through our server, so downloads stay fast. Accepted costs: an environment's network secrets cover 7 hosts in all, and a sandbox reaches one GitHub account's private repositories.
+- **In a cloud sandbox every program's requests get the keys, the services that systemd starts too** (2026-12-28). The firewall there leaves alone only what our redirector sends on itself, which it marks. Picking the agent's programs by their control group doesn't work at every provider: InstaBox's kernels have no such match and load no modules, but they do match a mark. Nothing is given away: the agent is root in its sandbox, so it could always start a service.
 
 ## Keys and secrets
 

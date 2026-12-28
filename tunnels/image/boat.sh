@@ -26,7 +26,8 @@ dpkg-divert --add --rename --divert /usr/bin/runc.real /usr/bin/runc
 install -m 755 runc /usr/bin/runc
 echo 'ca_certificate = /dev/sandbox-ca.crt' >/etc/sandbox-wgetrc
 
-# `tunnels-guest up` turns the connections of `user.slice`, so containers and what Docker does itself go there.
+# Containers and what Docker does itself are below `user.slice`, with the agent's other programs: what `tunnels-guest`
+# allows there, such as swap, counts for them too.
 install -D -m 644 /dev/stdin /etc/docker/daemon.json <<<'{ "cgroup-parent": "user-cswe.slice" }'
 for service in docker containerd; do
   install -D -m 644 /dev/stdin "/etc/systemd/system/$service.service.d/cswe.conf" <<<$'[Service]\nSlice=user-cswe.slice'

@@ -45,8 +45,8 @@ const NAME: &str = "tunnels-guest";
 /// The guest file/command server installed beside this binary (from sudoanmol/sandbox-host).
 const EXEC: &str = "/usr/local/bin/sandbox-exec";
 
-/// The agent's programs are below `user.slice`, as is everyone who logs in, and the firewall turns their connections. So
-/// `keep` itself is elsewhere, and what it starts for the agent is there.
+/// The agent's programs are below `user.slice`, as is everyone who logs in: what the machine allows there, such as swap,
+/// counts for them. `keep` itself is elsewhere, and not in the login that started it.
 const OURS: &str = "/sys/fs/cgroup/system.slice/cswe-keep";
 const AGENTS: &str = "/sys/fs/cgroup/user.slice/cswe";
 

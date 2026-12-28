@@ -13,12 +13,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
+use socket2::{Domain, Socket, Type};
+
 use super::hello::read_name;
 use crate::process::check;
 
 /// Above the ports that Linux gives to programs, the ones that people pick, and those of tunnels.
 pub const PORT: u16 = 65_443;
 const HTTPS: u16 = 443;
+/// On every connection that goes on from here to where it was going. The firewall turns all others, and one of these
+/// turned would come back here, for ever. It is one bit, so that somebody else's mark beside it changes nothing.
+pub const MARK: u32 = 0x2000_0000;
 
 /// How long a connection waits for a tunnel that is being made again.
 const TUNNEL_WAIT: Duration = Duration::from_secs(30);
@@ -208,16 +213,24 @@ fn connect_tunnel(routes: &Routes, id: u64) -> io::Result<TcpStream> {
 /// A program that tries every address of a host took this one because we answered. When nothing is there, as on a machine
 /// without IPv6, any other address of the host will do.
 fn connect_directly(to: SocketAddr, host: &str) -> io::Result<TcpStream> {
-    TcpStream::connect_timeout(&to, CONNECT_WAIT).or_else(|error| {
+    connect_marked(to).or_else(|error| {
         if host.is_empty() {
             return Err(error);
         }
         (host, HTTPS)
             .to_socket_addrs()?
             .filter(|other| *other != to)
-            .find_map(|other| TcpStream::connect_timeout(&other, CONNECT_WAIT).ok())
+            .find_map(|other| connect_marked(other).ok())
             .ok_or(error)
     })
+}
+
+/// A connection that can't get the mark is not made: see `MARK`.
+fn connect_marked(to: SocketAddr) -> io::Result<TcpStream> {
+    let socket = Socket::new(Domain::for_address(to), Type::STREAM, None)?;
+    socket.set_mark(MARK)?;
+    socket.connect_timeout(&to.into(), CONNECT_WAIT)?;
+    Ok(socket.into())
 }
 
 /// Copies both ways until both have ended. An end of one way is passed on, and an error ends both.
@@ -449,6 +462,15 @@ mod tests {
             let value: libc::c_int = unsafe { option(&stream, level, name) }.unwrap();
             assert_eq!(value, wanted);
         }
+    }
+
+    #[test]
+    fn what_goes_on_directly_has_the_mark() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let stream = connect_marked(listener.local_addr().unwrap()).unwrap();
+        // SAFETY: any bytes are a valid number.
+        let mark: u32 = unsafe { option(&stream, libc::SOL_SOCKET, libc::SO_MARK) }.unwrap();
+        assert_eq!(mark, MARK);
     }
 
     #[test]
