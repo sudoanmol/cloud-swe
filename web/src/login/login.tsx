@@ -13,7 +13,8 @@ const DARK = '@media (prefers-color-scheme: dark)';
 const STILL = '@media (prefers-reduced-motion: reduce)';
 const PHONE = '@media (min-width: 380px)';
 const TABLET = '@media (min-width: 700px)';
-const WIDE = '@media (min-width: 1100px)';
+const DESK = '@media (min-width: 1100px)';
+const WIDE = '@media (min-width: 1400px)';
 /** A phone on its side. */
 const FLAT = '@media (max-height: 500px)';
 
@@ -51,7 +52,8 @@ const styles = stylex.create({
     transform: {
       default: 'translateY(-6.5rem) scale(2)',
       [PHONE]: 'translateY(-6.75rem) scale(2.5)',
-      [TABLET]: 'translateY(-8rem) scale(4)',
+      [TABLET]: 'translateY(-7.5rem) scale(3)',
+      [DESK]: 'translateY(-8rem) scale(4)',
       [WIDE]: 'translateY(-8.5rem) scale(5)',
       [FLAT]: 'translateY(-6rem) scale(3)',
     },

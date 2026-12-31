@@ -88,6 +88,18 @@ test('the button signs in and leaves only the name, in the middle', async ({ pag
   await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeVisible();
 });
 
+test('the login ends as it should when the server is quicker than the page', async ({ page }) => {
+  // On a first visit, because later the service worker has the page's code.
+  await page.route('**/assets/routes-*.js', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  await page.goto(await answer(page));
+  await expect(page.getByText('Signing you in…')).toBeVisible();
+  await expect(page.locator('canvas')).toHaveCount(0);
+  await expect(page).toHaveURL('/');
+});
+
 test('who comes back without being signed in is told why, and can try again', async ({ page }) => {
   await page.goto('/v1/auth/callback/github?error=access_denied');
   await expect(page.getByText('You cancelled on GitHub.')).toBeVisible();

@@ -20,7 +20,8 @@ function Home() {
   const { data: isSignedIn } = useQuery(signedInQuery);
   const { 'sign-in': outcome } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [isIn, setIn] = useState(isSignedIn === true);
+  // Who just came back from GitHub sees the login end, even when the server was quicker than the page.
+  const [isIn, setIn] = useState(isSignedIn === true && outcome !== 'done');
   // Signed out while the page was open.
   if (isIn && isSignedIn === false) setIn(false);
 

@@ -3,8 +3,8 @@ import { AGENTS, FRAGMENT, VERTEX } from './shader.ts';
 
 /** Where each agent floats, as a part of the screen: around the words, never behind them. */
 const WIDE = [
-  [0.19, 0.4],
-  [0.79, 0.29],
+  [0.17, 0.4],
+  [0.81, 0.29],
   [0.36, 0.17],
   [0.86, 0.58],
   [0.63, 0.13],
@@ -148,7 +148,7 @@ export function startSky(canvas: HTMLCanvasElement): Sky | undefined {
     agents.find((agent) => Math.abs(agent.x - x) < 16 && y > agent.y - 20 && y < agent.y + 10);
 
   function moveAgents(time: number, now: number, leaving: number) {
-    const upright = width * pixel < 700 ? NARROW : WIDE;
+    const upright = width * pixel < 700 || width < height * 1.1 ? NARROW : WIDE;
     const places = height * pixel < 500 ? FLAT : upright;
 
     agents.forEach((agent, index) => {
