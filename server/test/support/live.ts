@@ -11,7 +11,7 @@ export const CHEAPEST: Record<ModelProvider, string> = {
   openai: 'gpt-6.2-sol',
   chatgpt: 'gpt-6.2-sol',
   opencode: 'gpt-6.2-sol',
-  'opencode-go': 'claude-haiku-5-5',
+  'opencode-go': 'deepseek-v4.1-flash',
 };
 
 /**

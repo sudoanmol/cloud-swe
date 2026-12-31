@@ -1,4 +1,4 @@
-import { ListModelsResponse, MODEL_IDS, ModelChoice, ModelProvider, ThinkingEffort } from '@cloud-swe/protocol';
+import { type ApiErrorCode, type ModelChoice, ModelProvider, ThinkingEffort } from '@cloud-swe/protocol';
 import {
   type Api,
   type AssistantMessageEvent,
@@ -13,11 +13,7 @@ import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { opencodeProvider } from '@earendil-works/pi-ai/providers/opencode';
 import { opencodeGoProvider } from '@earendil-works/pi-ai/providers/opencode-go';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream';
-import type { Hono } from 'hono';
 import { z } from 'zod';
-
-import type { Env } from '../env.ts';
-import type { Services } from '../services.ts';
 
 // Every request carries the whole conversation, so the harness compacts against this instead of a larger catalog window.
 // It is the size Claude Code compacts its own 1M models at.
@@ -61,9 +57,16 @@ function signForeignCalls(payload: unknown) {
   return request;
 }
 
-/** A provider as sessions use it, whoever's models it has. */
+/** The efforts a model takes, among those a client may choose. */
+export const effortsOf = (model: Model<Api>): ThinkingEffort[] =>
+  ThinkingEffort.options.filter((effort) => getSupportedThinkingLevels(model).includes(effort));
+
+/** A provider as sessions use it, whoever's models it has. One that can't think at all is left out: they are old. */
 function prepared(provider: Provider): Provider {
-  const models = provider.getModels().map(asRun);
+  const models = provider
+    .getModels()
+    .filter((model) => effortsOf(model).length > 0)
+    .map(asRun);
 
   return {
     ...provider,
@@ -134,74 +137,60 @@ function onChatGpt(provider: Provider): Provider {
   };
 }
 
-/** The providers as sessions run them. */
+/** Google without its research agents, which answer only at another API of its (https://ai.google.dev/gemini-api/docs/deep-research). */
+function onGoogle(provider: Provider): Provider {
+  const models = provider.getModels().filter(({ id }) => !id.startsWith('deep-research-'));
+
+  return { ...provider, getModels: () => models };
+}
+
+/** OpenCode Console, whose free models refuse every program but OpenCode itself. pi-ai still has its older name. */
+function onConsole(provider: Provider): Provider {
+  const models = provider.getModels().filter(({ cost }) => cost.input + cost.output > 0);
+
+  return { ...provider, name: 'OpenCode Console', getModels: () => models };
+}
+
+/** The providers as sessions run them, each with every model that the server can run there. */
 export const PROVIDERS: Record<ModelProvider, Provider> = {
   anthropic: prepared(anthropicProvider()),
-  google: prepared(googleProvider()),
+  google: onGoogle(prepared(googleProvider())),
   openai: prepared(openaiProvider()),
   chatgpt: onChatGpt(prepared(openaiProvider())),
-  // pi-ai still has its older name.
-  opencode: { ...prepared(opencodeProvider()), name: 'OpenCode Console' },
+  opencode: onConsole(prepared(opencodeProvider())),
   'opencode-go': prepared(opencodeGoProvider()),
 };
 
-/** An allowlisted model. Throws for an ID pi-ai's catalog lacks, which only a wrong allowlist can cause. */
-function requireModel(provider: ModelProvider, id: string): Model<Api> {
-  const model: Model<Api> | undefined = PROVIDERS[provider].getModels().find((listed) => listed.id === id);
+type ModelName = Pick<ModelChoice, 'provider' | 'id'>;
 
-  if (!model) throw new Error(`pi-ai's catalog has no ${provider} model ${id}`);
+/**
+ * A model that the server can run. pi-ai's catalog says so, and not the provider's own list (model-lists.ts), so that a
+ * chat never waits for one. A model that the account doesn't have is refused by its provider.
+ */
+const modelOf = ({ provider, id }: ModelName): Model<Api> | undefined =>
+  PROVIDERS[provider].getModels().find((model) => model.id === id);
 
-  return model;
+/** Why a session can't run at a choice, or undefined when it can. One that names no effort fits any model. */
+export function refusedChoice(choice: ModelChoice): ApiErrorCode | undefined {
+  const model = modelOf(choice);
+
+  if (!model) return 'unknown_model';
+
+  return choice.effort === undefined || effortsOf(model).includes(choice.effort) ? undefined : 'invalid_request';
 }
-
-/** The efforts a model takes, among those a client may choose. */
-const effortsOf = (model: Model<Api>): ThinkingEffort[] =>
-  ThinkingEffort.options.filter((effort) => getSupportedThinkingLevels(model).includes(effort));
-
-export const effortsFor = ({ provider, id }: ModelChoice) => effortsOf(requireModel(provider, id));
-
-/** Whether the chosen model takes the chosen effort; a choice that names none always fits. */
-export const fitsModel = (choice: ModelChoice): boolean =>
-  choice.effort === undefined || effortsFor(choice).includes(choice.effort);
-
-/** Every model a session may use, the cheapest first. One that several providers offer is there for each. */
-export const MODELS_BY_PRICE = ModelProvider.options
-  .flatMap((provider) =>
-    MODEL_IDS[provider].map((id) => ({ provider, id, price: requireModel(provider, id).cost.output })),
-  )
-  .toSorted((one, other) => one.price - other.price);
 
 /** The effort a session keeps when it moves to a model: the same one, or the nearest the model takes. */
-export const nearestEffort = ({ provider, id }: ModelChoice, effort: ThinkingEffort): ThinkingEffort =>
-  ThinkingEffort.parse(clampThinkingLevel(requireModel(provider, id), effort));
+export function nearestEffort(choice: ModelName, effort: ThinkingEffort): ThinkingEffort {
+  const model = modelOf(choice);
 
-/** The configured default model. Of the providers that list it the first is meant, which is its own lab. */
-export function configuredModel(id: Env['MODEL_ID']): ModelChoice {
-  for (const provider of ModelProvider.options) {
-    const { data } = ModelChoice.safeParse({ provider, id });
+  if (!model) throw new Error(`There is no ${choice.provider} model ${choice.id}`);
 
-    if (data) return data;
-  }
-
-  throw new Error(`No provider lists the model ${id}`);
+  return ThinkingEffort.parse(clampThinkingLevel(model, effort));
 }
 
-export function modelRoutes(app: Hono, { credentials }: Services) {
-  app.get('/v1/models', (c) => {
-    c.header('Cache-Control', 'no-store');
+/** The model that the setting names, or undefined for none. Of the providers that have it the first is meant. */
+export function configuredModel(id: string): ModelName | undefined {
+  const provider = ModelProvider.options.find((one) => modelOf({ provider: one, id }));
 
-    return c.json(
-      ListModelsResponse.parse({
-        providers: ModelProvider.options.map((provider) => ({
-          provider,
-          configured: credentials.modelStatus(provider).configured,
-          models: MODEL_IDS[provider].map((id) => {
-            const model = requireModel(provider, id);
-
-            return { id, name: model.name, contextWindow: model.contextWindow, efforts: effortsOf(model) };
-          }),
-        })),
-      }),
-    );
-  });
+  return provider && { provider, id };
 }

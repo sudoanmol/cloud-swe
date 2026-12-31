@@ -112,8 +112,8 @@ struct AppShellTests {
         let chat = rig.app.chat(id)
         try await waitUntil { chat.modelName == "Opus 5.6" }
         _ = rig.service.holdNext(.updateSession)
-        chat.pick(Sample.carbon(.high))
-        #expect(chat.modelName == "Gemini 4 Carbon")
+        chat.pick(ModelChoice(provider: .anthropic, id: "claude-haiku-5-5", effort: .high))
+        #expect(chat.modelName == "Haiku 5.5")
         // Another phone picked something else.
         rig.service.emit(
             .session(Sample.session(id: id, activeConversationId: ref.conversation, model: Sample.model(Sample.sonnet(.low)))),

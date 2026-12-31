@@ -156,6 +156,7 @@ struct NewChatModelTests {
         rig.defaults.set("google", forKey: "defaultProvider")
         rig.defaults.set("gemini-4-carbon", forKey: "defaultModel")
         await rig.model.modelKeys.refresh()
+        await rig.model.catalogue.answer.refresh()
         rig.typeAndSend()
         try await waitUntil { rig.model.composer.notice != nil }
         #expect(rig.model.composer.notice == "Add your Google API key to start a chat.")

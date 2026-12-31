@@ -7,8 +7,15 @@ import Testing
 struct ModelCatalogueTests {
     private let folder = TemporaryFolder()
 
+    /// An account with a key for each of these.
+    private func account(_ providers: ModelProvider...) -> SampleService {
+        var state = SampleState()
+        state.modelKeys = Dictionary(uniqueKeysWithValues: providers.map { ($0, .client) })
+        return SampleService(state)
+    }
+
     @Test func groupsAndNamesWhatTheServerLists() async {
-        let catalogue = ModelCatalogue(service: SampleService(SampleState()))
+        let catalogue = ModelCatalogue(service: account(.anthropic, .google, .openai))
         #expect(catalogue.name(of: Sample.opus()) == "claude-opus-5-6")
         await catalogue.answer.refresh()
         #expect(catalogue.groups.map(\.provider) == [.anthropic, .google, .openai])
@@ -28,8 +35,14 @@ struct ModelCatalogueTests {
         #expect(catalogue.name(ofModel: "large", from: "mistral") == "Large")
     }
 
+    @Test func aChoiceStaysWithItsProviderWhenTheKeyIsGone() async {
+        let catalogue = ModelCatalogue(service: account(.anthropic))
+        await catalogue.answer.refresh()
+        #expect(catalogue.offered(Sample.carbon(.high)) == Sample.carbon(.high))
+    }
+
     @Test func aChoiceBecomesOneTheServerTakes() async {
-        let catalogue = ModelCatalogue(service: SampleService(SampleState()))
+        let catalogue = ModelCatalogue(service: account(.anthropic, .google))
         let dropped = ModelChoice(provider: .google, id: "gemini-3-pro", effort: .max)
         #expect(catalogue.offered(dropped) == dropped)
         await catalogue.answer.refresh()

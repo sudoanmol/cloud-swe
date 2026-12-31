@@ -46,7 +46,7 @@ nonisolated enum ThinkingEffort: String, Hashable, Sendable, Codable, CaseIterab
 /// uses `ThinkingEffort.default` and a change keeps the session's effort.
 nonisolated struct ModelChoice: Hashable, Sendable, Codable {
     var provider: ModelProvider
-    /// One the server lists for that provider in `GET /v1/models`.
+    /// One the server lists for that provider in `GET /v1/models`, which are those the account has there.
     var id: String
     var effort: ThinkingEffort?
 
@@ -61,7 +61,7 @@ nonisolated struct ListModelsResponse: Hashable, Sendable, Codable {
 
     struct Provider: Hashable, Sendable, Codable {
         let provider: String
-        /// Whether the provider's key is set. Without one its models can be shown but not run.
+        /// Whether the provider's key is set. Without one it has no models.
         let configured: Bool
         let models: [Model]
     }

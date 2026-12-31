@@ -62,13 +62,13 @@ nonisolated enum Sample {
         ModelChoice(provider: .google, id: "gemini-4-carbon", effort: effort)
     }
 
-    /// The server's list (`protocol/src/models.ts`), with the providers in `configured` as the ones that have a key.
+    /// A server's list, with the providers in `configured` as the ones that have a key. The others have no models.
     static func models(configured: Set<ModelProvider>) -> ListModelsResponse {
         let efforts = ThinkingEffort.allCases.map(\.rawValue)
         let listed: [(ModelProvider, [(id: String, name: String, efforts: Int)])] = [
             (.anthropic, [
-                ("claude-opus-5-6", "Claude Opus 5.6", 5), ("claude-fable-5-2", "Claude Fable 5.2", 5),
-                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 5),
+                ("claude-sonnet-5-6", "Claude Sonnet 5.6", 5), ("claude-opus-5-6", "Claude Opus 5.6", 5),
+                ("claude-fable-5-2", "Claude Fable 5.2", 5), ("claude-haiku-5-5", "Claude Haiku 5.5", 5),
             ]),
             (.google, [
                 ("gemini-4-carbon", "Gemini 4 Carbon", 3), ("gemini-helium", "Gemini Helium", 4),
@@ -77,9 +77,12 @@ nonisolated enum Sample {
             (.openai, [("gpt-6.3-astra", "GPT-6.3 Astra", 5), ("gpt-6.2-sol", "GPT-6.2 Sol", 5)]),
         ]
         return ListModelsResponse(providers: listed.map { provider, models in
-            .init(
-                provider: provider.rawValue, configured: configured.contains(provider),
-                models: models.map { .init(id: $0.id, name: $0.name, efforts: Array(efforts.prefix($0.efforts))) })
+            let isConfigured = configured.contains(provider)
+            return .init(
+                provider: provider.rawValue, configured: isConfigured,
+                models: (isConfigured ? models : []).map {
+                    .init(id: $0.id, name: $0.name, efforts: Array(efforts.prefix($0.efforts)))
+                })
         })
     }
 

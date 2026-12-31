@@ -48,15 +48,15 @@ struct ChatModelTests {
         let chat = makeChat(service, catalogue: catalogue)
         await chat.open()
         #expect(chat.modelChoice == nil)
-        chat.pick(Sample.carbon(.high))
+        chat.pick(Sample.sonnet(.high))
         #expect(chat.modelChoice == nil)
 
         chat.store?.start()
         try await waitUntil { chat.store?.session != nil }
         chat.store?.stop()
         #expect(chat.modelName == "Opus 5.6")
-        chat.pick(Sample.carbon(.high))
-        #expect(chat.modelName == "Gemini 4 Carbon")
+        chat.pick(Sample.sonnet(.high))
+        #expect(chat.modelName == "Sonnet 5.6")
         try await waitUntil { !service.calls(to: .updateSession).isEmpty }
         #expect(service.calls(to: .updateSession).count == 1)
     }
@@ -71,8 +71,8 @@ struct ChatModelTests {
         try await waitUntil { chat.store?.session != nil }
         chat.store?.stop()
         service.onNext(.updateSession, .fail(.refusal(.modelUnavailable)))
-        chat.pick(Sample.carbon(.high))
-        #expect(chat.modelName == "Gemini 4 Carbon")
+        chat.pick(Sample.sonnet(.high))
+        #expect(chat.modelName == "Sonnet 5.6")
         try await waitUntil { chat.composer.notice != nil }
         #expect(chat.composer.notice == "Add your API key in Settings, then try again.")
         #expect(chat.modelName == "Opus 5.6")

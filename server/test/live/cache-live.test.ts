@@ -80,7 +80,7 @@ async function chatAt(provider: ModelProvider, keys: Record<string, string>, ans
     'a rare tool',
     'Find the tool that lists your other sessions with `tool_search`, and call it once. Then reply with only: done',
   );
-  await rig.update(id, { model: { ...choice, effort: 'medium' } });
+  await rig.update(id, { model: { ...choice, effort: 'high' } });
   await say(EFFORT, 'Reply with only: ready');
   await rig.restart();
   await say(RESTART, 'Reply with only: ready');

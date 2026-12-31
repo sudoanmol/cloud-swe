@@ -524,14 +524,7 @@ const FIXTURES = new Map<string, Sample>([
           {
             provider: 'google',
             configured: false,
-            models: [
-              {
-                id: 'gemini-4-carbon',
-                name: 'Gemini 4 Carbon',
-                contextWindow: 400_000,
-                efforts: ['low', 'medium', 'high'],
-              },
-            ],
+            models: [],
           },
         ],
       },

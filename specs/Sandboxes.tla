@@ -46,7 +46,8 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-27. Sleeping with Effect in provision.ts and removing the vm provider from store.ts and lifecycle.ts change no step.
+  Last confirmed against the code on 2026-12-30. Looking at a subagent's model before its sandbox is made writes nothing.
+  Sleeping with Effect in provision.ts and removing the vm provider from store.ts and lifecycle.ts change no step.
 *)
 EXTENDS Naturals, FiniteSets
 

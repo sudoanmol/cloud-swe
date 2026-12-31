@@ -7,7 +7,7 @@ import {
   WorkspaceId,
 } from '@cloud-swe/protocol';
 
-import { configuredModel, fitsModel, nearestEffort } from '../account/models.ts';
+import { nearestEffort, refusedChoice } from '../account/models.ts';
 import { readCommand } from '../commands/records.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
@@ -77,9 +77,10 @@ function admitCreation(
 
     // Only a new session needs it: a retry or a replacement sandbox never depends on the environment still existing.
     if (environment && !hasEnvironment(db, environment)) return failure('unknown_environment');
-    const model = request.model ?? configuredModel(env.MODEL_ID);
+    const model: ModelChoice = request.model ?? env.MODEL_ID;
+    const refused = refusedChoice(model);
 
-    if (!fitsModel(model)) return failure('invalid_request');
+    if (refused) return failure(refused);
     const effort = model.effort ?? nearestEffort(model, DEFAULT_EFFORT);
 
     // One that could never have a sandbox is refused.
@@ -357,6 +358,8 @@ export async function createSubagent(
   }
 
   allow(above, task);
+  // Throws for a model that can't run, before a sandbox is started for it.
+  task.model();
   let why: string | undefined;
 
   // A command of the call is the copy of its worktree: before a restart it had found that there is no sandbox.

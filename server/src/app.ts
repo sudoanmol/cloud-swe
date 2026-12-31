@@ -5,7 +5,7 @@ import { routePath } from 'hono/route';
 import { chatGptRoutes } from './account/chatgpt.ts';
 import { credentialRoutes } from './account/credentials.ts';
 import { accountRoutes } from './account/github-account.ts';
-import { modelRoutes } from './account/models.ts';
+import { modelRoutes } from './account/model-lists.ts';
 import { authRoutes, requireSignIn } from './account/sign-in.ts';
 import { environmentRoutes } from './environments/environments.ts';
 import { attachmentRoutes } from './images/upload-routes.ts';

@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 
 import type { Credentials } from '../account/credentials.ts';
+import type { ModelLists } from '../account/model-lists.ts';
 import type { Env } from '../env.ts';
 import type { Job } from '../lib/job.ts';
 import type { Sandbox, Start } from '../sandboxes/index.ts';
@@ -18,6 +19,7 @@ export type ToolHost = {
   transcript: Transcript;
   workspaces: Workspaces;
   credentials: Credentials;
+  modelLists: ModelLists;
   mcp: Services['mcp'];
   threads: Threads;
   // Stops commands no tool call owns any more (commands/interrupt.ts).

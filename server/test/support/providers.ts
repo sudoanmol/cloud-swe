@@ -1,7 +1,7 @@
 import type { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { cacheable, type Lab, labOf } from './prompt-cache.ts';
+import { cacheable, type Lab } from './prompt-cache.ts';
 import type { Call } from './rig.ts';
 
 /**
@@ -22,6 +22,7 @@ export type Said = {
 /** One request as a provider got it: the results it holds, in order, and how large it is. */
 export type Asked = {
   provider: ModelProvider;
+  lab: Lab;
   model: string;
   body: string;
   results: string[];
@@ -34,17 +35,18 @@ export type Asked = {
 // Fewer than an estimate expects, as in a chat full of code.
 const CHARS_PER_TOKEN = 2.5;
 
-// The most a request may hold, as each provider documents it for the models a session offers.
-const WINDOW: Record<Lab, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000 };
+// The most a request may hold, as each lab documents it for its newest models.
+const WINDOW: Record<Lab, number> = { anthropic: 1_000_000, google: 1_048_576, openai: 272_000, chat: 1_000_000 };
 
 // The shortest prompt that each provider caches, as it documents it. Gemini also reads the last 2,050 tokens again.
-const SHORTEST_CACHED: Record<Lab, number> = { anthropic: 512, google: 4096, openai: 1024 };
+const SHORTEST_CACHED: Record<Lab, number> = { anthropic: 512, google: 4096, openai: 1024, chat: 1024 };
 const GEMINI_READS_AGAIN = 2050;
 
 const TOO_LONG: Record<Lab, string> = {
   anthropic: 'prompt is too long',
   google: 'The input token count exceeds the maximum number of tokens allowed',
   openai: 'Your input exceeds the context window of this model',
+  chat: "This model's maximum context length is exceeded",
 };
 
 // What Google documents for a call that none of its models made.
@@ -118,10 +120,11 @@ function checkAnthropic(body: unknown, signer: string): Checked {
 const GooglePart = z.looseObject({
   text: z.string().optional(),
   thoughtSignature: z.string().optional(),
-  functionCall: z.looseObject({ id: z.string().regex(NAME), name: z.string().regex(NAME) }).optional(),
+  // Older models have no IDs, only names.
+  functionCall: z.looseObject({ id: z.string().regex(NAME).optional(), name: z.string().regex(NAME) }).optional(),
   functionResponse: z
     .looseObject({
-      id: z.string(),
+      id: z.string().optional(),
       name: z.string().regex(NAME),
       response: z.looseObject({ output: z.string().optional(), error: z.string().optional() }),
       parts: z.array(z.unknown()).optional(),
@@ -135,6 +138,7 @@ const GoogleRequest = z.looseObject({
 
 function checkGoogle(body: unknown, signer: string): Checked {
   const { contents } = GoogleRequest.parse(body);
+  const hasIds = !/gemini-2|gemma/.test(signer);
   const checked: Checked = { results: [], images: 0 };
   let open: string[] = [];
   // The current turn is what follows the newest thing the user said.
@@ -146,10 +150,14 @@ function checkGoogle(body: unknown, signer: string): Checked {
     const responses = parts.flatMap(({ functionResponse }) => (functionResponse ? [functionResponse] : []));
     needResults(
       open,
-      responses.map(({ id }) => id),
+      responses.map(({ id, name }) => id ?? name),
     );
     const calls = parts.filter((part) => part.functionCall);
-    open = calls.flatMap(({ functionCall }) => (functionCall ? [functionCall.id] : []));
+    need(
+      !hasIds || [...responses, ...calls.map((part) => part.functionCall)].every((one) => one?.id !== undefined),
+      'Gemini 3 and later need the ID of each call',
+    );
+    open = calls.flatMap(({ functionCall }) => (functionCall ? [functionCall.id ?? functionCall.name] : []));
 
     for (const { thoughtSignature: signed } of parts)
       need(
@@ -208,7 +216,45 @@ function checkOpenAi(body: unknown, signer: string): Checked {
   return checked;
 }
 
-const CHECKS = { anthropic: checkAnthropic, google: checkGoogle, openai: checkOpenAi };
+const ChatPart = z.looseObject({ type: z.enum(['text', 'image_url']), text: z.string().optional() });
+
+const ChatRequest = z.looseObject({
+  messages: z.array(
+    z.discriminatedUnion('role', [
+      z.looseObject({ role: z.enum(['system', 'developer']) }),
+      z.looseObject({ role: z.literal('user'), content: z.union([z.string(), z.array(ChatPart).min(1)]) }),
+      z.looseObject({
+        role: z.literal('assistant'),
+        tool_calls: z.array(z.looseObject({ id: z.string().regex(NAME) })).default([]),
+      }),
+      z.looseObject({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
+    ]),
+  ),
+});
+
+function checkChat(body: unknown): Checked {
+  const checked: Checked = { results: [], images: 0 };
+  let open: string[] = [];
+
+  for (const message of ChatRequest.parse(body).messages) {
+    if (message.role === 'tool') {
+      need(message.tool_call_id === open.shift(), `${message.tool_call_id} answers no call, or not in its order`);
+      checked.results.push(message.content);
+      continue;
+    }
+
+    needResults(open, []);
+    if (message.role === 'assistant') open = message.tool_calls.map(({ id }) => id);
+    if (message.role === 'user' && typeof message.content !== 'string')
+      checked.images += message.content.filter(({ type }) => type === 'image_url').length;
+  }
+
+  needResults(open, []);
+
+  return checked;
+}
+
+const CHECKS = { anthropic: checkAnthropic, google: checkGoogle, openai: checkOpenAi, chat: checkChat };
 
 // What OpenAI refuses of a sign-in with ChatGPT.
 const NOT_ON_A_PLAN = ['max_output_tokens', 'prompt_cache_options', 'prompt_cache_retention', 'temperature'];
@@ -353,10 +399,47 @@ const openAiAnswer: Answer = ({ thinking, text, calls = [] }, signer, tokens, ca
   ]);
 };
 
-const ANSWERS = { anthropic: anthropicAnswer, google: googleAnswer, openai: openAiAnswer };
+const chatAnswer: Answer = ({ thinking, text, calls = [] }, _signer, tokens, cached) => {
+  const deltas = [
+    ...(thinking === undefined ? [] : [{ reasoning_content: thinking }]),
+    ...(text === undefined ? [] : [{ content: text }]),
+    ...calls.map(({ id, name, arguments: args }, index) => ({
+      tool_calls: [{ index, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+    })),
+  ];
 
-/** The provider a request goes to, or undefined for any other address. */
-export function providerOf({ url, headers }: Pick<Request, 'url' | 'headers'>): ModelProvider | undefined {
+  const usage = {
+    prompt_tokens: tokens,
+    prompt_tokens_details: { cached_tokens: cached },
+    completion_tokens: 5,
+    total_tokens: tokens + 5,
+  };
+
+  const chunks = [
+    ...deltas.map((delta) => ({ choices: [{ index: 0, delta }] })),
+    { choices: [{ index: 0, delta: {}, finish_reason: calls.length > 0 ? 'tool_calls' : 'stop' }], usage },
+  ];
+
+  const said = [...chunks.map((chunk) => JSON.stringify({ id: 'chat', ...chunk })), '[DONE]'];
+
+  return new Response(said.map((data) => `data: ${data}\n\n`).join(''), {
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+};
+
+const ANSWERS = { anthropic: anthropicAnswer, google: googleAnswer, openai: openAiAnswer, chat: chatAnswer };
+
+/** Whose API a request is made to. */
+function labOf(pathname: string): Lab {
+  if (pathname.endsWith('/messages')) return 'anthropic';
+  if (pathname.includes(':streamGenerateContent')) return 'google';
+
+  return pathname.endsWith('/chat/completions') ? 'chat' : 'openai';
+}
+
+/** The provider whose model a request asks, or undefined for any other request, such as one for a list of models. */
+export function providerOf({ url, method, headers }: Request): ModelProvider | undefined {
+  if (method === 'GET') return undefined;
   const { hostname, pathname } = new URL(url);
 
   switch (hostname) {
@@ -389,7 +472,7 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
   /** Keeps the request, and says how many tokens of it were there already. Nothing is ever forgotten. */
   const cachedTokens = (request: Asked) => {
     // Claude keeps only what is marked.
-    if (labOf(request.model) === 'anthropic' && !request.body.includes('"cache_control"')) return 0;
+    if (request.lab === 'anthropic' && !request.body.includes('"cache_control"')) return 0;
     let beginning = '';
     let chars = 0;
     let found = 0;
@@ -401,10 +484,10 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
       beginnings.add(beginning);
     }
 
-    const most = request.tokens - (labOf(request.model) === 'google' ? GEMINI_READS_AGAIN : 0);
+    const most = request.tokens - (request.lab === 'google' ? GEMINI_READS_AGAIN : 0);
     const cached = Math.min(Math.floor(found / CHARS_PER_TOKEN), most);
 
-    return cached < SHORTEST_CACHED[labOf(request.model)] ? 0 : cached;
+    return cached < SHORTEST_CACHED[request.lab] ? 0 : cached;
   };
 
   const outbound = async (request: Request) => {
@@ -415,7 +498,7 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
     const body = await request.text();
     const parsed = z.looseObject({}).parse(JSON.parse(body));
     const model = /\/models\/([^:]+):/.exec(pathname)?.[1] ?? z.looseObject({ model: z.string() }).parse(parsed).model;
-    const lab = labOf(model);
+    const lab = labOf(pathname);
     const signer = `${provider} ${model}`;
     const tokens = Math.ceil(body.length / CHARS_PER_TOKEN);
 
@@ -424,6 +507,7 @@ export function answering(choose: (asked: Asked) => Said | undefined | Promise<S
     try {
       taken = {
         provider,
+        lab,
         model,
         body,
         tokens,

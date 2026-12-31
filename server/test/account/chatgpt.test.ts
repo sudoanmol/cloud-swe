@@ -31,6 +31,19 @@ async function signInRig() {
   const server = await testServer({}, async (request) => {
     const { hostname, pathname } = new URL(request.url);
 
+    if (pathname === '/v1/models') {
+      assert.equal(request.headers.get('Authorization'), `Bearer secret-access-${issued}`);
+
+      return Response.json({
+        models: [
+          { slug: 'gpt-6.2-sol', visibility: 'list' },
+          { slug: 'made-next-year', visibility: 'list' },
+          { slug: 'gpt-6-luna', visibility: 'hide' },
+          { slug: 'gpt-6.3-astra', visibility: 'list' },
+        ],
+      });
+    }
+
     if (hostname !== 'auth.openai.com') return world.outbound(request);
     if (pathname === '/.well-known/openid-configuration')
       return Response.json({ revocation_endpoint: 'https://auth.openai.com/revoke' });
@@ -119,8 +132,11 @@ test('a client signs in to ChatGPT, and the tokens stay on the server, sealed, u
   assert.deepEqual(JSON.parse(said[0] ?? ''), signedIn);
   const { providers } = ListModelsResponse.parse(JSON.parse(said[1] ?? ''));
   assert.deepEqual(
-    providers.filter(({ configured }) => configured).map(({ provider }) => provider),
-    ['chatgpt'],
+    providers
+      .filter(({ configured }) => configured)
+      .map(({ provider, models }) => [provider, models.map(({ id }) => id)]),
+    [['chatgpt', ['gpt-6.2-sol', 'gpt-6.3-astra']]],
+    "the models of the plan, in OpenAI's order",
   );
   assert.deepEqual([rig.sent[0]?.['code'], rig.sent[0]?.['client_id']], ['the-code', 'issued-client']);
   assert.deepEqual(await refusal(await rig.finish(rig.returned(begun))), expired, 'an address counts once');
