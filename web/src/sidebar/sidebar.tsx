@@ -1,5 +1,6 @@
+import type { SessionSummary } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
-import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ChevronRight, ListFilter, LogOut, PanelLeft, Search, SquarePen } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -15,7 +16,7 @@ import { ChoiceMenu } from '../ui/picker.tsx';
 import { DeleteButton, SettleButton } from './chat-actions.tsx';
 import { ChatRow } from './chat-row.tsx';
 import { repoFilter, settledOpen, sidebarOpen, workingOpen } from './choices.ts';
-import { type Family, groupsOf, isWorking, type RepoFilter, reposOf } from './groups.ts';
+import { type Family, groupsOf, isWorking, reposOf } from './groups.ts';
 
 const styles = stylex.create({
   column: {
@@ -99,7 +100,6 @@ const styles = stylex.create({
   chevron: { marginLeft: 'auto', transitionDuration: '140ms', transitionProperty: 'transform' },
   turned: { transform: 'rotate(90deg)' },
   list: { display: 'flex', flexDirection: 'column', gap: 1 },
-  none: { paddingBlock: 2, paddingInline: 10, color: color.inkFaint, fontSize: 13, lineHeight: '18px' },
   more: {
     paddingBlock: 8,
     paddingInline: 10,
@@ -191,13 +191,10 @@ function Families({ families }: { families: readonly Family[] }) {
   );
 }
 
-/** The chats that are done, as far back as anyone scrolls. */
-function Settled({ repo }: { repo: RepoFilter }) {
-  const { data, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery(settledQuery(repo));
-  const chats = data?.pages.flatMap(({ sessions }) => sessions);
-  if (!chats) return null;
-  if (chats.length === 0) return <p {...stylex.props(styles.none)}>A chat you are done with comes here.</p>;
+type SettledProps = { chats: readonly SessionSummary[]; hasMore: boolean; isLoading: boolean; onMore: () => void };
 
+/** The chats that are done, as far back as anyone scrolls. */
+function Settled({ chats, hasMore, isLoading, onMore }: SettledProps) {
   return (
     <>
       <ul {...stylex.props(styles.list)}>
@@ -214,13 +211,8 @@ function Settled({ repo }: { repo: RepoFilter }) {
           />
         ))}
       </ul>
-      {hasNextPage && (
-        <button
-          type="button"
-          disabled={isFetchingNextPage}
-          onClick={() => void fetchNextPage()}
-          {...stylex.props(styles.more)}
-        >
+      {hasMore && (
+        <button type="button" disabled={isLoading} onClick={onMore} {...stylex.props(styles.more)}>
           Show more
         </button>
       )}
@@ -287,13 +279,17 @@ export function SearchButton({ onSearch, onIntent }: { onSearch: () => void; onI
   );
 }
 
-/** Every chat, by what it needs. */
+/** Every chat, by what it needs. A group with nothing in it isn't there. */
 export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; onSearchIntent: () => void }) {
   const { data } = useQuery(sessionsQuery);
   const [repo] = useRemembered(repoFilter);
   const [, setOpen] = useRemembered(sidebarOpen);
   const sessions = data?.sessions ?? [];
   const { needsYou, working } = groupsOf(sessions, repo);
+  // Asked for even while it is folded, to know whether there is anything to unfold. Another filter's stay until its own come.
+  const settled = useInfiniteQuery({ ...settledQuery(repo), placeholderData: keepPreviousData });
+  const done = settled.data?.pages.flatMap((page) => page.sessions) ?? [];
+  const hasChats = sessions.length > 0 || done.length > 0;
 
   return (
     <div {...stylex.props(styles.column)}>
@@ -311,25 +307,33 @@ export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; on
           <SquarePen size={16} aria-hidden />
           New chat
         </Link>
-        <Filter repos={reposOf(sessions, repo)} />
+        {(hasChats || repo !== null) && <Filter repos={reposOf(sessions, repo)} />}
       </div>
       <nav aria-label="Chats" {...stylex.props(styles.lists)}>
-        <section aria-label="Needs you">
-          <h2 {...stylex.props(styles.label)}>
-            Needs you
-            {needsYou.length > 0 && <span {...stylex.props(styles.count)}>{needsYou.length}</span>}
-          </h2>
-          {needsYou.length > 0 && <Families families={needsYou} />}
-          {data && needsYou.length === 0 && <p {...stylex.props(styles.none)}>Nothing waits for you.</p>}
-        </section>
+        {needsYou.length > 0 && (
+          <section aria-label="Needs you">
+            <h2 {...stylex.props(styles.label)}>
+              Needs you
+              <span {...stylex.props(styles.count)}>{needsYou.length}</span>
+            </h2>
+            <Families families={needsYou} />
+          </section>
+        )}
         {working.length > 0 && (
           <Shelf name="Working" count={working.length} open={workingOpen} isFirst>
             <Families families={working} />
           </Shelf>
         )}
-        <Shelf name="Settled" open={settledOpen} isFirst={working.length === 0}>
-          <Settled repo={repo} />
-        </Shelf>
+        {done.length > 0 && (
+          <Shelf name="Settled" open={settledOpen} isFirst={working.length === 0}>
+            <Settled
+              chats={done}
+              hasMore={settled.hasNextPage}
+              isLoading={settled.isFetchingNextPage}
+              onMore={() => void settled.fetchNextPage()}
+            />
+          </Shelf>
+        )}
       </nav>
       <footer {...stylex.props(styles.foot)}>
         <Person />

@@ -276,6 +276,24 @@ test.describe('without a service worker', () => {
   // WebKit lets no test answer a request that goes through one.
   test.use({ serviceWorkers: 'block' });
 
+  test('without a chat, the sidebar only offers a new one', async ({ page }) => {
+    await page.routeWebSocket('**/v1/live', (socket) => {
+      socket.onMessage((text) => {
+        const { kind, id } = JSON.parse(String(text));
+        const event = { kind: 'snapshot', sessions: [], nextCursor: null };
+        socket.send(JSON.stringify(kind === 'follow' ? { kind: 'sessions', id, event } : { kind: 'pong' }));
+      });
+    });
+    const asked = page.waitForResponse(/\/v1\/sessions\?settled=true/);
+    await page.route(/\/v1\/sessions\?settled=true/, (route) =>
+      route.fulfill({ json: { sessions: [], nextCursor: null } }),
+    );
+    await signIn(page);
+    await asked;
+    await expect(page.getByRole('navigation', { name: 'Chats' })).toHaveText('');
+    await expect(page.getByRole('button', { name: /^Filter by repository/ })).toHaveCount(0);
+  });
+
   test('who has no GitHub App yet is led through the setup', async ({ page }) => {
     await page.route('**/v1/github-app', (route) =>
       route.fulfill({ json: { installUrl: 'https://github.com/apps/x/installations/new', accounts: [] } }),

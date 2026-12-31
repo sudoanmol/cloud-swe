@@ -13,13 +13,11 @@ const styles = stylex.create({
   box: {
     width: '100%',
     backgroundColor: color.side,
-    borderColor: { default: color.lineStrong, ':focus-within': color.inkFaint },
+    borderColor: color.lineStrong,
     borderRadius: radius.huge,
     borderStyle: 'solid',
     borderWidth: 1,
     boxShadow: `0 1px 2px ${color.shadow}, 0 8px 24px -12px ${color.shadow}`,
-    transitionDuration: '120ms',
-    transitionProperty: 'border-color',
   },
   card: {
     backgroundColor: color.raised,
