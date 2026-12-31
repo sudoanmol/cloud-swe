@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { BranchName, RepoUrl } from './git.ts';
 import { Timestamp } from './primitives.ts';
 
-// GET /v1/account: the signed-in GitHub account, from what sign-in stored. No GitHub call.
+// GET /v1/account: the signed-in GitHub account, from what sign-in stored. No GitHub call. Its picture is at
+// GET /v1/account/avatar, by way of the server: a page of the app loads nothing from another host.
 export const Account = z.strictObject({
   github: z.strictObject({
     // GitHub's numeric user ID, as decimal digits.
@@ -11,8 +12,6 @@ export const Account = z.strictObject({
     login: z.string().min(1),
     // The profile's display name, or the login when it has none.
     name: z.string().min(1),
-    // https://avatars.githubusercontent.com/u/<id>?v=4
-    avatarUrl: z.url(),
   }),
 });
 

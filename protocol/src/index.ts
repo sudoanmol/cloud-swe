@@ -79,6 +79,8 @@ export const ApiErrorCode = z.enum([
   'github_identity_missing',
   // GET /v1/repositories, /v1/repositories/branches or /v1/github-app: GitHub failed or refused.
   'github_unavailable',
+  // The same routes: GitHub doesn't know the key that the server signs in to it with, as its App.
+  'github_app_refused',
   'operation_conflict',
   'run_not_active',
   'session_busy',

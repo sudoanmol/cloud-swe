@@ -42,12 +42,7 @@ test('account and repositories: signed-in profile, multi-installation pagination
       assert.equal(account.status, 200);
       assert.equal(account.headers.get('Cache-Control'), 'no-store');
       assert.deepEqual(Account.parse(await account.json()), {
-        github: {
-          id: '42',
-          login: 'octo',
-          name: 'Octo Cat',
-          avatarUrl: 'https://avatars.githubusercontent.com/u/42?v=4',
-        },
+        github: { id: '42', login: 'octo', name: 'Octo Cat' },
       });
       assert.equal((await fetch(new URL('/v1/account', base))).status, 401);
 
@@ -91,6 +86,38 @@ test('account and repositories: signed-in profile, multi-installation pagination
       assert.doesNotMatch(logs, /ghs_fake_installation_token/);
       assert.equal((await fetch(new URL('/v1/repositories', base))).status, 401);
     });
+  } finally {
+    await rm(fake.root, { recursive: true, force: true });
+  }
+});
+
+test('the avatar comes by way of the server, and only as a picture', async () => {
+  const fake = await FakeGitHub.create();
+  let type = 'image/png';
+  const asked: string[] = [];
+
+  const outbound: Outbound = ({ url }) => {
+    asked.push(url);
+
+    return new Response('picture', { headers: { 'Content-Type': type } });
+  };
+
+  try {
+    await withGitHub(
+      fake,
+      async (base) => {
+        const answer = await callApi(base, '/v1/account/avatar');
+        assert.equal(await answer.text(), 'picture');
+        assert.equal(answer.headers.get('Content-Type'), 'image/png');
+        assert.equal(answer.headers.get('Cache-Control'), 'private, max-age=86400');
+        assert.deepEqual(asked, ['https://avatars.githubusercontent.com/u/42?s=96&v=4']);
+        assert.equal((await fetch(new URL('/v1/account/avatar', base))).status, 401);
+
+        type = 'text/html';
+        assert.equal((await refusal(await callApi(base, '/v1/account/avatar'))).code, 'github_unavailable');
+      },
+      outbound,
+    );
   } finally {
     await rm(fake.root, { recursive: true, force: true });
   }
@@ -178,6 +205,25 @@ test('a repository lists its branches, without the names no chat can start from'
         assert.deepEqual(missing, { status: 503, code: 'github_unavailable' });
       });
       assert.equal((await branches('https://gitlab.com/octo/app')).status, 400);
+    });
+  } finally {
+    await rm(fake.root, { recursive: true, force: true });
+  }
+});
+
+test('a key that GitHub does not know is told apart from a GitHub that is gone', async () => {
+  const fake = await FakeGitHub.create();
+
+  try {
+    await withGitHub(fake, async (base) => {
+      fake.handle = () => Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 }));
+
+      await printed(async () => {
+        for (const path of ['/v1/github-app', '/v1/repositories']) {
+          const refused = await refusal(await callApi(base, path));
+          assert.deepEqual(refused, { status: 502, code: 'github_app_refused' });
+        }
+      });
     });
   } finally {
     await rm(fake.root, { recursive: true, force: true });

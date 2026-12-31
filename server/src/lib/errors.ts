@@ -101,6 +101,10 @@ const API_ERRORS = {
     message: "The server doesn't have your GitHub profile yet. Sign out, then sign in again.",
   },
   github_unavailable: { status: 503, message: "Couldn't reach GitHub. Try again in a moment." },
+  github_app_refused: {
+    status: 502,
+    message: "GitHub doesn't accept the server's App key. Make a new one on the App's page and set it on the server.",
+  },
   operation_conflict: {
     status: 409,
     message: 'That action ID was already used for something different. Start the action again.',

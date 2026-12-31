@@ -12,7 +12,11 @@ import { BranchName, canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git'
 import { apiError, logFault, parse, refusal } from '../lib/errors.ts';
 import { queryOf, type Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
-import { installationRepositories, installPage, repositoryBranches } from './github.ts';
+import { GitHubError, installationRepositories, installPage, repositoryBranches } from './github.ts';
+
+const AVATAR_TIMEOUT_MS = 10_000;
+/** What GitHub serves one as. Nothing that a browser could run. */
+const AVATAR_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 type Listed = Awaited<ReturnType<typeof installationRepositories>>[number];
 
@@ -41,11 +45,11 @@ function newestFirst(listed: Listed[]): Repository[] {
   );
 }
 
-/** What GitHub answers. When it doesn't, the request ends with that. */
+/** What GitHub answers. When it doesn't, the request ends with that, and with more when trying again is no use. */
 const fromGitHub = <T>(about: string, ask: () => Promise<T>): Promise<T> =>
   ask().catch((error: unknown) => {
     logFault(`${about} failed`, error);
-    throw refusal('github_unavailable');
+    throw refusal(error instanceof GitHubError && error.status === 401 ? 'github_app_refused' : 'github_unavailable');
   });
 
 export const accountRoutes = ({ env, credentials }: Services): Routes => ({
@@ -53,20 +57,33 @@ export const accountRoutes = ({ env, credentials }: Services): Routes => ({
     GET() {
       // Sign-in stores the profile; without it, nothing here would be true.
       const identity = credentials.githubIdentity();
-      const id = env.GITHUB_ALLOWED_USER_ID;
 
       if (!identity) return apiError('github_identity_missing');
+      const { login, name } = identity;
 
-      return Response.json(
-        Account.parse({
-          github: {
-            id,
-            login: identity.login,
-            name: identity.name,
-            avatarUrl: `https://avatars.githubusercontent.com/u/${id}?v=4`,
-          },
-        }),
-      );
+      return Response.json(Account.parse({ github: { id: env.GITHUB_ALLOWED_USER_ID, login, name } }));
+    },
+  },
+  '/v1/account/avatar': {
+    async GET() {
+      const picture = await fromGitHub('Avatar', async () => {
+        const answer = await fetch(`https://avatars.githubusercontent.com/u/${env.GITHUB_ALLOWED_USER_ID}?s=96&v=4`, {
+          signal: AbortSignal.timeout(AVATAR_TIMEOUT_MS),
+        });
+
+        const type = answer.headers.get('Content-Type') ?? '';
+        if (!answer.ok || !AVATAR_TYPES.has(type)) throw new Error(`GitHub answered ${answer.status} with ${type}`);
+
+        return { bytes: await answer.arrayBuffer(), type };
+      });
+
+      return new Response(picture.bytes, {
+        headers: {
+          'Content-Type': picture.type,
+          'Cache-Control': 'private, max-age=86400',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     },
   },
   '/v1/repositories': {
