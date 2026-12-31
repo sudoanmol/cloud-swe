@@ -23,6 +23,18 @@ files=(.bun-version bunfig.toml package.json tsconfig.json bun.lock protocol ser
 git cat-file -e "$release:tunnels/image/boat.sh" 2>/dev/null && boat=yes || boat=
 git archive "$release" "${files[@]}" ${boat:+tunnels/image} | tar -xf - -C "$staging"
 
+# The web app is built here and goes along as its finished files, so the server installs none of its packages: their
+# names are all that the locked install there asks for.
+if git cat-file -e "$release:web/package.json" 2>/dev/null; then
+  build=$staging/build
+  mkdir "$build"
+  git archive "$release" | tar -xf - -C "$build"
+  (cd "$build" && bun install --frozen-lockfile --ignore-scripts && bun run --cwd web build)
+  mkdir "$staging/web"
+  mv "$build/web/package.json" "$build/web/dist" "$staging/web/"
+  rm -rf "$build"
+fi
+
 # For sandboxes at Boat, the tunnel daemon, guest redirector, and pinned sandbox-exec binary.
 if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env"; then
   machine=$(ssh -n "$host" uname -m)

@@ -8,6 +8,7 @@ web app, scripts
       v
 Bun process on 127.0.0.1:8787, run by systemd
   sign-in, routes, body limits                    app.ts, lib/http.ts
+  the web app's files                             web-app.ts  <-- web/dist, built by the deploy
   one controller per chat                         sessions/controller.ts
   live socket: the chat list, open chats          sessions/live-socket.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI, OpenCode

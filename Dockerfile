@@ -19,6 +19,7 @@ WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY server/package.json ./server/package.json
 COPY protocol/package.json ./protocol/package.json
+COPY web/package.json ./web/package.json
 RUN bun install --frozen-lockfile
 COPY . .
 ENV CI=true

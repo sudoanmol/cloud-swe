@@ -65,6 +65,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Variables reach commands through a file, never through a command's text** (2026-11-03), which a provider may log and every program in the sandbox can read.
 - **Stored secrets are sealed with AES-256-GCM under `MASTER_KEY`** (2026-12-21). A copy of `state.db` holds no usable key. Losing the key means entering them again.
 - **Our own sign-in, about 200 lines** (2026-12-21). One provider and one allowed account leave little of a library in use.
+- **A browser is signed in by a cookie, a script by a token** (2026-12-30). No script in the page can read the cookie, so none can carry it off, and the socket, which takes no header from a browser, gets it by itself. The cost: another site can have the browser send it along, so whatever changes something must come from our own page.
 
 ## Models
 
@@ -121,6 +122,15 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 
 - **One WebSocket per open page carries every live topic** (2026-12-30), first the chat list and the open chat. A page that is open twice shows the same everywhere without asking. What a person does stays an HTTP request, because a retry under the same ID needs an answer of its own. Each topic starts with a snapshot, then sends changes, and a chat resumes from the last entry: the transcript is the log, so there is no other. Not sent, because they are read when shown: files and changes (reading them wakes a sandbox), search, older history and the model list. Environments, MCP servers and sign-ins come later.
 - **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
+
+## The web app
+
+- **Vite, React with its compiler, TanStack Router and Query, and StyleX taken out at build time** (2026-12-30). It is what the owner's other apps run on, and all of it ends up as a few static files.
+- **React DOM, not TanStack Redact** (2026-12-30). Redact is 38 kB smaller, but in two of the owner's apps it was no faster to the first content and slower at some work. The page is well within its limit with React DOM.
+- **The server serves the app itself, at the API's address** (2026-12-30). One process, one address on the tailnet and one deploy, no second host, and the cookie works without exceptions. The deploy builds it on the owner's machine, so the server installs none of its packages.
+- **Size limits fail the build, and speed targets fail the browser tests** (2026-12-30, the numbers are in [`web/AGENTS.md`](../web/AGENTS.md#fast-is-the-feature-2026-12-30)). An app gets slow one harmless addition at a time.
+- **Our own live client, about 150 lines, not socket.io** (2026-12-30). socket.io brings its own server and message format and more code to load, and going on from the last entry would still be ours to write.
+- **A new build takes over when nobody looks** (2026-12-30). The installed app opens from its own copy at once, asks for a new build whenever it connects, and moves to it while it is hidden, so nothing changes under a person's hands.
 
 ## The code
 

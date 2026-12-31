@@ -15,5 +15,5 @@ minimumReleaseAgeExcludes = [
 ]
 
 [test]
-# A bare `bun test` runs the protocol's tests. The server's need Docker: `bun run test`.
+# A bare `bun test` runs the tests of the protocol and the web app. The server's need Docker: `bun run test`.
 pathIgnorePatterns = ["server/**"]

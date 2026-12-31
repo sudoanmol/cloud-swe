@@ -16,7 +16,7 @@ token=$(security find-generic-password -a cloud-swe-mcp -s "$server" -w 2>/dev/n
 
 sign_in() {
   echo 'Sign in on the page that opens, and copy what it then shows.' >&2
-  open "$server/v1/auth/login"
+  open "$server/v1/auth/login?show=token"
   read -rsp 'Paste it here (it stays hidden): ' token
   echo >&2
   token=$(printf '%s' "$token" | grep -oE '[A-Za-z0-9_-]{43}') || { echo 'That holds no token.' >&2; exit 1; }

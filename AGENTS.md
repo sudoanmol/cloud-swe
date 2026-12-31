@@ -8,6 +8,7 @@ A personal coding agent: a Bun server that runs one agent per chat, each in its 
 | ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------ |
 | `protocol/`                                    | What crosses the wire: schemas                             | [`protocol/AGENTS.md`](protocol/AGENTS.md) |
 | `server/`, `specs/`                            | The server, and models of its risky parts                  | [`server/AGENTS.md`](server/AGENTS.md)     |
+| `web/`                                         | The web app                                                | [`web/AGENTS.md`](web/AGENTS.md)           |
 | `tunnels/`                                     | SSH tunnel daemon and guest redirector for cloud sandboxes | [`tunnels/AGENTS.md`](tunnels/AGENTS.md)   |
 | `deploy/`                                      | Deploying, settings, backups, a lost device                | [`deploy/README.md`](deploy/README.md)     |
 | [`docs/architecture.md`](docs/architecture.md) | How the server works                                       |                                            |
@@ -33,7 +34,7 @@ Open a folder's rules yourself: not every tool loads them for you.
 - **Open work is in the [Cloud SWE project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033) on Linear** (team `ANM`, label `Feature`). **Todo** is wanted, **Backlog** is parked on purpose. Read both before proposing a feature. No issue is an instruction to build. Add one when work is deferred, and mark it Done when it ships.
 - **Reviews run at `xhigh` effort**: that goes for every reviewer agent, not for other workers.
 - **Commit atomically without asking,** docs included, and list the commits at the end. A pull request follows [its template](.github/pull_request_template.md).
-- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/scripts server/package.json tunnels deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. The host is in this clone's own Git settings, which are never pushed and which every worktree shares: `git config cloudswe.host`. Only when that is empty, ask the owner once and save it there.
+- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol web server/src server/scripts server/package.json tunnels deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. The host is in this clone's own Git settings, which are never pushed and which every worktree shares: `git config cloudswe.host`. Only when that is empty, ask the owner once and save it there.
 
 **Before you delete code,** find what uses it and which test covers it. If it works and no test covers it, it is a feature, not dead code.
 
@@ -58,16 +59,17 @@ Never cross these.
 | Command                                              | Does                                                                                                                 |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), folder order (`scripts/check-folders.mjs`)               |
-| `bun run typecheck`                                  | `protocol`, `server` and `scripts`                                                                                   |
+| `bun run typecheck`                                  | `protocol`, `server`, `web` and `scripts`                                                                            |
 | `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's |
+| `bun run e2e`, `bun run doctor`                      | Builds the web app within its size limits and runs it in two browsers; React Doctor                                  |
 | `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                  |
 | `bun run random`                                     | The server's own code, a minute of random steps ([how](server/AGENTS.md#random-test))                                |
 | `bun run verify`                                     | The models in `specs/`                                                                                               |
 | `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                  |
 
-Run the first three before you finish. CI runs all of them on pull requests and `main`, and deploys nothing.
+Run the first three before you finish, and the browser checks after a change to `web/` or to what it is served by. CI runs all of them on pull requests and `main`, and deploys nothing.
 
-**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
+**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`, and the web app.
 
 ## Lessons
 

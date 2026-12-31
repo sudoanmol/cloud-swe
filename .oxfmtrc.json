@@ -4,5 +4,5 @@
   "printWidth": 120,
   "trailingComma": "all",
   "sortImports": true,
-  "ignorePatterns": [".agents/**"]
+  "ignorePatterns": [".agents/**", "web/src/routeTree.gen.ts"]
 }

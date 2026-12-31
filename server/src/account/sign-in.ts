@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { decode } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { apiError, logEvent } from '../lib/errors.ts';
+import { apiError, logEvent, parse } from '../lib/errors.ts';
 import { type Incoming, queryOf, type Routes } from '../lib/http.ts';
 import { sameSecret } from '../lib/ids.ts';
 import type { Services } from '../services.ts';
@@ -21,15 +21,29 @@ const SESSION_MS = 30 * DAY_MS;
 /** How long GitHub's page may stay open before its answer is refused. */
 const SIGN_IN_SECONDS = 600;
 
+/** The longest a browser keeps a cookie. The session in it ends by its own time. */
+const COOKIE_SECONDS = 400 * 86_400;
+
+type Cookie = { name: string; secure: boolean };
+
+/**
+ * A cookie no script can read. `__Host-` makes the browser keep it to this exact https host. A server on http is on
+ * localhost (env.ts), where Safari takes neither the prefix nor `Secure`.
+ */
+const cookieNamed = ({ APP_URL }: Pick<Env, 'APP_URL'>, name: string): Cookie =>
+  APP_URL.startsWith('https:') ? { name: `__Host-${name}`, secure: true } : { name, secure: false };
+
 /**
  * The sign-in under way, sealed in a cookie of the browser that started it: GitHub's answer counts only in that
- * browser, and nothing is stored until it does. `__Host-` makes the browser keep it to this exact https host. A server
- * on http is on localhost (env.ts), where Safari takes neither the prefix nor `Secure`.
+ * browser, and nothing is stored until it does.
  */
-const signInCookie = ({ APP_URL }: Env) =>
-  APP_URL.startsWith('https:')
-    ? { name: '__Host-cloud-swe-sign-in', secure: true }
-    : { name: 'cloud-swe-sign-in', secure: false };
+const signInCookie = (env: Env) => cookieNamed(env, 'cloud-swe-sign-in');
+/** The session's token in a browser that is signed in. */
+const sessionCookie = (env: Pick<Env, 'APP_URL'>) => cookieNamed(env, 'cloud-swe-session');
+
+/** Sets a cookie, or ends it with no value: a browser takes either only with all of its attributes. */
+const setCookie = ({ cookies }: Incoming, { name, secure }: Cookie, value: string, maxAge: number) =>
+  cookies.set(name, value, { path: '/', secure, httpOnly: true, sameSite: 'lax', maxAge });
 
 // What the cookie's content is sealed for (db/vault.ts).
 const SEALED_FOR = 'sign-in-cookie';
@@ -38,9 +52,14 @@ const PendingSignIn = z.object({
   state: z.string(),
   // For GitHub's PKCE check.
   verifier: z.string(),
+  show: z.literal('token').optional(),
   expiresAt: z.number(),
 });
 
+type PendingSignIn = z.infer<typeof PendingSignIn>;
+
+// `show=token` is for a script: the browser then shows it a token, and isn't signed in itself.
+const LoginQuery = z.strictObject({ show: z.literal('token').optional() });
 const CallbackQuery = z.object({ code: z.string().min(1), state: z.string().min(1) });
 const secret = () => randomBytes(32).toString('base64url');
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -78,9 +97,20 @@ export function signedIn({ db, env }: Services, token: string): boolean {
   return true;
 }
 
+/**
+ * The token in a browser's cookie. Another site can have the browser send that along, so whatever changes something, and
+ * the live socket, counts only from our own page.
+ */
+function cookieToken({ APP_URL }: Env, request: Request): string | undefined {
+  const isRead = request.method === 'GET' && !request.headers.has('Upgrade');
+  if (!isRead && request.headers.get('Origin') !== new URL(APP_URL).origin) return undefined;
+
+  return new Bun.CookieMap(request.headers.get('Cookie') ?? '').get(sessionCookie({ APP_URL }).name) ?? undefined;
+}
+
 /** The token of the live session a request comes with. */
 export function sessionOf(services: Services, request: Request): string | undefined {
-  const token = bearer(request);
+  const token = bearer(request) ?? cookieToken(services.env, request);
 
   return token && signedIn(services, token) ? token : undefined;
 }
@@ -104,23 +134,21 @@ async function confirmedAccount({ env, credentials }: Services, code: string, ve
 }
 
 /**
- * Open GET /v1/auth/login in a browser. GitHub then returns to the callback, which shows the token a client sends as
- * `Authorization: Bearer <token>`.
+ * A browser opens GET /v1/auth/login. GitHub then returns it to the callback, which signs it in with a cookie and opens
+ * the app. With `?show=token` the callback shows the token instead, which a script sends as `Authorization: Bearer`.
  */
 export function authRoutes(services: Services): Routes {
   const { env, db } = services;
   const cookie = signInCookie(env);
 
-  /** Sets the sign-in cookie, or ends it with no value: a browser takes either only with all of its attributes. */
-  const setPending = ({ cookies }: Incoming, value: string, maxAge: number) =>
-    cookies.set(cookie.name, value, { path: '/', secure: cookie.secure, httpOnly: true, sameSite: 'lax', maxAge });
-
   return {
     [`${BASE_PATH}/login`]: {
       GET(request) {
-        const pending = { state: secret(), verifier: secret(), expiresAt: Date.now() + SIGN_IN_SECONDS * 1000 };
+        const { show } = parse(LoginQuery, queryOf(request));
+        const expiresAt = Date.now() + SIGN_IN_SECONDS * 1000;
+        const pending: PendingSignIn = { state: secret(), verifier: secret(), show, expiresAt };
         const sealed = Buffer.from(db.vault.seal(SEALED_FOR, JSON.stringify(pending))).toString('base64url');
-        setPending(request, sealed, SIGN_IN_SECONDS);
+        setCookie(request, cookie, sealed, SIGN_IN_SECONDS);
 
         return redirect(
           `https://github.com/login/oauth/authorize?${new URLSearchParams({
@@ -138,7 +166,7 @@ export function authRoutes(services: Services): Routes {
       async GET(request) {
         const query = CallbackQuery.safeParse(queryOf(request));
         const pending = pendingSignIn(services, request.cookies.get(cookie.name));
-        setPending(request, '', 0);
+        setCookie(request, cookie, '', 0);
 
         // GitHub also returns here with an error instead of a code, when the person declines.
         if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
@@ -153,15 +181,24 @@ export function authRoutes(services: Services): Routes {
           return apiError('github_unavailable');
         }
 
-        return githubId === undefined
-          ? apiError('unauthorized')
-          : Response.json(AuthToken.parse({ token: createSession(services, githubId) }));
+        if (githubId === undefined) return apiError('unauthorized');
+        const token = createSession(services, githubId);
+
+        if (pending.show) return Response.json(AuthToken.parse({ token }));
+        setCookie(request, sessionCookie(env), token, COOKIE_SECONDS);
+
+        return redirect('/');
       },
     },
 
     [`${BASE_PATH}/sign-out`]: {
       POST(request) {
-        db.sql.query('DELETE FROM auth_sessions WHERE token_hash = ?').run(hash(bearer(request) ?? ''));
+        const token = sessionOf(services, request);
+
+        if (token) {
+          db.sql.query('DELETE FROM auth_sessions WHERE token_hash = ?').run(hash(token));
+          setCookie(request, sessionCookie(env), '', 0);
+        }
 
         return new Response(null, { status: 204 });
       },

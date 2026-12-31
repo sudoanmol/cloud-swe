@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 import type { Server } from 'bun';
 
 import { chatGptRoutes } from './account/chatgpt.ts';
@@ -12,6 +14,10 @@ import { mcpCallbackRoute, mcpRoutes } from './mcp/routes.ts';
 import type { Services } from './services.ts';
 import type { Connection } from './sessions/live-socket.ts';
 import { sessionRoutes } from './sessions/routes.ts';
+import { webApp } from './web-app.ts';
+
+/** The built web app, beside the server in every checkout and release. */
+const WEB = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 /** Everything that answers a request with a response. */
 export function api(services: Services) {
@@ -34,8 +40,10 @@ export function api(services: Services) {
     ),
   };
 
-  // Whatever has no route, and a known path with another method. It tells a stranger nothing.
-  return { routes, fetch: answering('/*', (request: Request) => signedIn(request) ?? notFound()) };
+  const web = webApp(WEB);
+
+  // Whatever has no route, and a known path with another method: the web app's files, and nothing else for a stranger.
+  return { routes, fetch: answering('/*', (request: Request) => web(request) ?? signedIn(request) ?? notFound()) };
 }
 
 /** What `Bun.serve` needs beside an address. */

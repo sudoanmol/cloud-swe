@@ -4,7 +4,9 @@ import test from 'node:test';
 
 import { Account } from '@cloud-swe/protocol/account';
 import { AuthToken } from '@cloud-swe/protocol/credentials';
+import { LIVE_CLOSED } from '@cloud-swe/protocol/live';
 
+import { liveSocket } from '../support/live-client.ts';
 import { refusal, storedText } from '../support/rig.ts';
 import { type TestServer, testServer, token as clientToken } from '../support/server.ts';
 
@@ -49,8 +51,8 @@ function github() {
 type GitHub = ReturnType<typeof github>;
 
 /** Follows a browser through /login and back from GitHub with `code`; `changed` alters GitHub's answer. */
-async function signIn(server: TestServer, { seen }: GitHub, code: string, changed = { state: '' }) {
-  const login = await fetch(server.url('/v1/auth/login'), { redirect: 'manual' });
+async function signIn(server: TestServer, { seen }: GitHub, code: string, { state = '', show = '?show=token' } = {}) {
+  const login = await fetch(server.url(`/v1/auth/login${show}`), { redirect: 'manual' });
   assert.equal(login.status, 302);
   const authorize = new URL(login.headers.get('Location') ?? '');
   assert.equal(authorize.origin + authorize.pathname, 'https://github.com/login/oauth/authorize');
@@ -61,9 +63,9 @@ async function signIn(server: TestServer, { seen }: GitHub, code: string, change
 
   const cookie = login.headers.getSetCookie()[0] ?? '';
   assert.match(cookie, /^__Host-.*; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/);
-  const state = changed.state || (authorize.searchParams.get('state') ?? '');
+  const answer = new URLSearchParams({ code, state: state || (authorize.searchParams.get('state') ?? '') });
 
-  const callback = await fetch(server.url(`/v1/auth/callback/github?${new URLSearchParams({ code, state })}`), {
+  const callback = await fetch(server.url(`/v1/auth/callback/github?${answer}`), {
     redirect: 'manual',
     headers: { Cookie: cookie.split(';')[0] ?? '' },
   });
@@ -139,6 +141,45 @@ test('only the allowed GitHub account can sign in and reach the API', async () =
   assert.equal((await list(server, token)).status, 200);
   await server.restart({ GITHUB_ALLOWED_USER_ID: '43' });
   assert.equal((await list(server, token)).status, 401);
+});
+
+test('a browser is signed in by a cookie, which counts only from our own page', async () => {
+  const account = github();
+  await using server = await testServer({}, account.answer);
+  const back = await signIn(server, account, 'octo', { show: '' });
+  assert.deepEqual([back.status, back.headers.get('Location'), await back.text()], [302, '/', '']);
+  const set = back.headers.getSetCookie().find((cookie) => cookie.startsWith('__Host-cloud-swe-session='));
+  assert.match(set ?? '', /^[^=]+=[\w-]{43}; Path=\/; Max-Age=34560000; Secure; HttpOnly; SameSite=Lax$/);
+  const Cookie = set?.split(';')[0] ?? '';
+  const send = (
+    path: string,
+    { headers, ...init }: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ) => fetch(server.url(path), { ...init, headers: { Cookie, ...headers } });
+
+  assert.equal((await send('/v1/environments')).status, 200);
+  const signOut = { method: 'POST', headers: { Origin: 'https://evil.test' } };
+
+  const elsewhere: Record<string, string>[] = [{}, { Origin: 'https://evil.test' }];
+
+  for (const headers of elsewhere) {
+    const refused = await send('/v1/sessions', { method: 'POST', headers, body: '{}' });
+    assert.deepEqual(await refusal(refused), { status: 401, code: 'unauthorized' });
+    const socket = await liveSocket(server.url('/'), { Cookie, ...headers });
+    assert.equal(await socket.closed(), LIVE_CLOSED.signedOut);
+  }
+
+  assert.deepEqual((await send('/v1/auth/sign-out', signOut)).headers.getSetCookie(), []);
+  const Origin = 'https://cloud-swe.test';
+  const taken = await send('/v1/sessions', { method: 'POST', headers: { Origin }, body: '{}' });
+  assert.deepEqual(await refusal(taken), { status: 400, code: 'invalid_request' });
+  const socket = await liveSocket(server.url('/'), { Cookie, Origin });
+  socket.follow({ kind: 'sessions' });
+  assert.equal((await socket.read()).kind, 'sessions');
+  socket.close();
+
+  const signedOut = await send('/v1/auth/sign-out', { method: 'POST', headers: { Origin } });
+  assert.match(signedOut.headers.getSetCookie()[0] ?? '', /^__Host-cloud-swe-session=; Path=\/; Max-Age=0; Secure;/);
+  assert.equal((await send('/v1/environments')).status, 401);
 });
 
 test('a session lasts 30 days from its last use', async () => {

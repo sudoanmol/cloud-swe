@@ -9,8 +9,16 @@
     "protocol": {
       "entry": ["test/*.test.ts"]
     },
+    "web": {
+      "entry": ["src/main.tsx", "test/*.test.ts"],
+      "playwright": { "entry": "e2e/*.e2e.ts" }
+    },
     "server": {
-      "entry": ["test/**/*.test.ts", "test/support/{sandbox,killed-server,forwarded-fetch}.ts", "scripts/*.ts"]
+      "entry": [
+        "test/**/*.test.ts",
+        "test/support/{sandbox,killed-server,forwarded-fetch,browser-server}.ts",
+        "scripts/*.ts"
+      ]
     }
   }
 }

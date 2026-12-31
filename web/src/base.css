@@ -1,0 +1,39 @@
+/* The only plain stylesheet: a reset and the page's own background. The rest is StyleX. Only bare elements are named
+   here, so any StyleX class wins. */
+
+/* The screen's height. In a home-screen app 100dvh is short by the status bar on a cold start and never corrects
+   itself, while 100vh is right from the first frame. In a browser's tab 100vh reaches under the toolbar. */
+:root {
+  --screen: 100dvh;
+}
+
+@media (display-mode: standalone) {
+  :root {
+    --screen: 100vh;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light dark;
+  background: #ffffff;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    background: #0e0e0f;
+  }
+}
+
+body,
+h1 {
+  margin: 0;
+}
