@@ -28,8 +28,11 @@ const appear = stylex.keyframes({ from: { opacity: 0 } });
 
 const styles = stylex.create({
   // The colours of the painted sky, for until it is painted, and for a browser that can't paint it.
+  page: { position: 'fixed', zIndex: 1, inset: 0, isolation: 'isolate' },
+  // The app is there already, and takes what is pressed.
+  over: { pointerEvents: 'none' },
   sky: {
-    position: 'fixed',
+    position: 'absolute',
     zIndex: -1,
     inset: 0,
     backgroundImage: {
@@ -43,11 +46,7 @@ const styles = stylex.create({
   parting: { backgroundImage: 'none', opacity: { default: 1, [STILL]: 0 } },
   fading: { opacity: 0 },
   canvas: { display: 'block', width: '100%', height: '100%', imageRendering: 'pixelated' },
-  name: {
-    transitionDuration: { default: `${LEAVE_MS}ms`, [STILL]: '0ms' },
-    transitionProperty: 'transform',
-    transitionTimingFunction: ease.inOut,
-  },
+  name: { transitionDuration: '300ms', transitionProperty: 'opacity', transitionTimingFunction: ease.out },
   raised: {
     transform: {
       default: 'translateY(-6.5rem) scale(2)',
@@ -137,12 +136,14 @@ type Props = {
   isSignedIn: boolean | undefined;
   /** How the sign-in ended that this browser just came back from. */
   outcome: SignInOutcome | undefined;
-  /** The clouds have parted, and what is left looks as the page behind does. */
+  /** The clouds begin to part, so the app has to be behind them. */
+  onParting: () => void;
+  /** They have parted, and nothing is left of the login. */
   onGone: () => void;
 };
 
 /** What the start page is to somebody who isn't signed in: a sky with the agents in it, and the way in. */
-export function Login({ isSignedIn, outcome, onGone }: Props) {
+export function Login({ isSignedIn, outcome, onParting, onGone }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const sky = useSky(canvas);
   useSkyInBars();
@@ -156,18 +157,19 @@ export function Login({ isSignedIn, outcome, onGone }: Props) {
   useEffect(() => {
     if (!isParting) return undefined;
     sky?.clear();
+    onParting();
     const timer = setTimeout(onGone, LEAVE_MS);
 
     return () => clearTimeout(timer);
-  }, [isParting, sky, onGone]);
+  }, [isParting, sky, onParting, onGone]);
 
   return (
-    <>
+    <div {...stylex.props(styles.page, isParting && styles.over)}>
       <div aria-hidden {...stylex.props(styles.sky, isParting && (sky ? styles.parting : styles.fading))}>
         <canvas ref={canvas} {...stylex.props(styles.canvas)} />
       </div>
       <Centered>
-        <Name style={[styles.name, !isParting && styles.raised]} />
+        <Name style={[styles.name, styles.raised, isParting && styles.gone]} />
         <div inert={isParting} {...stylex.props(styles.below, isParting && styles.gone)}>
           <output {...stylex.props(styles.line, styles.arriving)}>
             {outcome && !isHurried ? PROBLEMS[outcome] : 'Run coding agents, each on a cloud sandbox of its own.'}
@@ -177,6 +179,6 @@ export function Login({ isSignedIn, outcome, onGone }: Props) {
           </div>
         </div>
       </Centered>
-    </>
+    </div>
   );
 }

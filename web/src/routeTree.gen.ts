@@ -9,50 +9,139 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root';
-import { Route as IndexRouteImport } from './routes/index';
+import { Route as InRouteImport } from './routes/_in';
+import { Route as InShellRouteImport } from './routes/_in/_shell';
+import { Route as InSetupRouteImport } from './routes/_in/setup';
+import { Route as InShellIndexRouteImport } from './routes/_in/_shell/index';
+import { Route as InShellNewRouteImport } from './routes/_in/_shell/new';
 
-const IndexRoute = IndexRouteImport.update({
+const InRoute = InRouteImport.update({
+  id: '/_in',
+  getParentRoute: () => rootRouteImport,
+} as any);
+const InShellRoute = InShellRouteImport.update({
+  id: '/_shell',
+  getParentRoute: () => InRoute,
+} as any);
+const InSetupRoute = InSetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
+  getParentRoute: () => InRoute,
+} as any);
+const InShellIndexRoute = InShellIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => InShellRoute,
+} as any);
+const InShellNewRoute = InShellNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => InShellRoute,
 } as any);
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute;
+  '/': typeof InShellIndexRoute;
+  '/setup': typeof InSetupRoute;
+  '/new': typeof InShellNewRoute;
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute;
+  '/': typeof InShellIndexRoute;
+  '/setup': typeof InSetupRoute;
+  '/new': typeof InShellNewRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
-  '/': typeof IndexRoute;
+  '/_in': typeof InRouteWithChildren;
+  '/_in/_shell': typeof InShellRouteWithChildren;
+  '/_in/setup': typeof InSetupRoute;
+  '/_in/_shell/new': typeof InShellNewRoute;
+  '/_in/_shell/': typeof InShellIndexRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
-  fullPaths: '/';
+  fullPaths: '/' | '/setup' | '/new';
   fileRoutesByTo: FileRoutesByTo;
-  to: '/';
-  id: '__root__' | '/';
+  to: '/' | '/setup' | '/new';
+  id:
+    | '__root__'
+    | '/_in'
+    | '/_in/_shell'
+    | '/_in/setup'
+    | '/_in/_shell/new'
+    | '/_in/_shell/';
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute;
+  InRoute: typeof InRouteWithChildren;
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/';
+    '/_in': {
+      id: '/_in';
+      path: '';
+      fullPath: '/';
+      preLoaderRoute: typeof InRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    '/_in/_shell': {
+      id: '/_in/_shell';
+      path: '';
+      fullPath: '/';
+      preLoaderRoute: typeof InShellRouteImport;
+      parentRoute: typeof InRoute;
+    };
+    '/_in/setup': {
+      id: '/_in/setup';
+      path: '/setup';
+      fullPath: '/setup';
+      preLoaderRoute: typeof InSetupRouteImport;
+      parentRoute: typeof InRoute;
+    };
+    '/_in/_shell/': {
+      id: '/_in/_shell/';
       path: '/';
       fullPath: '/';
-      preLoaderRoute: typeof IndexRouteImport;
-      parentRoute: typeof rootRouteImport;
+      preLoaderRoute: typeof InShellIndexRouteImport;
+      parentRoute: typeof InShellRoute;
+    };
+    '/_in/_shell/new': {
+      id: '/_in/_shell/new';
+      path: '/new';
+      fullPath: '/new';
+      preLoaderRoute: typeof InShellNewRouteImport;
+      parentRoute: typeof InShellRoute;
     };
   }
 }
 
+interface InShellRouteChildren {
+  InShellNewRoute: typeof InShellNewRoute;
+  InShellIndexRoute: typeof InShellIndexRoute;
+}
+
+const InShellRouteChildren: InShellRouteChildren = {
+  InShellNewRoute: InShellNewRoute,
+  InShellIndexRoute: InShellIndexRoute,
+};
+
+const InShellRouteWithChildren =
+  InShellRoute._addFileChildren(InShellRouteChildren);
+
+interface InRouteChildren {
+  InShellRoute: typeof InShellRouteWithChildren;
+  InSetupRoute: typeof InSetupRoute;
+}
+
+const InRouteChildren: InRouteChildren = {
+  InShellRoute: InShellRouteWithChildren,
+  InSetupRoute: InSetupRoute,
+};
+
+const InRouteWithChildren = InRoute._addFileChildren(InRouteChildren);
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  InRoute: InRouteWithChildren,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

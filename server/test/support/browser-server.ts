@@ -1,30 +1,97 @@
 // The server as it runs, on an empty data folder that goes with it, for the web app's browser tests (web/playwright.config.ts). It reaches nothing outside this
-// machine: GitHub is answered here, and there is no sandbox and no model.
+// machine: GitHub and the model are answered here, and there is no sandbox.
 
 import { rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { FakeGitHub } from './github-fake.ts';
+import { modelAnswer, streamedAnswer, titleAnswer, titledMessage } from './model-answer.ts';
+import { providerOf } from './providers.ts';
+import { call, model } from './rig.ts';
 import { answerFetch, start } from './server.ts';
 
 const PORT = process.env.PORT ?? '';
+const WORDS = 'This answer comes a word at a time, so that a test can see it on its way and stop it. '.repeat(20);
+
+/** One pixel. */
+const AVATAR = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 const ANSWERS: Record<string, () => Response> = {
   'https://github.com/login/oauth/access_token': () => Response.json({ access_token: 'user', token_type: 'bearer' }),
   'https://api.github.com/user': () => Response.json({ id: 42, login: 'octo', name: 'Octo Cat' }),
+  'https://avatars.githubusercontent.com/u/42?s=96&v=4': () =>
+    new Response(AVATAR, { headers: { 'Content-Type': 'image/png' } }),
+  'https://api.anthropic.com/v1/models?limit=1000': () =>
+    Response.json({
+      data: [
+        { id: 'claude-opus-5-6', created_at: '2026-12-21T00:00:00Z' },
+        { id: 'claude-sonnet-5-6', created_at: '2026-12-20T00:00:00Z' },
+        { id: 'claude-haiku-5-5', created_at: '2026-10-07T00:00:00Z' },
+      ],
+    }),
 };
 
-answerFetch(({ url }) => ANSWERS[url]?.());
+const QUESTION = {
+  questions: [
+    {
+      question: 'Which database should it use?',
+      header: 'Database',
+      options: [
+        { label: 'SQLite', description: 'One file, nothing to run' },
+        { label: 'Postgres', description: 'A server of its own' },
+      ],
+    },
+  ],
+};
+
+/** What the agent does depends on what the conversation has last: words to ask, words to take long, or neither. */
+function answerModel(body: string): Response {
+  const titled = titledMessage(body);
+  if (titled !== undefined) return titleAnswer(titled);
+  const messages = JSON.stringify(JSON.parse(body).messages);
+  const cues = ['ask me', 'take long', 'tool_result', 'All done', 'User has answered'];
+  const last = cues.map((cue) => ({ cue, at: messages.lastIndexOf(cue) })).sort((a, b) => b.at - a.at)[0];
+  const cue = last && last.at >= 0 ? last.cue : undefined;
+  if (cue === 'tool_result') return modelAnswer(model.id, [], { text: 'I asked, and wait for you.' });
+  if (cue === 'ask me') return modelAnswer(model.id, [call('ask_user_question', QUESTION)], { text: 'One thing.' });
+  if (cue === 'take long') return streamedAnswer(model.id, WORDS.split(/(?<= )/), 60);
+
+  return modelAnswer(model.id, [], { text: 'All done.' });
+}
+
+const github = await FakeGitHub.create();
+await github.repo('octo', 'payments-api', { private: true, pushedAt: '2026-12-30T09:00:00Z' });
+await github.repo('octo', 'website', { pushedAt: '2026-12-28T09:00:00Z' });
+await github.repo('octo', 'dotfiles', { pushedAt: '2026-11-02T09:00:00Z' });
+github.branches.push('main', 'fix/webhooks', 'release-2');
+
+answerFetch(async (request) => {
+  const known = ANSWERS[request.url]?.();
+  if (known) return known;
+  if (providerOf(request)) return answerModel(await request.text());
+
+  return request.url.startsWith('https://api.github.com/') ? github.handle(request) : undefined;
+});
+
 const folder = await mkdtemp(join(tmpdir(), 'cloud-swe-e2e-'));
-process.on('exit', () => rmSync(folder, { recursive: true, force: true }));
+
+process.on('exit', () => {
+  for (const path of [folder, github.root]) rmSync(path, { recursive: true, force: true });
+});
+
 for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => process.exit());
 
 start(folder, {
+  ...github.appSettings,
   APP_URL: `http://localhost:${PORT}`,
   PORT,
-  // Only so that a chat can be made. No message is sent in one.
   ANTHROPIC_API_KEY: 'none',
+  // Nothing listens there.
   DOCKER_SANDBOX_URL: 'http://127.0.0.1:9',
   DOCKER_SANDBOX_TOKEN: 'none',
 });

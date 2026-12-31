@@ -1,0 +1,63 @@
+import { Menu } from '@base-ui/react/menu';
+import * as stylex from '@stylexjs/stylex';
+import { Check } from 'lucide-react';
+
+import { Picked } from './picked.tsx';
+import { pickerLook } from './picker-look.ts';
+import type { ChoiceProps } from './picker.tsx';
+import { popup } from './popup.ts';
+
+/** `ChoiceMenu`, once its button may be pressed. */
+export default function ChoicePopup({
+  label,
+  shown,
+  icon,
+  options,
+  value,
+  onPick,
+  actions,
+  align,
+  style,
+  isOpenFirst,
+}: ChoiceProps & { isOpenFirst: boolean }) {
+  return (
+    <Menu.Root modal={false} defaultOpen={isOpenFirst}>
+      <Menu.Trigger aria-label={`${label}: ${shown}`} title={label} {...stylex.props(pickerLook.button, style)}>
+        <Picked icon={icon}>{shown}</Picked>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align={align ?? 'start'} sideOffset={6} collisionPadding={10} {...stylex.props(popup.place)}>
+          <Menu.Popup {...stylex.props(popup.box, popup.narrow)}>
+            <div {...stylex.props(popup.list)}>
+              <Menu.RadioGroup value={value} onValueChange={(picked) => onPick(String(picked))}>
+                {options.map((option) => (
+                  <Menu.RadioItem key={option.value} value={option.value} closeOnClick {...stylex.props(popup.item)}>
+                    {option.icon && <span {...stylex.props(popup.icon)}>{option.icon}</span>}
+                    <span {...stylex.props(popup.text)}>{option.label}</span>
+                    {option.hint && <span {...stylex.props(popup.hint)}>{option.hint}</span>}
+                    <Menu.RadioItemIndicator {...stylex.props(popup.icon)}>
+                      <Check size={15} aria-hidden />
+                    </Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+              {actions && <Menu.Separator {...stylex.props(popup.line)} />}
+              {actions?.map((action) => (
+                <Menu.Item
+                  key={action.label}
+                  onClick={action.onPick}
+                  onPointerEnter={action.onIntent}
+                  onFocus={action.onIntent}
+                  {...stylex.props(popup.item)}
+                >
+                  <span {...stylex.props(popup.icon)}>{action.icon}</span>
+                  <span {...stylex.props(popup.text)}>{action.label}</span>
+                </Menu.Item>
+              ))}
+            </div>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}

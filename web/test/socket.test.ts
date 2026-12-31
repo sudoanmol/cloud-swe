@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, jest, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 
+import type { SessionSummary } from '@cloud-swe/protocol';
 import type { LiveFrame, LiveRequest, LiveTopic } from '@cloud-swe/protocol/live';
 import { QueryClient } from '@tanstack/react-query';
 
-import { followSessions, sessionsQuery } from '../src/live/sessions.ts';
+import { followSessions, sessionsQuery, settledQuery } from '../src/live/sessions.ts';
 import { keepSignedIn, signedInQuery } from '../src/live/signed-in.ts';
 import { LiveSocket } from '../src/live/socket.ts';
 
@@ -219,4 +220,63 @@ test('the list in the cache is the one the server sent', () => {
   assert.equal(client.getQueryData(sessionsQuery.queryKey), undefined);
   last().tell({ kind: 'sessions', id: 1, event: { kind: 'snapshot', sessions: [], nextCursor: null } });
   assert.deepEqual(client.getQueryData(sessionsQuery.queryKey), { sessions: [], nextCursor: null, end: null });
+});
+
+/** As much of a row as the list looks at. */
+const rowOf = (id: string, more: object = {}) =>
+  ({ id, updatedAt: '2026-12-31T00:00:00Z', settledAt: null, ...more }) as unknown as SessionSummary;
+
+test('the list goes on to the oldest chat, and a page that a change overtook is read again', async () => {
+  const pages: ((page: object) => void)[] = [];
+  const asked: string[] = [];
+  using _fetch = replaced('fetch', (path: string) => {
+    asked.push(path);
+
+    return new Promise((resolve) => pages.push((page) => resolve(Response.json(page))));
+  });
+  const client = new QueryClient();
+  const ids = () => client.getQueryData(sessionsQuery.queryKey)?.sessions.map(({ id }) => id);
+  const answer = async (page: object) => {
+    pages.shift()?.(page);
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+  };
+  followSessions(new LiveSocket('ws://server/v1/live', deaf), client);
+  last().open();
+  const nextCursor = 'after-c' as never;
+  last().tell({ kind: 'sessions', id: 1, event: { kind: 'snapshot', sessions: [rowOf('c')], nextCursor } });
+  assert.deepEqual(asked, ['/v1/sessions?cursor=after-c&limit=100']);
+
+  // The page was read before the change, so it may hold what is no longer true.
+  last().tell({ kind: 'sessions', id: 1, event: { kind: 'changes', changed: [rowOf('d')], removed: [] } });
+  await answer({ sessions: [rowOf('b', { title: 'Old' })], nextCursor: 'after-b' });
+  assert.equal(asked.length, 2);
+  assert.equal(ids()?.includes('b' as never), false);
+  await answer({ sessions: [rowOf('b')], nextCursor: 'after-b' });
+  assert.equal(asked.at(-1), '/v1/sessions?cursor=after-b&limit=100');
+  await answer({ sessions: [rowOf('a')], nextCursor: null });
+  assert.equal(asked.length, 3);
+  assert.deepEqual(ids()?.toSorted(), ['a', 'b', 'c', 'd']);
+});
+
+test('the settled chats are asked for again only when a change is about one of them', () => {
+  const client = new QueryClient();
+  const { queryKey } = settledQuery(null);
+  const isOld = () => client.getQueryState(queryKey)?.isInvalidated;
+  const hold = () =>
+    client.setQueryData(queryKey, { pages: [{ sessions: [rowOf('s')], nextCursor: null }], pageParams: [null] });
+  followSessions(new LiveSocket('ws://server/v1/live', deaf), client);
+  last().open();
+  last().tell({ kind: 'sessions', id: 1, event: { kind: 'snapshot', sessions: [], nextCursor: null } });
+
+  const after = (changed: SessionSummary[], removed: string[] = []) => {
+    hold();
+    last().tell({ kind: 'sessions', id: 1, event: { kind: 'changes', changed, removed } as never });
+
+    return isOld();
+  };
+
+  assert.equal(after([rowOf('x')]), false);
+  assert.equal(after([rowOf('x', { settledAt: '2026-12-31T00:00:00Z' })]), true, 'one more');
+  assert.equal(after([rowOf('s')]), true, 'taken back out');
+  assert.equal(after([], ['s']), true, 'deleted');
 });

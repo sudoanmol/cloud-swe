@@ -1,3 +1,8 @@
-import { createRootRoute, Outlet } from '@tanstack/react-router';
+import type { QueryClient } from '@tanstack/react-query';
+import { createRootRouteWithContext, Outlet } from '@tanstack/react-router';
 
-export const Route = createRootRoute({ component: Outlet });
+import type { LiveSocket } from '../live/socket.ts';
+
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient; live: LiveSocket }>()({
+  component: Outlet,
+});

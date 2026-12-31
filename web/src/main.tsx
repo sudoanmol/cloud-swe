@@ -7,6 +7,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { ApiError } from './data/api.ts';
 import { followSessions } from './live/sessions.ts';
 import { keepSignedIn } from './live/signed-in.ts';
 import { LiveSocket } from './live/socket.ts';
@@ -16,9 +17,18 @@ import { showError, showReachable } from './ui/toast.ts';
 import { Toasts } from './ui/toasts.tsx';
 import { keepUpdated } from './updates.ts';
 
+/** One that is shown where it happened says so, and the live socket finds out by itself that nobody is signed in. */
+const showOther = (error: Error, { meta }: { meta: Meta | undefined }) => {
+  if (!meta?.isShown && !(error instanceof ApiError && error.status === 401)) showError(error);
+};
+
 const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: showError }),
-  mutationCache: new MutationCache({ onError: showError }),
+  queryCache: new QueryCache({ onError: showOther }),
+  mutationCache: new MutationCache({ onError: (error, _sent, _context, mutation) => showOther(error, mutation) }),
+  // The server's no is final. Only what may be over in a moment is asked again.
+  defaultOptions: {
+    queries: { retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500) },
+  },
 });
 
 // A deploy ends every connection, so a new one is when there may be a new build.
@@ -45,6 +55,7 @@ window.addEventListener('unhandledrejection', ({ reason }) => showError(reason))
 
 const router = createRouter({
   routeTree,
+  context: { queryClient, live },
   // Loads a page once the pointer has rested on its link for 50 ms, or on focus or touch.
   defaultPreload: 'intent',
   defaultPreloadDelay: 50,
@@ -56,6 +67,15 @@ const router = createRouter({
   defaultNotFoundComponent: NotFound,
   scrollRestoration: true,
 });
+
+type Meta = { isShown?: boolean };
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    queryMeta: Meta;
+    mutationMeta: Meta;
+  }
+}
 
 declare module '@tanstack/react-router' {
   interface Register {

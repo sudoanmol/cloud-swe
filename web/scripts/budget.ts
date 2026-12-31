@@ -1,5 +1,6 @@
 // Fails a build that is too heavy to open fast. Counts the Brotli copies the server sends (finish-build.ts), by the
-// build's own manifest: for each route, all that a first visit there loads before it shows, and the route's own part.
+// build's own manifest: for each route, all that a first visit there loads before it shows, with the pages around it, and
+// the route's own part.
 
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,9 +50,13 @@ if (routes.size === 0) throw new Error('The manifest names no route');
 let isOver = false;
 
 for (const [route, parts] of routes) {
-  const own = withImports(parts).difference(shared);
-
-  const all = shared.union(own);
+  // `_in/_shell.tsx` is around everything in `_in/_shell/`.
+  const outer = [...routes]
+    .filter(([other]) => route.startsWith(other.replace(/\.tsx$/, '/')))
+    .flatMap(([, keys]) => keys);
+  const around = shared.union(withImports(outer));
+  const own = withImports(parts).difference(around);
+  const all = around.union(own);
 
   const sizes = [
     { what: 'JS, first load', size: sizeOf(scripts(all)), limit: FIRST_JS },

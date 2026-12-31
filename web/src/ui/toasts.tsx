@@ -29,9 +29,9 @@ const styles = stylex.create({
     gap: '0.75rem',
     paddingBlock: '0.875rem',
     paddingInline: '1.125rem 0.625rem',
-    backgroundColor: color.text,
+    backgroundColor: color.solid,
     clipPath: shape.stepped,
-    color: color.onText,
+    color: color.onSolid,
     opacity: { default: 1, [COMING]: 0, [GOING]: 0 },
     outlineOffset: -6,
     transform: {

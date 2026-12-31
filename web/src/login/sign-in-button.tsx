@@ -9,9 +9,9 @@ const styles = stylex.create({
   link: {
     display: 'block',
     borderRadius: 6,
-    color: color.onText,
+    color: color.onSolid,
     textDecoration: 'none',
-    outlineColor: color.text,
+    outlineColor: color.ink,
     outlineOffset: 3,
     outlineStyle: { default: 'none', ':focus-visible': 'solid' },
     outlineWidth: 3,
@@ -32,7 +32,7 @@ const styles = stylex.create({
     minWidth: '15.5rem',
     height: '3.25rem',
     paddingInline: '1.375rem',
-    backgroundColor: color.text,
+    backgroundColor: color.ink,
     boxShadow: {
       default: 'inset 0 -3px 0 rgb(128 128 140 / 0.55)',
       ':active': 'inset 0 0 0 rgb(128 128 140 / 0.55)',

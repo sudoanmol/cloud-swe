@@ -10,7 +10,7 @@ const styles = stylex.create({
     justifyItems: 'center',
     gap: '0.75rem',
     minHeight: 'var(--screen)',
-    color: color.text,
+    color: color.ink,
     fontFamily: font.sans,
   },
 });

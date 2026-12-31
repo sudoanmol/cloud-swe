@@ -1,0 +1,94 @@
+// The buttons that open a list to pick from. The lists' own code is large, so it comes right after the page: until it is
+// there the button looks the same, and a press on it is kept.
+
+import * as stylex from '@stylexjs/stylex';
+import { lazy, type ReactNode, Suspense, useState } from 'react';
+
+import { Picked } from './picked.tsx';
+import { pickerLook } from './picker-look.ts';
+
+const PickerPopup = lazy(() => import('./picker-popup.tsx'));
+const ChoicePopup = lazy(() => import('./choice-popup.tsx'));
+
+export type Option = { value: string; label: string; icon?: ReactNode; hint?: string };
+/** Options under a heading. `value` is the heading. */
+export type OptionGroup = { value: string; items: readonly Option[] };
+
+export type PickerProps = {
+  /** What is picked here. The button itself shows only what is picked. */
+  label: string;
+  shown: string;
+  icon?: ReactNode;
+  groups: readonly OptionGroup[];
+  value: string | null;
+  onPick: (value: string) => void;
+  /** Said when the list has nothing to pick, or nothing for the words. */
+  nothing: string;
+  placeholder: string;
+  isMono?: boolean;
+  foot?: ReactNode;
+  /** The pointer or the focus is on it, so it may open soon. */
+  onIntent?: () => void;
+};
+
+/** Something to do from the menu, under what can be picked. */
+type MenuAction = { label: string; icon: ReactNode; onPick: () => void; onIntent?: () => void };
+
+export type ChoiceProps = {
+  label: string;
+  shown: string;
+  icon?: ReactNode;
+  options: readonly Option[];
+  value: string;
+  onPick: (value: string) => void;
+  actions?: readonly MenuAction[];
+  align?: 'start' | 'end';
+  style?: stylex.StyleXStyles;
+};
+
+type EarlyProps = { label: string; shown: string; icon: ReactNode; style: stylex.StyleXStyles; onPress: () => void };
+
+function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
+  return (
+    <button
+      type="button"
+      aria-label={`${label}: ${shown}`}
+      aria-haspopup="true"
+      title={label}
+      onClick={onPress}
+      {...stylex.props(pickerLook.button, style)}
+    >
+      <Picked icon={icon}>{shown}</Picked>
+    </button>
+  );
+}
+
+/** Picks one of many, with a field that narrows them down. For a few, there is `ChoiceMenu`. */
+export function Picker(props: PickerProps) {
+  const [isPressed, setPressed] = useState(false);
+  const { label, shown, icon, isMono } = props;
+  const press = () => setPressed(true);
+
+  return (
+    <Suspense
+      fallback={
+        <EarlyButton label={label} shown={shown} icon={icon} style={isMono && pickerLook.mono} onPress={press} />
+      }
+    >
+      <PickerPopup {...props} isOpenFirst={isPressed} />
+    </Suspense>
+  );
+}
+
+/** Picks one of a few. For many, there is `Picker`. */
+export function ChoiceMenu(props: ChoiceProps) {
+  const [isPressed, setPressed] = useState(false);
+  const { label, shown, icon, style } = props;
+  const press = () => setPressed(true);
+
+  return (
+    <Suspense fallback={<EarlyButton label={label} shown={shown} icon={icon} style={style} onPress={press} />}>
+      <ChoicePopup {...props} isOpenFirst={isPressed} />
+    </Suspense>
+  );
+}

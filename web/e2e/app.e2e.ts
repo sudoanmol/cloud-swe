@@ -12,6 +12,8 @@ async function answer(page: Page) {
 async function signIn(page: Page) {
   await page.goto(await answer(page));
   await expect(page).toHaveURL('/');
+  await expect(page.getByRole('link', { name: 'New chat' }).first()).toBeVisible();
+  await expect(page.locator('canvas')).toHaveCount(0);
 }
 
 /** The live socket's frames, as text, from before the page opens. */
@@ -51,7 +53,7 @@ test('who is not signed in finds the way in', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
-test('the button signs in and leaves only the name, in the middle', async ({ page }) => {
+test('the button signs in, and the app is there once the login is gone', async ({ page }) => {
   // GitHub's page, as a page of ours that sends the browser straight back.
   await page.route('**/v1/auth/login', async (route) => {
     await route.fulfill({
@@ -64,12 +66,8 @@ test('the button signs in and leaves only the name, in the middle', async ({ pag
   await expect(page.getByText('Signing you in…')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(0);
   await expect(page).toHaveURL('/');
-  const middle = await page.getByRole('heading', { name: 'cloud-swe' }).evaluate((heading) => {
-    const { x, y, width, height } = heading.getBoundingClientRect();
-
-    return [x + width / 2 - innerWidth / 2, y + height / 2 - innerHeight / 2].map(Math.round);
-  });
-  expect(middle.map(Math.abs)).toEqual([0, 0]);
+  await expect(page.getByRole('navigation', { name: 'Chats' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Sign out octo' })).toBeInViewport({ ratio: 1 });
 
   // The next visit never shows the login, not even while it connects.
   await page.addInitScript(() => {
@@ -90,7 +88,7 @@ test('the button signs in and leaves only the name, in the middle', async ({ pag
 
 test('the login ends as it should when the server is quicker than the page', async ({ page }) => {
   // On a first visit, because later the service worker has the page's code.
-  await page.route('**/assets/routes-*.js', async (route) => {
+  await page.route('**/assets/_in-*.js', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     await route.continue();
   });
@@ -139,6 +137,156 @@ test('what the browser only notes about its layout is not an error', async ({ pa
   });
   await expect(page.getByText('A real one').first()).toBeVisible();
   await expect(page.getByLabel('Dismiss')).toHaveCount(1);
+});
+
+/** Makes a chat and says something to it, as another device would. */
+async function say(page: Page, text: string, repo?: string) {
+  const made = await change(page, 'POST', '/v1/sessions', {
+    operationId: crypto.randomUUID(),
+    ...(repo && { repo: { url: `https://github.com/octo/${repo}` } }),
+  });
+  expect(made.status, made.text).toBeLessThan(300);
+  const { id, activeConversationId } = JSON.parse(made.text).session;
+  const sent = await change(page, 'POST', `/v1/sessions/${id}/conversations/${activeConversationId}/messages`, {
+    operationId: crypto.randomUUID(),
+    mode: 'steer',
+    text,
+  });
+  expect(sent.status, sent.text).toBeLessThan(300);
+
+  return id as string;
+}
+
+const shelf = (page: Page, name: string) => page.getByRole('region', { name });
+const row = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text });
+
+test('chats are sorted by what they need, and settling one keeps it until it is deleted', async ({
+  page,
+  isMobile,
+}) => {
+  await signIn(page);
+  const mark = crypto.randomUUID().slice(0, 8);
+  await say(page, `${mark} ask me`);
+  await say(page, `${mark} take long`);
+  await say(page, `${mark} be quick`);
+  await expect(shelf(page, 'Needs you').getByText(`About ${mark} ask me`)).toBeVisible();
+  await expect(row(page, `${mark} ask me`)).toContainText('Question');
+  await expect(shelf(page, 'Working').getByText(`About ${mark} take long`)).toBeVisible();
+  const quick = row(page, `${mark} be quick`);
+  await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
+  await expect(quick).toContainText('Done');
+  // The buttons of a row are for who has a pointer.
+  if (isMobile) return;
+
+  await quick.hover();
+  await quick.getByRole('button', { name: 'Settle' }).click();
+  await expect(quick).toHaveCount(0);
+  await shelf(page, 'Settled').getByRole('button', { name: 'Settled' }).click();
+  await page.reload();
+  const settled = shelf(page, 'Settled').getByText(`About ${mark} be quick`);
+  await expect(settled).toBeVisible();
+  await quick.hover();
+  await quick.getByRole('button', { name: 'Move back' }).click();
+  await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
+
+  await quick.hover();
+  await quick.getByRole('button', { name: 'Settle' }).click();
+  await expect(settled).toBeVisible();
+  await quick.hover();
+  await quick.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Keep it' }).click();
+  await expect(settled).toBeVisible();
+  await quick.hover();
+  await quick.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(settled).toHaveCount(0);
+});
+
+test('the filter, the sidebar and what was written are as they were left', async ({ page, isMobile }) => {
+  await signIn(page);
+  const mark = crypto.randomUUID().slice(0, 8);
+  await say(page, `${mark} payments`, 'payments-api');
+  await say(page, `${mark} website`, 'website');
+  await expect(row(page, `${mark} website`)).toBeVisible();
+  await page.getByRole('button', { name: /^Filter by repository:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'octo/payments-api' }).click();
+  await expect(row(page, `${mark} website`)).toHaveCount(0);
+  await page.reload();
+  await expect(row(page, `${mark} payments`)).toBeVisible();
+  await expect(row(page, `${mark} website`)).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'New chat' }).first().click();
+  const list = page.getByRole('navigation', { name: 'Chats' });
+  const field = page.getByRole('textbox', { name: 'Describe a task' });
+  await field.fill('Half a thought');
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+  if (!isMobile) await page.getByRole('button', { name: 'Close the sidebar' }).click();
+  await expect(list).toBeHidden();
+  await page.reload();
+  await expect(field).toHaveValue('Half a thought');
+  await expect(list).toBeHidden();
+  if (isMobile) await page.getByRole('link', { name: 'All chats' }).click();
+  else await page.keyboard.press('ControlOrMeta+b');
+  await expect(list).toBeVisible();
+});
+
+test('a chat is found by what was said in it', async ({ page }) => {
+  await signIn(page);
+  const mark = crypto.randomUUID().slice(0, 8);
+  await say(page, `${mark} the needle`);
+  await expect(row(page, `${mark} the needle`)).toBeVisible();
+  await page.getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('combobox', { name: 'Search chats' }).fill(mark);
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await expect(page.getByRole('option')).toContainText(`About ${mark} the needle`);
+});
+
+test('a pasted .env fills an environment, whose network secrets never come back', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/new');
+  const name = `env-${crypto.randomUUID().slice(0, 8)}`;
+  await page.getByRole('button', { name: /^Environment:/ }).click();
+  await page.getByRole('menuitem', { name: 'New environment' }).click();
+  const form = page.getByRole('dialog');
+  await form.getByLabel('Name', { exact: true }).first().fill(name);
+
+  await form
+    .getByLabel('Name', { exact: true })
+    .nth(1)
+    .evaluate((input) => {
+      const data = new DataTransfer();
+      data.setData('text', '# keys\nTOKEN=secret-one\nexport MODE="secret two" # why');
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+
+  await expect(form.getByLabel('Value of TOKEN')).toHaveValue('secret-one');
+  await expect(form.getByLabel('Value of MODE')).toHaveValue('secret two');
+  await form.getByRole('group', { name: 'Kind of TOKEN' }).getByLabel('Network').check();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Environment: ${name}` })).toBeVisible();
+
+  const kept = await page.evaluate(async () => (await fetch('/v1/environments')).text());
+  expect(kept).toContain('TOKEN');
+  expect(kept).toContain('secret two');
+  expect(kept).not.toContain('secret-one');
+});
+
+test.describe('without a service worker', () => {
+  // WebKit lets no test answer a request that goes through one.
+  test.use({ serviceWorkers: 'block' });
+
+  test('who has no GitHub App yet is led through the setup', async ({ page }) => {
+    await page.route('**/v1/github-app', (route) =>
+      route.fulfill({ json: { installUrl: 'https://github.com/apps/x/installations/new', accounts: [] } }),
+    );
+    await page.goto(await answer(page));
+    await expect(page).toHaveURL('/setup');
+    await expect(page.getByRole('heading', { name: 'Connect GitHub' })).toBeVisible();
+    await page.goto('/setup?step=models');
+    await expect(page.getByRole('region', { name: 'Subscriptions' })).toContainText('ChatGPT');
+    await expect(page.getByRole('region', { name: 'API keys' })).toContainText('Anthropic');
+  });
 });
 
 test('a change made on one device reaches the others by itself', async ({ browser }) => {

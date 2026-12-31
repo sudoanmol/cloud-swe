@@ -3,9 +3,28 @@ import * as stylex from '@stylexjs/stylex';
 const DARK = '@media (prefers-color-scheme: dark)';
 
 export const color = stylex.defineVars({
-  text: { default: '#18181b', [DARK]: '#f4f4f5' },
-  // On a surface that has the text's colour.
-  onText: { default: '#ffffff', [DARK]: '#0e0e0f' },
+  // The page, and what lies beside, on and over it.
+  ground: { default: '#ffffff', [DARK]: '#0e0e0f' },
+  side: { default: '#f7f7f8', [DARK]: '#151517' },
+  raised: { default: '#ffffff', [DARK]: '#1a1a1d' },
+  // Over any of those: under the pointer, and picked or pressed.
+  hover: { default: 'rgba(24, 24, 27, 0.045)', [DARK]: 'rgba(255, 255, 255, 0.055)' },
+  active: { default: 'rgba(24, 24, 27, 0.075)', [DARK]: 'rgba(255, 255, 255, 0.09)' },
+  line: { default: '#e7e7ea', [DARK]: '#27272b' },
+  lineStrong: { default: '#d6d6db', [DARK]: '#38383e' },
+  ink: { default: '#18181b', [DARK]: '#f4f4f5' },
+  inkMuted: { default: '#5d5d66', [DARK]: '#a6a6af' },
+  inkFaint: { default: '#74747e', [DARK]: '#83838d' },
+  // The one main action of a page, and a toast.
+  solid: { default: '#18181b', [DARK]: '#f4f4f5' },
+  onSolid: { default: '#ffffff', [DARK]: '#18181b' },
+  // Links, focus, and an agent at work.
+  sky: { default: '#2b6cc4', [DARK]: '#9bb0e4' },
+  // It waits for the person.
+  attention: { default: '#a35200', [DARK]: '#f3b75c' },
+  done: { default: '#1d7a46', [DARK]: '#6dcf97' },
+  danger: { default: '#c0332e', [DARK]: '#f08a82' },
+  shadow: { default: 'rgba(24, 24, 27, 0.08)', [DARK]: 'rgba(0, 0, 0, 0.5)' },
 });
 
 export const ease = stylex.defineVars({
@@ -20,7 +39,7 @@ export const font = stylex.defineVars({
   sans: "'Geist Variable', system-ui, sans-serif",
   // For code, and what is like it: commands, paths, output.
   mono: "'Geist Mono Variable', ui-monospace, monospace",
-  // For the start page.
+  // For the name, the start page and a page's one heading.
   pixel: "'Geist Pixel', monospace",
 });
 
@@ -30,6 +49,17 @@ export const pixelSize = stylex.defineConsts({
   small: 'calc(2000px / 114)',
   // A pixel each.
   whole: 'calc(1000px / 38)',
+  // Four thirds of a pixel each: four of a phone's.
+  large: 'calc(4000px / 114)',
+});
+
+export const radius = stylex.defineConsts({ small: '6px', medium: '8px', large: '12px', huge: '16px' });
+
+/** For `@media`: one column with a page at a time, or the sidebar beside the page. */
+export const screen = stylex.defineConsts({
+  phone: '@media (max-width: 799px)',
+  // Not for a finger, on which a hover stays behind after the tap.
+  pointer: '@media (hover: hover) and (pointer: fine)',
 });
 
 export const shape = stylex.defineConsts({

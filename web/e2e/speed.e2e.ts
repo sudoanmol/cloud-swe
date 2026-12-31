@@ -42,7 +42,7 @@ test('a page whose code is loaded shows at once', async ({ page }) => {
   await page.goto('/nowhere');
   const link = page.getByRole('link', { name: 'Go to the start' });
   // Pointing at it loads the page's code.
-  const code = page.waitForResponse(/\/assets\/routes-.*\.js$/);
+  const code = page.waitForResponse(/\/assets\/_in-.*\.js$/);
   await link.focus();
   await code;
 
