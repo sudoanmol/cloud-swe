@@ -13,6 +13,8 @@
     "@babel/core": "8.1.9",
     "@base-ui/react": "1.10.0",
     "@cloud-swe/protocol": "workspace:*",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
     "@playwright/test": "1.66.1",
     "@rolldown/plugin-babel": "0.3.2",
     "@stylexjs/stylex": "0.19.2",

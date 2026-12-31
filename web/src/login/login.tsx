@@ -2,7 +2,7 @@ import type { SignInOutcome } from '@cloud-swe/protocol/credentials';
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useRef, useState } from 'react';
 
-import { ease } from '../tokens.stylex.ts';
+import { ease, font, pixelSize } from '../tokens.stylex.ts';
 import { Centered } from '../ui/centered.tsx';
 import { Name } from '../ui/name.tsx';
 import { PROBLEMS } from './outcome.ts';
@@ -66,6 +66,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     alignItems: 'center',
     paddingInline: '1.5rem',
+    fontFamily: font.pixel,
     textAlign: 'center',
     transitionDuration: '200ms',
     transitionProperty: 'opacity',
@@ -75,10 +76,8 @@ const styles = stylex.create({
   line: {
     margin: 0,
     marginBottom: '1.75rem',
-    fontSize: { default: '1.0625rem', [TABLET]: '1.25rem' },
-    fontWeight: 500,
-    letterSpacing: '-0.01em',
-    lineHeight: 1.4,
+    fontSize: { default: pixelSize.small, [WIDE]: pixelSize.whole },
+    lineHeight: 1.3,
     textWrap: 'balance',
   },
   arriving: {

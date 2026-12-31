@@ -1,9 +1,9 @@
 import * as stylex from '@stylexjs/stylex';
 
-import { font } from '../tokens.stylex.ts';
+import { font, pixelSize } from '../tokens.stylex.ts';
 
 const styles = stylex.create({
-  name: { fontFamily: font.pixel, fontSize: 22, fontWeight: 400, lineHeight: 1.3 },
+  name: { fontFamily: font.pixel, fontSize: pixelSize.whole, fontWeight: 400, lineHeight: 1.3 },
 });
 
 /** The app's name, as a page's heading. */

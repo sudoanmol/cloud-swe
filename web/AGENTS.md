@@ -34,6 +34,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Import only types from `@cloud-swe/protocol`,** and code only from its `apply.ts`. A schema brings zod into the first load.
 - **No inline script or style element, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`).
 - **The service worker keeps the app's own files only,** never an answer of the API.
+- **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the start page, at the sizes of `pixelSize` only.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
@@ -42,7 +43,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 
 - React Compiler leaves out a component it can't take without a word. Here that fails the build (`panicThreshold`).
 - React Compiler can't take an `import()` inside a component: put it in a function outside.
-- Departure Mono (`font.pixel`) holds ASCII only, and is sharp only at multiples of 11 px.
+- The file of Geist Pixel holds ASCII, curly quotes, dashes, `…` and `·`, at 3 kB of the original's 28. For more, cut it again from the `geist` package: `pyftsubset GeistPixel-Square.woff2 --unicodes=… --layout-features=kern --no-hinting --flavor=woff2` (`uv run --with fonttools --with brotli`).
 - In an app on the home screen `100dvh` is too short on a cold start. Use `var(--screen)`.
 - React shows what was behind `lazy` no sooner than 300 ms after its fallback, so load a part before it is shown.
 - Playwright's `route` doesn't see a request that a redirect made: a test that opens `/v1/auth/login` ends up at the real GitHub.

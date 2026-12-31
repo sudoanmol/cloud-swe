@@ -1,15 +1,15 @@
-/* The only plain stylesheet: the font, a reset and the page's own background. The rest is StyleX. Only bare elements are named
-   here, so any StyleX class wins. */
+/* The only plain stylesheet: the start page's font, a reset and the page's own background. The rest is StyleX. Only bare
+   elements are named here, so any StyleX class wins. */
 
-/* The screen's height. In a home-screen app 100dvh is short by the status bar on a cold start and never corrects
-   itself, while 100vh is right from the first frame. In a browser's tab 100vh reaches under the toolbar. */
 @font-face {
-  font-family: 'Departure Mono';
-  src: url('./fonts/departure-mono.woff2') format('woff2');
+  font-family: 'Geist Pixel';
+  src: url('./fonts/geist-pixel-square.woff2') format('woff2');
   /* index.html asks for it first thing. */
   font-display: block;
 }
 
+/* The screen's height. In a home-screen app 100dvh is short by the status bar on a cold start and never corrects
+   itself, while 100vh is right from the first frame. In a browser's tab 100vh reaches under the toolbar. */
 :root {
   --screen: 100dvh;
 }

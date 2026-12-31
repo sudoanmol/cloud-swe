@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { useEffect, useState } from 'react';
 
-import { color, ease, shape } from '../tokens.stylex.ts';
+import { color, ease, pixelSize, shape } from '../tokens.stylex.ts';
 
 const HOVER = '@media (hover: hover) and (pointer: fine)';
 
@@ -38,9 +38,7 @@ const styles = stylex.create({
       ':active': 'inset 0 0 0 rgb(128 128 140 / 0.55)',
     },
     clipPath: shape.stepped,
-    fontSize: '1rem',
-    fontWeight: 600,
-    letterSpacing: '-0.01em',
+    fontSize: pixelSize.small,
     opacity: { default: 1, [HOVER]: { default: 1, ':hover': 0.9 } },
     transitionDuration: '160ms',
     transitionProperty: 'opacity, box-shadow',

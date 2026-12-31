@@ -1,3 +1,6 @@
+// In parts by script: a browser gets only those that the text on the page needs.
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import './base.css';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';

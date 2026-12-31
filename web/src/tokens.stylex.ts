@@ -16,9 +16,20 @@ export const ease = stylex.defineVars({
 });
 
 export const font = stylex.defineVars({
-  sans: 'system-ui, sans-serif',
-  // Drawn on a grid of 11 to the em, so it is sharp only at multiples of 11 px.
-  pixel: "'Departure Mono', monospace",
+  // For everything but the two below.
+  sans: "'Geist Variable', system-ui, sans-serif",
+  // For code, and what is like it: commands, paths, output.
+  mono: "'Geist Mono Variable', ui-monospace, monospace",
+  // For the start page.
+  pixel: "'Geist Pixel', monospace",
+});
+
+/** For `font.pixel`, whose pixels are 38 thousandths of its size: sharp only where one is a whole number of the screen's. */
+export const pixelSize = stylex.defineConsts({
+  // Two thirds of a pixel each: two of a phone's.
+  small: 'calc(2000px / 114)',
+  // A pixel each.
+  whole: 'calc(1000px / 38)',
 });
 
 export const shape = stylex.defineConsts({

@@ -3,7 +3,7 @@ import { AGENTS, FRAGMENT, VERTEX } from './shader.ts';
 
 /** Where each agent floats, as a part of the screen: around the words, never behind them. */
 const WIDE = [
-  [0.17, 0.4],
+  [0.11, 0.35],
   [0.81, 0.29],
   [0.36, 0.17],
   [0.86, 0.58],
