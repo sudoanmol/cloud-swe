@@ -11,6 +11,7 @@ import { popup } from './popup.ts';
 export default function ChoicePopup({
   label,
   isRow,
+  isBrief,
   shown,
   icon,
   options,
@@ -32,7 +33,7 @@ export default function ChoicePopup({
         title={label}
         {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
       >
-        <Picked label={label} icon={icon} isRow={isRow}>
+        <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief}>
           {shown}
         </Picked>
       </Menu.Trigger>

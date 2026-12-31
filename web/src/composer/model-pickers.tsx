@@ -88,6 +88,7 @@ export function EffortPicker({
   return (
     <ChoiceMenu
       label="Effort"
+      isBrief
       align="end"
       value={value}
       options={efforts.map((effort) => ({

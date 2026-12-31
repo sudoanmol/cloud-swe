@@ -43,6 +43,8 @@ export type ChoiceProps = {
   icon?: ReactNode;
   /** As wide as what it is in, with its label in place of the icon. */
   isRow?: boolean;
+  /** The icon says it all, so a phone shows only that. */
+  isBrief?: boolean;
   options: readonly Choice[];
   value: string;
   onPick: (value: string) => void;
@@ -52,9 +54,11 @@ export type ChoiceProps = {
   style?: stylex.StyleXStyles;
 };
 
-type EarlyProps = Pick<ChoiceProps, 'label' | 'shown' | 'icon' | 'isRow' | 'style'> & { onPress: () => void };
+type EarlyProps = Pick<ChoiceProps, 'label' | 'shown' | 'icon' | 'isRow' | 'isBrief' | 'style'> & {
+  onPress: () => void;
+};
 
-function EarlyButton({ label, shown, icon, isRow, style, onPress }: EarlyProps) {
+function EarlyButton({ label, shown, icon, isRow, isBrief, style, onPress }: EarlyProps) {
   return (
     <button
       type="button"
@@ -64,7 +68,7 @@ function EarlyButton({ label, shown, icon, isRow, style, onPress }: EarlyProps) 
       onClick={onPress}
       {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
     >
-      <Picked label={label} icon={icon} isRow={isRow}>
+      <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief}>
         {shown}
       </Picked>
     </button>
@@ -87,12 +91,22 @@ export function Picker(props: PickerProps) {
 /** Picks one of a few. For many, there is `Picker`. */
 export function ChoiceMenu(props: ChoiceProps) {
   const [isPressed, setPressed] = useState(false);
-  const { label, shown, icon, isRow, style } = props;
+  const { label, shown, icon, isRow, isBrief, style } = props;
   const press = () => setPressed(true);
 
   return (
     <Suspense
-      fallback={<EarlyButton label={label} shown={shown} icon={icon} isRow={isRow} style={style} onPress={press} />}
+      fallback={
+        <EarlyButton
+          label={label}
+          shown={shown}
+          icon={icon}
+          isRow={isRow}
+          isBrief={isBrief}
+          style={style}
+          onPress={press}
+        />
+      }
     >
       <ChoicePopup {...props} isOpenFirst={isPressed} />
     </Suspense>
