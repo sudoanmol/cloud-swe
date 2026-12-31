@@ -45,6 +45,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **What opens is loaded when somebody may open it:** a menu, a dialog, the search and the form are files of their own, asked for when the pointer or the focus comes near. Base UI's popups alone would take a third of the first visit's limit. A picker shows a button that looks the same until then, and keeps a press.
 - **The sidebar leaves out no chat that isn't settled.** "Needs you" holds each one that isn't at work, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.
 - **A phone shows the list or a page, never both:** `/` is the list there, and a computer shows a new chat beside it.
+- **Check every new or changed screen against the `deslop-ui` skill** (2026-12-31, `.agents/skills/`): no helper text that isn't needed to act, no separator characters, no status that repeats its heading, monospace only for code, keys and commands. Chosen against it: the clouds and the login's sky, and choices remembered in the browser instead of the address.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
 
