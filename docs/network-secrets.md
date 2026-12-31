@@ -31,6 +31,8 @@ The same sync runs every 2 minutes during a run, so a deleted key stops being se
 
 The header must be one made for keys, and not for a proxy. Servers repeat others, such as `Origin`, in their answers, and an agent that was taken over could read the key there.
 
+For the same reason nothing may follow a key in the first word, as in `{key} x`: a server reads that word of `Authorization` as the scheme, and some name a scheme they don't know in their error. A bare `{key}` is allowed, because APIs such as Linear's want it, so a host that repeats a lone word as the scheme can still show the key.
+
 ## Limits
 
 - **7 hosts per environment,** and GitHub's three. Past that, the least important key becomes a variable.

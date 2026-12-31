@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { fitsHeader, HeaderFormat, HeaderName, headerValue, KeyHeaderName } from '../../src/environments/key-header.ts';
+import {
+  fitsHeader,
+  HeaderFormat,
+  HeaderName,
+  headerValue,
+  KeyFormat,
+  KeyHeaderName,
+} from '../../src/environments/key-header.ts';
 
 const ok = (schema: { safeParse: (value: string) => { success: boolean } }, value: string) =>
   schema.safeParse(value).success;
@@ -46,4 +53,20 @@ test("a format names the key once, and the whole header is what the platform's p
   assert.equal(fits('a'.repeat(2048)), false, 'Bearer counts too');
   assert.equal(fits('clé'), false, 'a header is plain text');
   assert.ok(fits('user:clé', 'Basic {base64}'));
+});
+
+test('an agent may not put the key where a server reads the scheme, which its error may name', () => {
+  // What real APIs ask for: Linear, FCM, PagerDuty and Rails among them.
+  for (const format of [
+    '{key}',
+    'key={key}',
+    'Bearer {key}',
+    'Basic {base64}',
+    'Token token={key}',
+    'Token token="{key}", email="a"',
+  ])
+    assert.ok(ok(KeyFormat, format), format);
+
+  for (const format of ['{key} x', '{base64} x', ' {key} x', 'x{key} y', '{key}, x', '{key} '])
+    assert.equal(ok(KeyFormat, format), false, format);
 });
