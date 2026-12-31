@@ -13,7 +13,7 @@ import {
 import type { AnswerSecretRequest } from '@cloud-swe/protocol/environments';
 import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 
-import { fitsModel } from '../account/models.ts';
+import { refusedChoice } from '../account/models.ts';
 import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
@@ -494,7 +494,8 @@ export class SessionController {
   /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */
   update({ title, model, archived }: UpdateSessionRequest & { archived?: boolean }): Promise<Result<Session>> {
     return this.use(async () => {
-      if (model && !fitsModel(model)) return failure('invalid_request');
+      const refused = model && refusedChoice(model);
+      if (refused) return failure(refused);
       const { store, host } = this;
 
       const isChanged = store.transaction(() => {

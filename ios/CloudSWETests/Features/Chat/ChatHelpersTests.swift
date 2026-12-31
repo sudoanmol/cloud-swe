@@ -148,6 +148,7 @@ struct ToolSummaryTests {
         ("tool_call", [:], "Used a tool"),
         ("delegate_task", ["title": "Time the tests"], "Started subagent Time the tests"),
         ("task_status", [:], "Checked on the subagents"),
+        ("model_list", [:], "Listed the models"),
         ("thread_send", [:], "Wrote to a chat"),
         ("git", [:], "Used Git"),
         ("environment", [:], "Updated the environment"),

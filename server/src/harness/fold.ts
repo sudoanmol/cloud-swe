@@ -34,6 +34,7 @@ const ASKED_AGAIN = new Set([
   'tool_search',
   'bash_output',
   'task_status',
+  'model_list',
   'thread_list',
   'thread_read',
 ]);

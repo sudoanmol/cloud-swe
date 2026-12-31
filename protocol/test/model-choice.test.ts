@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ModelCredentialParams } from '../src/credentials.ts';
-import { CreateSessionRequest, MODEL_IDS, ModelProvider } from '../src/index.ts';
+import { CreateSessionRequest, ModelProvider } from '../src/index.ts';
 
 const id = crypto.randomUUID();
 
@@ -10,17 +10,12 @@ type Sent = { provider: string; id: string; effort?: string };
 
 const accepts = (model: Sent) => CreateSessionRequest.safeParse({ operationId: id, model }).success;
 
-test('a client picks any listed model of its own provider, at an effort from low to max', () => {
-  for (const provider of ModelProvider.options) {
-    for (const modelId of MODEL_IDS[provider]) assert.ok(accepts({ provider, id: modelId, effort: 'xhigh' }), modelId);
-  }
+test('a client picks a model of a provider by its ID, at an effort from low to max', () => {
+  for (const provider of ModelProvider.options)
+    assert.ok(accepts({ provider, id: 'made-next-year', effort: 'xhigh' }), provider);
 
   for (const model of [
-    { provider: 'anthropic', id: 'claude-sonnet-5' },
-    { provider: 'openai', id: 'claude-sonnet-5-6' },
-    { provider: 'anthropic', id: 'gpt-6.2-sol' },
-    { provider: 'chatgpt', id: 'claude-sonnet-5-6' },
-    { provider: 'opencode-go', id: 'claude-opus-5-6' },
+    { provider: 'anthropic', id: '' },
     { provider: 'mistral', id: 'claude-sonnet-5-6' },
     { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'off' },
     { provider: 'google', id: 'gemini-helium', effort: 'minimal' },

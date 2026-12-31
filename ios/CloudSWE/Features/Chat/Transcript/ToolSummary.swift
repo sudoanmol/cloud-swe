@@ -79,6 +79,8 @@ nonisolated struct ToolSummary: Hashable, Sendable {
             self.init(.other, "person.2", "Checked on the subagents", "Checking on the subagents")
         case "task_cancel":
             self.init(.other, "person.2", "Stopped a subagent", "Stopping a subagent")
+        case "model_list":
+            self.init(.other, "person.2", "Listed the models", "Listing the models")
         case "thread_list":
             self.init(.other, "bubble.left.and.bubble.right", "Listed the chats", "Listing the chats")
         case "thread_read":

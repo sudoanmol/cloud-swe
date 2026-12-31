@@ -8,9 +8,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { MODEL_IDS, ModelProvider } from '@cloud-swe/protocol';
+import { ModelProvider } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { effortsOf, PROVIDERS } from '../../src/account/models.ts';
 import type { RunModel } from '../../src/harness/store.ts';
 import { defineTool } from '../../src/harness/tools.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
@@ -18,7 +19,7 @@ import { baseRepo, noImages } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { mcpServer } from '../support/mcp-server.ts';
-import { breaksAt, FAKE_KEYS, labOf, PAYERS, paying, takesEffort, TOKENS } from '../support/prompt-cache.ts';
+import { breaksAt, FAKE_KEYS, PAYERS, paying, takesEffort, TOKENS } from '../support/prompt-cache.ts';
 import { isSubagents } from '../support/provider-request.ts';
 import { answering, type Asked, type Said } from '../support/providers.ts';
 import { type Call, call, printed, waitFor } from '../support/rig.ts';
@@ -29,18 +30,14 @@ const MAY_START_ANEW = {
   'a summary': 'it takes the place of the messages before it',
   'old output is shortened': 'only once the provider has forgotten the chat, so that all of it is written again anyway',
   'another model': 'each model has a cache of its own',
-  "Gemini's effort is changed": 'Google puts it before all else in the prompt, and takes no change of it further on',
-  "GPT's effort is changed on a plan": 'only an API key of OpenAI has it taken further on in the prompt',
+  'the effort is changed at a model that takes no change of it': 'it comes before all else in the prompt there',
   'a deploy changes a tool or the system prompt': 'they come first, so every open chat is written again, once',
   // Tested by itself, on many images: server/test/images/tool-images.test.ts.
   'old images are left out': 'a request holds only so many bytes of them, and enough go at once to keep this rare',
 };
 
-function effortChange(model: RunModel) {
-  if (takesEffort(model)) return 'the effort is changed';
-
-  return labOf(model.id) === 'google' ? "Gemini's effort is changed" : "GPT's effort is changed on a plan";
-}
+const effortChange = (model: RunModel) =>
+  takesEffort(model) ? 'the effort is changed' : 'the effort is changed at a model that takes no change of it';
 
 const words = (count: number) => 'word '.repeat(count);
 
@@ -381,15 +378,18 @@ test('the cache of a model that Claude Fable falls back to is one of its own', a
   );
 });
 
-// What a model can do in the middle of a chat is in pi-ai's catalog, and one of a lab doesn't stand for the others.
+// Every model that an account may offer, because what one can do in the middle of a chat is in pi-ai's catalog, and one of
+// a lab doesn't stand for the others.
 for (const provider of ModelProvider.options)
-  for (const id of MODEL_IDS[provider])
-    test(`a chat at ${id} of ${provider} keeps its cache over a call, a restart${takesEffort({ provider, id }) ? ' and a change of effort' : ''}`, async () => {
-      const model: RunModel = { provider, id, effort: 'high' };
+  for (const listed of PROVIDERS[provider].getModels())
+    test(`a chat at ${listed.id} of ${provider} keeps its cache over a call, a restart${takesEffort({ provider, id: listed.id }) ? ' and a change of effort' : ''}`, async () => {
+      const [least = 'low', ...more] = effortsOf(listed);
+      const most = more.at(-1) ?? least;
+      const model: RunModel = { provider, id: listed.id, effort: most };
       const change = effortChange(model);
       await using chat = await shortChat(model);
       await chat.run('a call', [call('web_search', { at: 1 })]);
-      chat.transcript.setModel(chat.conversationId, { ...model, effort: 'low' });
+      chat.transcript.setModel(chat.conversationId, { ...model, effort: least });
       await chat.run(change);
       chat.transcript.setModel(chat.conversationId, model);
       await chat.run(change);
@@ -397,24 +397,45 @@ for (const provider of ModelProvider.options)
       await chat.run('a restart');
 
       assert.deepEqual(chat.refused, []);
-      assert.deepEqual(chat.check(['a call', change, 'a restart']), takesEffort(model) ? [] : [change, change]);
+      assert.deepEqual(
+        chat.check(['a call', change, 'a restart']),
+        takesEffort(model) || least === most ? [] : [change, change],
+      );
       assert.deepEqual(chat.warned, []);
     });
+
+// The tests above believe pi-ai's catalog. If an upgrade dropped it there, each change of effort would pay for the whole
+// chat again, and they would call that right.
+test('the main models take a change of effort in the middle of a chat', () => {
+  const claude = ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-haiku-5-5'];
+  const main: Partial<Record<ModelProvider, string[]>> = {
+    anthropic: claude,
+    openai: ['gpt-6.3-astra', 'gpt-6.2-sol'],
+    opencode: claude,
+    'opencode-go': ['claude-haiku-5-5'],
+  };
+
+  for (const provider of ModelProvider.options)
+    for (const id of main[provider] ?? []) assert.ok(takesEffort({ provider, id }), `${id} of ${provider}`);
+});
 
 /**
  * Claude signs its thinking for the prompt it had. After a deploy that rewords a tool, the thinking of every open chat no
  * longer fits, and by default Anthropic refuses the request with status 400. `drop_block` has it leave that thinking out.
+ * pi-ai asks for it at the models that take a change of effort. Some of the older ones refuse it.
  */
 test('a chat with thinking in it goes on after a deploy that rewords a tool', async () => {
   const world = answering(({ body }): Said => ({ thinking: 'Hm', text: `Done ${body.length}` }));
   answerFetch(world.outbound);
 
   try {
-    for (const id of MODEL_IDS.anthropic) {
+    const models = PROVIDERS.anthropic.getModels().filter(({ id }) => takesEffort({ provider: 'anthropic', id }));
+    assert.ok(models.length > 0);
+
+    for (const { id } of models) {
       const tool = { name: 'look', description: 'Looks', parameters: z.object({}), execute: () => ({ output: '' }) };
       const tools = [defineTool(tool)];
-      const models = sessionModels(paying(), noImages);
-      await using rig = await runnerRig(tools, { models });
+      await using rig = await runnerRig(tools, { models: sessionModels(paying(), noImages) });
       rig.transcript.setModel(rig.conversationId, { ...PAYERS.anthropic.model, id });
       rig.send('Go');
       await rig.idle();

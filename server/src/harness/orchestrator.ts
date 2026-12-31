@@ -1,8 +1,8 @@
-import { ModelChoice, OperationId, SessionId, SessionTitle, ThinkingEffort } from '@cloud-swe/protocol';
+import { ModelProvider, OperationId, SessionId, SessionTitle, ThinkingEffort } from '@cloud-swe/protocol';
 import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import { effortsFor, fitsModel, MODELS_BY_PRICE, nearestEffort } from '../account/models.ts';
+import { effortsOf, nearestEffort, PROVIDERS } from '../account/models.ts';
 import { runAbortable } from '../lib/concurrency.ts';
 import { renderMessage } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -53,34 +53,34 @@ function allowSending(host: Pick<ToolHost, 'store' | 'transcript'>) {
   if (why) throw new Error(why);
 }
 
-/**
- * The model a subagent runs at: the agent's own, unless the call names another. Whoever pays for the agent also pays for
- * the subagent if they offer the model. Otherwise it is the first who can.
- */
-function modelFor(
-  host: Pick<ToolHost, 'store' | 'transcript' | 'credentials'>,
-  asked: { model?: string; effort?: ThinkingEffort },
-): RunModel {
-  const own = host.transcript.requireConversation(host.store.requireSession().conversationId).model;
-  const hasKey = ({ provider }: Pick<ModelChoice, 'provider'>) => host.credentials.modelStatus(provider).configured;
-  const offers = MODELS_BY_PRICE.filter(({ id }) => id === (asked.model ?? own.id));
-  const listed = offers.find(({ provider }) => provider === own.provider) ?? offers.find(hasKey) ?? offers[0];
+type Paying = Pick<ToolHost, 'store' | 'transcript' | 'credentials'>;
 
-  if (!listed) throw new Error(`There is no model ${asked.model ?? own.id}`);
-  const choice = ModelChoice.parse({ provider: listed.provider, id: listed.id });
+const ownModel = ({ store, transcript }: Paying): RunModel =>
+  transcript.requireConversation(store.requireSession().conversationId).model;
 
-  if (!hasKey(choice)) {
-    const others = new Set(MODELS_BY_PRICE.filter(hasKey).map(({ id }) => id));
+/** Throws when nobody pays for a provider's models, with those that can run. */
+function needPayer({ credentials }: Paying, provider: ModelProvider) {
+  const paid = ModelProvider.options.filter((one) => credentials.modelStatus(one).configured);
 
-    throw new Error(
-      `The user has no key for ${choice.provider}, so ${choice.id} can't run. These can: ${[...others].join(', ')}`,
-    );
-  }
+  if (!paid.includes(provider))
+    throw new Error(`The user has no key for ${provider}, so its models can't run. These can: ${paid.join(', ')}`);
+}
 
-  if (asked.effort && !fitsModel({ ...choice, effort: asked.effort }))
-    throw new Error(`${choice.id} takes no effort ${asked.effort}, only ${effortsFor(choice).join(', ')}`);
+/** The model a subagent runs at: the agent's own, unless the call names another as `model_list` does. */
+function modelFor(host: Paying, asked: { model?: string; effort?: ThinkingEffort }): RunModel {
+  const own = ownModel(host);
+  const [, payer, id = ''] = /^([^/]+)\/(.+)$/.exec(asked.model ?? `${own.provider}/${own.id}`) ?? [];
+  const { data: provider } = ModelProvider.safeParse(payer);
+  const model = provider && PROVIDERS[provider].getModels().find((listed) => listed.id === id);
 
-  return { ...choice, effort: asked.effort ?? nearestEffort(choice, own.effort) };
+  if (!provider || !model)
+    throw new Error(`There is no model ${asked.model ?? own.id}. ${through('model_list', {})} lists them`);
+  needPayer(host, provider);
+  const efforts = effortsOf(model);
+  if (asked.effort && !efforts.includes(asked.effort))
+    throw new Error(`${id} takes no effort ${asked.effort}, only ${efforts.join(', ')}`);
+
+  return { provider, id, effort: asked.effort ?? nearestEffort({ provider, id }, own.effort) };
 }
 
 /**
@@ -138,10 +138,10 @@ Its report comes to you as a message, also after you ended your turn, so don't w
         .describe('`shared` for one that changes nothing, and as a rule `sandbox` for one that changes files'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z
-        .enum([...new Set(MODELS_BY_PRICE.map(({ id }) => id))])
+        .string()
         .optional()
         .describe(
-          "Default yours. Listed from cheap to dear: take a cheaper one for simple work or another company's for a second opinion, and a dearer one only when the user asked for it",
+          `Default yours. Another by the name that ${through('model_list', {})} gives it: a cheaper one for simple work, another company's for a second opinion, and a dearer one only when the user asked for it`,
         ),
       effort: ThinkingEffort.optional().describe('How hard it thinks. Default yours'),
     }),
@@ -229,6 +229,37 @@ export const taskTools = (host: ToolHost) => [
     },
   }),
 ];
+
+/**
+ * The models that a subagent can run at. They aren't in the text of `delegate_task`: the list changes with a provider or a
+ * key, and each change would cost every open chat its cache.
+ */
+export const modelTool = (host: Paying & Pick<ToolHost, 'modelLists'>) =>
+  defineTool({
+    name: 'model_list',
+    description:
+      'List the models that a subagent can run at with `delegate_task`, from cheap to dear: those of the provider that pays for you, or of another one that the user pays for.',
+    parameters: z.object({ provider: ModelProvider.optional().describe('Leave out for your own') }),
+    replay: 'safe',
+    async execute({ provider = ownModel(host).provider }) {
+      needPayer(host, provider);
+      const others = ModelProvider.options.filter(
+        (one) => one !== provider && host.credentials.modelStatus(one).configured,
+      );
+      const models = (await host.modelLists.of(provider)).toSorted((one, other) => one.cost.output - other.cost.output);
+
+      return text(
+        [
+          'Name, dollars for a million tokens in and out, efforts:',
+          ...models.map(
+            (model) =>
+              `${provider}/${model.id}: ${model.cost.input}, ${model.cost.output}, ${effortsOf(model).join(' ')}`,
+          ),
+          ...(others.length > 0 ? [`The user also pays for these providers: ${others.join(', ')}`] : []),
+        ].join('\n'),
+      );
+    },
+  });
 
 /** The tools for the chats an agent may see, its own among them. */
 export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threads'>): Tool[] => [

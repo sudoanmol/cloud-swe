@@ -1,4 +1,5 @@
 import type { Credentials } from '../account/credentials.ts';
+import type { ModelLists } from '../account/model-lists.ts';
 import { commandReconciler } from '../commands/reconciler.ts';
 import { stillRunningDue } from '../commands/still-running.ts';
 import type { StateDb } from '../db/state.ts';
@@ -29,6 +30,7 @@ export type SessionDeps = {
   env: Env;
   db: StateDb;
   credentials: Credentials;
+  modelLists: ModelLists;
   mcp: Mcp;
   workspaces: Workspaces;
   sessions: Threads;
@@ -58,7 +60,7 @@ export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: str
 
 /** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
 export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
-  const { env, db, credentials, mcp, workspaces, sessions: threads } = deps;
+  const { env, db, credentials, modelLists, mcp, workspaces, sessions: threads } = deps;
   const store = new SessionStore(db, id);
   const secrets = () => knownSecrets(deps, store.session()?.environment);
   const transcript = new Transcript(db, id, secrets);
@@ -72,7 +74,18 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
   };
   const models = sessionModels(credentials, images, trace);
   const reconciler = commandReconciler(env, () => tools, changed);
-  const tools: ToolHost = { env, store, transcript, workspaces, credentials, mcp, threads, reconciler, woken };
+  const tools: ToolHost = {
+    env,
+    store,
+    transcript,
+    workspaces,
+    credentials,
+    modelLists,
+    mcp,
+    threads,
+    reconciler,
+    woken,
+  };
   const guidance = new Guidance(tools);
   // The same for the whole chat, whatever is added or changed meanwhile: a request begins with them, so one byte of
   // difference would lose the model's cache (server/test/sessions/prompt-cache.test.ts).

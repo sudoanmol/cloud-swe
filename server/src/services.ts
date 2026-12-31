@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { ChatGptSignIns } from './account/chatgpt.ts';
 import { Credentials } from './account/credentials.ts';
+import { ModelLists } from './account/model-lists.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
 import { forgetEnvFile, wantedHeaders } from './environments/sync.ts';
@@ -62,6 +63,7 @@ export class Services {
   readonly db: StateDb;
   readonly credentials: Credentials;
   readonly chatGpt: ChatGptSignIns;
+  readonly modelLists: ModelLists;
   readonly mcp: Mcp;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
@@ -83,6 +85,7 @@ export class Services {
 
     this.credentials = new Credentials(this.db, env);
     this.chatGpt = new ChatGptSignIns(this.credentials, installationId(this.db));
+    this.modelLists = new ModelLists(this.credentials);
 
     this.mcp = new Mcp(this.db, env);
 

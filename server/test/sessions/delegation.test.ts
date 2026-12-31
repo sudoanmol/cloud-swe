@@ -289,9 +289,11 @@ test("a subagent has its parent's model and effort, unless the call names others
 
   const calls = [
     delegate('Same'),
-    delegate('Cheaper', { model: 'claude-haiku-5-5', effort: 'low' }),
-    delegate('No key', { model: 'gemini-4-neon' }),
-    delegate('No model', { model: 'gpt-2' }),
+    delegate('Cheaper', { model: 'anthropic/claude-haiku-5-5', effort: 'low' }),
+    delegate('No key', { model: 'google/gemini-4-neon' }),
+    delegate('No model', { model: 'claude-haiku-5-5' }),
+    delegate('No effort', { model: 'anthropic/claude-haiku-4-5', effort: 'max' }),
+    delegate('No sandbox either', { model: 'claude-haiku-5-5', isolation: 'sandbox' }),
   ];
 
   rig.setAnswer((body) => {
@@ -315,27 +317,46 @@ test("a subagent has its parent's model and effort, unless the call names others
       ['Cheaper', { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' }],
     ]),
   );
-  assert.match(
-    answers[2] ?? '',
-    /no key for google.* These can: claude-haiku-5-5, claude-sonnet-5-6, claude-opus-5-6, claude-fable-5-2\n/,
-  );
-  assert.match(answers[3] ?? '', /gpt-6\.2-sol/);
+  assert.match(answers[2] ?? '', /no key for google.* These can: anthropic\n/);
+  assert.match(answers[3] ?? '', /no model claude-haiku-5-5\. `tool_call` with \{"tool":"model_list"/);
+  assert.match(answers[4] ?? '', /takes no effort max, only low, medium, high\n/);
+  assert.match(answers[5] ?? '', /no model claude-haiku-5-5\./, 'refused before a sandbox is looked for');
 });
 
-test('whoever pays for a chat also pays for its subagents, where they offer the model', async () => {
-  const world = answering(({ body }) => {
-    if (isSubagents(body)) return { text: 'Hello' };
+test('an agent lists the models of one provider at a time, its own first, and a subagent runs at the one it names', async () => {
+  const listed: string[] = [];
 
-    return { text: 'Asked', calls: tasks.splice(0) };
+  const world = answering(({ body, results }) => {
+    if (isSubagents(body)) return { text: 'Hello' };
+    listed.push(...results.slice(listed.length));
+
+    return { text: 'Asked', calls: steps.shift() ?? [] };
   });
 
-  const tasks = [
-    call('delegate_task', { title: 'Same', task: 'Say hello', isolation: 'shared' }),
-    call('delegate_task', { title: 'Offered', task: 'Say hello', isolation: 'shared', model: 'claude-haiku-5-5' }),
+  const list = (args = {}) => call('tool_call', { tool: 'model_list', arguments: args });
+
+  const steps = [
+    [list()],
+    [list({ provider: 'opencode-go' })],
+    [
+      call('delegate_task', { title: 'Same', task: 'Say hello', isolation: 'shared' }),
+      call('delegate_task', {
+        title: 'Named',
+        task: 'Say hello',
+        isolation: 'shared',
+        model: 'opencode-go/deepseek-v4.1-flash',
+      }),
+    ],
   ];
 
   await using rig = await lifecycleRig(FAKE_KEYS);
   rig.setAnswer(world.answer);
+  rig.setIntercept(({ host, path }) => {
+    if (host !== 'opencode.ai') return undefined;
+    const ids = ['deepseek-v4.1-flash', 'claude-haiku-5-5', ...(path.includes('/go/') ? [] : ['gpt-6.3-astra'])];
+
+    return Response.json({ data: ids.map((id) => ({ id })) });
+  });
   const { id } = await rig.create();
   await rig.update(id, { model: PAYERS.opencode.model });
   await rig.accepted(await rig.submit(id, { text: 'Ask two subagents' }));
@@ -348,10 +369,19 @@ test('whoever pays for a chat also pays for its subagents, where they offer the 
     new Map(made.map((one) => [one.title, `${one.model.provider} ${one.model.id}`])),
     new Map([
       ['Same', 'opencode gpt-6.3-astra'],
-      ['Offered', 'opencode claude-haiku-5-5'],
+      ['Named', 'opencode-go deepseek-v4.1-flash'],
     ]),
   );
   await rig.settled(id);
+  assert.match(
+    listed[0] ?? '',
+    /efforts:\nopencode\/deepseek-v4\.1-flash: .*, low high max\nopencode\/claude-haiku-5-5: .*\nopencode\/gpt-6\.3-astra: .*\nThe user also pays for these providers: anthropic, google, openai, opencode-go$/,
+  );
+  // Go doesn't have the model that the server can run only at the others.
+  assert.match(
+    listed[1] ?? '',
+    /efforts:\nopencode-go\/claude-haiku-5-5: .*\nopencode-go\/deepseek-v4\.1-flash: .*\nThe user/,
+  );
   assert.deepEqual(world.refused, []);
 });
 

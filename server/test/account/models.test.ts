@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ListModelsResponse, MODEL_IDS, ModelProvider } from '@cloud-swe/protocol';
+import { ModelProvider } from '@cloud-swe/protocol';
 import { ModelCredentialStatus } from '@cloud-swe/protocol/credentials';
 
-import { configuredModel, fitsModel, nearestEffort } from '../../src/account/models.ts';
+import { configuredModel, nearestEffort, refusedChoice } from '../../src/account/models.ts';
 import { sandboxDiskKey } from '../../src/db/vault.ts';
 import { SETTINGS } from '../../src/env.ts';
 import { callApi, type Json, refusal, storedText } from '../support/rig.ts';
@@ -57,42 +57,28 @@ test("a provider's key rotates, survives a restart, and once deleted doesn't fal
   assert.equal(/client-key-|first-/.test(stored), false);
 });
 
-test('the model list has every allowlisted model of each provider, says which providers are ready, and defaults to Opus', async () => {
-  await using server = await testServer({ OPENAI_API_KEY: 'server-key-openai', MODEL_ID: '' });
-
-  const { providers } = ListModelsResponse.parse(await (await call(server, '/v1/models')).json());
-  assert.deepEqual(
-    providers.map(({ provider, configured, models }) => [provider, configured, models.map(({ id }) => id)]),
-    ModelProvider.options.map((provider) => [provider, provider === 'openai', [...MODEL_IDS[provider]]]),
-  );
-
-  const models = new Map(providers.flatMap((listed) => listed.models).map((model) => [model.id, model]));
-  assert.deepEqual(models.get('claude-sonnet-5-6'), {
-    id: 'claude-sonnet-5-6',
-    name: 'Claude Sonnet 5.6',
-    contextWindow: 400_000,
-    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  });
-  assert.deepEqual(models.get('gemini-4-carbon')?.efforts, ['low', 'medium', 'high']);
-  assert.equal(models.get('gpt-6.2-sol')?.contextWindow, 272_000, "a smaller window than the cap is the model's own");
-
-  for (const { id, efforts } of models.values()) assert.ok(efforts.includes('high'), `${id} takes the default`);
-
-  assert.deepEqual(
-    configuredModel(server.services().env.MODEL_ID),
-    { provider: 'anthropic', id: 'claude-opus-5-6' },
-    'without the setting, a session that names no model gets Opus',
-  );
-});
-
-test('an effort must be one the model takes, and a kept effort moves to the nearest', () => {
+test('a chat runs only at a model that the server knows, and at an effort that it takes', async () => {
   const carbon = { provider: 'google', id: 'gemini-4-carbon' } as const;
-  assert.equal(fitsModel(carbon), true);
-  assert.equal(fitsModel({ ...carbon, effort: 'high' }), true);
-  assert.equal(fitsModel({ ...carbon, effort: 'max' }), false);
+  assert.equal(refusedChoice(carbon), undefined);
+  assert.equal(refusedChoice({ ...carbon, effort: 'high' }), undefined);
+  assert.equal(refusedChoice({ ...carbon, effort: 'max' }), 'invalid_request');
+  assert.equal(refusedChoice({ ...carbon, provider: 'openai' }), 'unknown_model');
+  // It can't think, so no effort fits it.
+  assert.equal(refusedChoice({ provider: 'openai', id: 'gpt-4o' }), 'unknown_model');
+  // OpenCode answers only its own program for it.
+  assert.equal(refusedChoice({ provider: 'opencode', id: 'deepseek-v4.1-flash-free' }), 'unknown_model');
   assert.equal(nearestEffort(carbon, 'max'), 'high');
   assert.equal(nearestEffort(carbon, 'medium'), 'medium');
+  assert.equal(nearestEffort({ provider: 'opencode-go', id: 'deepseek-v4.1-flash' }, 'medium'), 'high');
   assert.deepEqual(configuredModel('gpt-6.2-sol'), { provider: 'openai', id: 'gpt-6.2-sol' });
+  assert.equal(configuredModel('gpt-1'), undefined);
+
+  await using server = await testServer({ MODEL_ID: '' });
+  const opus = { provider: 'anthropic', id: 'claude-opus-5-6' };
+  assert.deepEqual(server.services().env.MODEL_ID, opus, 'without the setting, a chat that names no model gets Opus');
+  const unknown = { operationId: crypto.randomUUID(), model: { ...opus, id: 'claude-1' } };
+  const refused = await call(server, '/v1/sessions', 'POST', unknown);
+  assert.deepEqual(await refusal(refused), { status: 400, code: 'unknown_model' });
 });
 
 test("the server's own keys are all among the values that nothing it passes on may hold", async () => {

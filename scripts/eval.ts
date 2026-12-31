@@ -8,9 +8,10 @@ import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { MODEL_IDS, ModelChoice } from '@cloud-swe/protocol';
+import { ModelChoice } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { configuredModel, refusedChoice } from '../server/src/account/models.ts';
 import { SETTINGS } from '../server/src/env.ts';
 import { failureMessage } from '../server/src/harness/failures.ts';
 import { type Chat, createChat, freePort, runChat, startServer } from './eval/chat.ts';
@@ -230,10 +231,11 @@ function runSettings() {
   const checked = RunFlags.safeParse(flags);
 
   if (!checked.success) throw new Error(z.prettifyError(checked.error));
-  const provider = LABS.find((one) => MODEL_IDS[one].some((id) => id === flags.model));
+  const provider = LABS.find((one) => one === configuredModel(flags.model)?.provider);
   const model = ModelChoice.safeParse({ provider, id: flags.model, effort: flags.effort });
 
-  if (!provider || !model.success) throw new Error(`No model ${flags.model} with effort ${flags.effort ?? 'default'}`);
+  if (!provider || !model.success || refusedChoice(model.data))
+    throw new Error(`No model ${flags.model} with effort ${flags.effort ?? 'default'}`);
   const key = process.env[KEY[provider]];
 
   if (!key) throw new Error(`Set ${KEY[provider]} in the environment`);

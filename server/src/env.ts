@@ -1,8 +1,9 @@
 import { createPrivateKey } from 'node:crypto';
 
-import { ARCHIVE_RETENTION_DAYS, MODEL_IDS } from '@cloud-swe/protocol';
+import { ARCHIVE_RETENTION_DAYS } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { configuredModel } from './account/models.ts';
 import { MasterKey } from './db/vault.ts';
 
 const required = z.string().min(1);
@@ -44,8 +45,16 @@ const Env = z.object({
   // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), and `docker` is the test double inside
   // `bun run test`.
   WORKSPACE_BACKEND: z.enum(['boat', 'docker']),
-  // The default model for a session that names none. It runs at DEFAULT_EFFORT.
-  MODEL_ID: z.enum(Object.values(MODEL_IDS).flat()).default('claude-opus-5-6'),
+  // The default model for a session that names none, at the first provider that has it. It runs at DEFAULT_EFFORT.
+  MODEL_ID: z
+    .string()
+    .default('claude-opus-5-6')
+    .transform((id, context) => {
+      const model = configuredModel(id);
+      if (!model) context.addIssue({ code: 'custom', message: 'No provider has this model' });
+
+      return model ?? z.NEVER;
+    }),
   // Each provider's key while no client has set one (account/credentials.ts).
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,

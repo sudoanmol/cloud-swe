@@ -5,17 +5,15 @@ import type { OAuthCredential } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
 import type { Credentials } from '../../src/account/credentials.ts';
+import { PROVIDERS } from '../../src/account/models.ts';
 import type { RunModel } from '../../src/harness/store.ts';
 import type { Asked } from './providers.ts';
 
-/** Whose models they are, whoever is paid for them: what a request looks like, and how its cache works. */
-export type Lab = 'anthropic' | 'google' | 'openai';
-
-export function labOf(model: string): Lab {
-  if (model.startsWith('claude-')) return 'anthropic';
-
-  return model.startsWith('gemini-') ? 'google' : 'openai';
-}
+/**
+ * Whose API a model speaks, whoever made it and whoever is paid for it: what a request looks like, and how its cache
+ * works. `chat` is OpenAI's older one, Chat Completions, which most open models speak.
+ */
+export type Lab = 'anthropic' | 'google' | 'openai' | 'chat';
 
 type Payer = { model: RunModel; other: string; keepsMs: number; setting?: keyof typeof FAKE_KEYS };
 
@@ -54,17 +52,19 @@ export const PAYERS: Record<ModelProvider, Payer> = {
     setting: 'OPENCODE_API_KEY',
   },
   'opencode-go': {
-    model: { provider: 'opencode-go', id: 'claude-haiku-5-5', effort: 'high' },
-    // No chat can be started at it: it only stands for another model.
-    other: 'gpt-6-luna',
+    model: { provider: 'opencode-go', id: 'deepseek-v4.1-flash', effort: 'high' },
+    other: 'claude-haiku-5-5',
     keepsMs: 5 * 60_000,
     setting: 'OPENCODE_API_KEY',
   },
 };
 
-/** Whether a model takes another effort in the middle of a chat. */
-export const takesEffort = ({ provider, id }: Pick<RunModel, 'provider' | 'id'>) =>
-  labOf(id) === 'anthropic' || provider === 'openai';
+/** Whether a model takes another effort in the middle of a chat, as pi-ai's catalog says. */
+export function takesEffort({ provider, id }: Pick<RunModel, 'provider' | 'id'>): boolean {
+  const compat = PROVIDERS[provider].getModels().find((model) => model.id === id)?.compat;
+
+  return compat !== undefined && 'supportsMidConvoEffort' in compat && compat.supportsMidConvoEffort === true;
+}
 
 /** A key for each provider that takes one, as the server's settings have it. */
 export const FAKE_KEYS = {
@@ -113,6 +113,7 @@ const Google = z.looseObject({
 });
 
 const OpenAi = z.looseObject({ input: z.array(z.unknown()) });
+const Chat = z.looseObject({ messages: z.array(z.unknown()) });
 
 /** A block without the mark of where the cache ends, which moves on with the chat and is no part of what is cached. */
 const unmarked = ({ cache_control: _mark, ...block }: z.infer<typeof Block>) => block;
@@ -150,20 +151,25 @@ const PIECES: Record<Lab, (body: unknown) => unknown[]> = {
 
     return [settings, ...(isEffort ? input.slice(0, -1) : input)];
   },
+  chat(body) {
+    const { messages, max_tokens: _most, max_completion_tokens: _mostToo, ...settings } = Chat.parse(body);
+
+    return [settings, ...messages];
+  },
 };
 
-type ModelRequest = Pick<Asked, 'provider' | 'model' | 'body'>;
+type ModelRequest = Pick<Asked, 'provider' | 'lab' | 'model' | 'body'>;
 
 /**
  * What a provider can keep of a request, from its first byte on: the model, whose cache is its own, the settings, the
  * tools, the prompt, each message.
  */
-export const cacheable = ({ provider, model, body }: ModelRequest): string[] =>
-  [`${provider} ${model}`, ...PIECES[labOf(model)](JSON.parse(body))].map((piece) => JSON.stringify(piece));
+export const cacheable = ({ provider, lab, model, body }: ModelRequest): string[] =>
+  [`${provider} ${model}`, ...PIECES[lab](JSON.parse(body))].map((piece) => JSON.stringify(piece));
 
 /** Where a request stops being the one before it, or undefined when it begins with all of it. */
 export function breaksAt(before: ModelRequest, after: ModelRequest): string | undefined {
-  if (labOf(after.model) === 'anthropic')
+  if (after.lab === 'anthropic')
     assert.match(
       JSON.stringify(Anthropic.parse(JSON.parse(after.body)).messages),
       /"cache_control"/,

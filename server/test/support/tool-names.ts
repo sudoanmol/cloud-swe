@@ -21,6 +21,7 @@ export const RARE_TOOLS = [
   'thread_send',
   'task_status',
   'task_cancel',
+  'model_list',
   'set_environment_variable',
   'request_network_secret',
   'git_set_base_repo',

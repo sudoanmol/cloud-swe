@@ -3,7 +3,7 @@ import { secretRequestTool } from '../environments/secret-requests.ts';
 import { environmentTool } from '../environments/variable-tool.ts';
 import { baseRepoTool, cloneTool } from '../git/tools.ts';
 import type { Guidance } from '../guidance/guidance.ts';
-import { delegateTool, taskTools, threadTools } from '../harness/orchestrator.ts';
+import { delegateTool, modelTool, taskTools, threadTools } from '../harness/orchestrator.ts';
 import { isSubagent } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import type { Tool } from '../harness/tools.ts';
@@ -32,7 +32,10 @@ function rareTools(host: ToolHost): RareTools[] {
 
   return [
     ...shared,
-    { to: 'look at or stop your subagents', tools: taskTools(host) },
+    {
+      to: 'look at or stop your subagents, or list the models they can run at',
+      tools: [...taskTools(host), modelTool(host)],
+    },
     {
       to: 'set an environment variable, or ask the user for an API key or where one may go',
       tools: [environmentTool(host.store), secretRequestTool(host)],
