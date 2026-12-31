@@ -104,12 +104,22 @@ func sameKey(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marsha
 func (s *tunnels) keep(t *tunnel) {
 	defer s.forget(t)
 	limit, pause := 350*time.Millisecond, 50*time.Millisecond
-	// A gateway is always there, and further off. It is asked only once the sandbox runs.
+	// A gateway is always there, and further off. It is asked only once the sandbox runs, and retries quickly at first
+	// while the sandbox's SSH server finishes starting.
 	t.mu.Lock()
-	if t.gateway != nil {
-		limit, pause = 5*time.Second, time.Second
+	isGateway := t.gateway != nil
+	if isGateway {
+		limit, pause = 5*time.Second, 100*time.Millisecond
 	}
 	t.mu.Unlock()
+	// For an early tunnel, pinning the host key wakes a sleeping retry at once, because the provider has just confirmed the
+	// sandbox is ready and added the key.
+	var pinned <-chan struct{}
+	select {
+	case <-t.pinned:
+	default:
+		pinned = t.pinned
+	}
 	var said error
 	for began, lastUp := time.Now(), time.Now(); ; {
 		wasUp, err := s.connect(t, limit)
@@ -136,6 +146,11 @@ func (s *tunnels) keep(t *tunnel) {
 		select {
 		case <-t.ctx.Done():
 			return
+		case <-pinned:
+			pinned = nil
+			if !wasUp && !isGateway {
+				limit, pause = 350*time.Millisecond, 50*time.Millisecond
+			}
 		case <-time.After(pause):
 		}
 	}

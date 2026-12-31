@@ -10,6 +10,7 @@ import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
 import { instabox } from './instabox.ts';
 import type {
+  CopyPrep,
   CopyRequest,
   CreateStamp,
   ListedSandbox,
@@ -90,7 +91,7 @@ export const listSandboxes = (
 
 /** Whether the provider has starts left for what no person asked for. When nobody can say, it refuses by itself. */
 export const hasSpareStart = async (env: ProviderKeys, provider: WorkspaceProvider, kind: 'creates' | 'wakes') =>
-  (await PROVIDERS[provider].hasSpareStart?.(env, kind, AbortSignal.timeout(6000)).catch(() => true)) ?? true;
+  (await PROVIDERS[provider].hasSpareStart?.(env, kind, timeoutSignal(6000)).catch(() => true)) ?? true;
 
 /**
  * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. In the cloud one
@@ -107,6 +108,10 @@ export const copyWorkspace = (
     PROVIDERS[from.provider].policy.timeouts.copy,
     (provider, signal) => provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
   );
+
+/** Starts preparing a copy's save early at providers where that saves time without consuming a start. */
+export const prepareCopyWorkspace = (env: ProviderKeys, from: Made, installationId: string): CopyPrep | undefined =>
+  PROVIDERS[from.provider].prepareCopy?.(env, from.sandboxId, installationId, from.sessionId);
 
 /** Deletes what copies that were cut off left at a provider, besides the sandboxes, which `listSandboxes` has. */
 export const tidyCopies = (env: ProviderKeys, at: WorkspaceProvider, installationId: string) =>

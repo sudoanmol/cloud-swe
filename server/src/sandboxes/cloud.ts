@@ -7,10 +7,10 @@ import { Effect, Schedule } from 'effect';
 
 import { oneAtATime, runAbortable, timeoutSignal, tryAsync, untilAborted } from '../lib/concurrency.ts';
 import { logCallFailed, logEvent } from '../lib/errors.ts';
-import { removeTraces } from './copies.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
 import { checked, errorName, guestApi, type Method } from './guest.ts';
 import type {
+  CopyPrep,
   CopyRequest,
   ListedSandbox,
   Provider,
@@ -20,7 +20,7 @@ import type {
   WorkspaceState,
 } from './provider.ts';
 import type { WorkspaceProvider } from './store.ts';
-import { giveTunnel, headersOf, type Place, readIdentity, tunnels } from './tunnels.ts';
+import { giveTunnel, headersOf, type Place, preloadHeaders, readIdentity, tunnels } from './tunnels.ts';
 
 const LOOK_MS = 250;
 /** How long a provider may say nothing of a sandbox that starts, or is being saved. */
@@ -41,7 +41,7 @@ const INSTALLATION_LABEL = 'cloud-swe-installation';
  * The last starts of an hour or a day are kept for what a person asks for. How many the plan has, and how many are left of
  * them, the provider says (`Cloud.left`).
  */
-const RESERVED_STARTS = 10;
+export const RESERVED_STARTS = 10;
 
 /** Where commands are recorded. A sandbox may get a new machine when it wakes, with its files but without /tmp. */
 export const CLOUD_RECORDS = '/var/lib/cswe/commands';
@@ -95,15 +95,17 @@ type Left = {
 
 export type Wanted = { workspaceId: string; labels: Record<string, string> };
 
-export type CloneRequest = Pick<CopyRequest, 'from' | 'installationId' | 'heard'> &
+export type CloneRequest = Pick<CopyRequest, 'from' | 'installationId' | 'batch' | 'heard'> &
   Wanted & {
     parent: SandboxApi;
     /** Throws when no copy may be started now, or when nobody waits for one any more. Asked right before a late start. */
     checkRoom: () => Promise<void>;
+    /** Serializes the room check and sandbox start across copies so each sees what the last one left. */
+    serialize: <T>(work: () => Promise<T>) => Promise<T>;
   };
 
-/** A new sandbox with another one's files. `settle` removes the containers of the other one, none of which may have run. */
-type Clone = { id: string; settle: (copy: SandboxApi) => Promise<unknown> };
+/** A new sandbox with another one's files. `settle` removes the parent's traces and containers, none of which may have run. */
+type Clone = { id: string; settle: (copy: SandboxApi, records: string) => Promise<unknown> };
 
 /** The API of one provider. A failure is a `WorkspaceError`, `expired` when there is no such sandbox. */
 export interface Cloud {
@@ -131,6 +133,8 @@ export interface Cloud {
   letIn?(env: ProviderKeys, sandboxId: string, signal: AbortSignal): Promise<void>;
   /** After a failure for which `madeNothing` doesn't hold there may be one. */
   clone(env: ProviderKeys, request: CloneRequest, signal: AbortSignal): Promise<Clone>;
+  /** Starts preparing a copy's save early before `clone` is called, where that uses no start. */
+  readonly prepareCopy?: (env: ProviderKeys, from: string, installationId: string, parent: SandboxApi) => CopyPrep;
   readonly tidy?: Provider['tidy'];
   /** Asked for each time it matters, so a change of the plan counts at once. */
   left(env: ProviderKeys, signal: AbortSignal): Promise<Left>;
@@ -268,9 +272,10 @@ export function cloudProvider(cloud: Cloud): Provider {
   /** Opens the tunnel of a sandbox that is ready. The agent's programs use it from then on. */
   async function openTunnel(env: ProviderKeys, sandboxId: string, chat: string | undefined, signal: AbortSignal) {
     const limit = within(signal, CALL_MS);
+    const preloaded = preloadHeaders(sandboxId);
     const { sshKey } = await readIdentity(env, limit);
     const place = await cloud.login(env, sandboxId, sshKey, limit);
-    await giveTunnel(env, sandboxId, place, chat, () => within(signal, TUNNEL_MS));
+    await giveTunnel(env, sandboxId, place, chat, () => within(signal, TUNNEL_MS), preloaded);
   }
 
   /**
@@ -379,7 +384,7 @@ export function cloudProvider(cloud: Cloud): Provider {
 
   /** Makes a sandbox with the files of another one, which must be awake. */
   async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal) {
-    const { from, to, chat, installationId, heard } = request;
+    const { from, to, chat, installationId, batch, heard } = request;
     // One that an earlier try made has older files, and nobody has worked in it.
     await deleteCopy(env, to, signal);
 
@@ -390,12 +395,14 @@ export function cloudProvider(cloud: Cloud): Provider {
       if (left && left.sandboxes < 1) throw new WorkspaceError('too_many');
     };
 
-    const { id, settle } = await copying('copy', async () => {
-      await checkRoom();
-      const wanted = { workspaceId: to, labels: labelsOf(to, installationId) };
+    const wanted = { workspaceId: to, labels: labelsOf(to, installationId) };
+    const serialize = <T>(work: () => Promise<T>) => copying('copy', work);
 
-      return cloud.clone(env, { ...wanted, from, installationId, heard, parent: open(env, from), checkRoom }, signal);
-    });
+    const { id, settle } = await cloud.clone(
+      env,
+      { ...wanted, from, installationId, batch, heard, parent: open(env, from), checkRoom, serialize },
+      signal,
+    );
 
     // Whoever waited has given up, and may have looked for it too early.
     if (signal.aborted) await erase(cloud, env, id, timeoutSignal(CALL_MS));
@@ -404,8 +411,7 @@ export function cloudProvider(cloud: Cloud): Provider {
     try {
       if ((await started(env, id, chat, signal)) !== 'running') throw new WorkspaceError('unavailable');
       const child = open(env, id, chat);
-      await removeTraces(child, cloud.policy.recordsDir);
-      await settle(child);
+      await settle(child, cloud.policy.recordsDir);
 
       return id;
     } catch (error) {
@@ -418,6 +424,8 @@ export function cloudProvider(cloud: Cloud): Provider {
     for (const { id } of await labelled(cloud, env, WORKSPACE_LABEL, workspaceId, signal))
       await remove(env, id, signal);
   }
+
+  const { prepareCopy } = cloud;
 
   return {
     policy: cloud.policy,
@@ -481,6 +489,10 @@ export function cloudProvider(cloud: Cloud): Provider {
     },
     delete: remove,
     copy,
+    ...(prepareCopy && {
+      prepareCopy: (env: ProviderKeys, from: string, installationId: string, chat?: string) =>
+        prepareCopy(env, from, installationId, open(env, from, chat)),
+    }),
     deleteCopy,
     tidy: cloud.tidy,
     async hasSpareStart(env, kind, signal) {

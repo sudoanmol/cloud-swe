@@ -1,5 +1,7 @@
 import type { ApiErrorCode } from '@cloud-swe/protocol';
 
+import { renderMessage, type Result } from '../lib/errors.ts';
+
 /**
  * Why a sandbox can't start now: our own server has no memory for it, or a provider in the cloud has no machine,
  * allows no more starts for now, or has too many at once. Nothing was made or woken, so asking again is safe.
@@ -87,4 +89,32 @@ export function refusedBy({ reason }: WorkspaceError): Refusal {
   if (reason === 'expired' || reason === 'unavailable' || isShortage(reason)) return reason;
 
   return reason === 'invalid_response' ? 'unavailable' : 'refused';
+}
+
+export const RESUME_REFUSED = {
+  expired: 'The session workspace was deleted or its saved disk expired',
+  refused: 'The session workspace is stopped, and the sandbox service refused to resume it',
+  unavailable: 'The session workspace is stopped and could not be resumed; try again',
+  not_ready: 'The session workspace was resumed but is not ready yet; try again',
+} as const;
+
+export function resumeRefused(refused: Refusal): string {
+  if (isShortage(refused))
+    return `The session workspace is stopped, and it could not be resumed. ${renderMessage(WORKSPACE_API_ERROR[refused])}`;
+
+  return RESUME_REFUSED[refused];
+}
+
+/** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
+export function notWoken(refused: Refusal | undefined) {
+  if (refused === 'not_ready') return 'uncertain' as const;
+
+  return refused === 'unavailable' || isShortage(refused) ? refused : undefined;
+}
+
+export function notMade(made: Result<unknown>) {
+  if (made.ok) return undefined;
+  if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain' as const;
+
+  return made.code === 'sandbox_unreachable' ? ('unavailable' as const) : shortageOf(made.code);
 }

@@ -3,7 +3,7 @@ import type { ModelLists } from '../account/model-lists.ts';
 import { Attachments } from '../attachments/attachments.ts';
 import { keepImages } from '../attachments/capture.ts';
 import { type Images, imagesLeftOut } from '../attachments/image-refs.ts';
-import { placeAttachments } from '../attachments/placing.ts';
+import { hasUnplacedAttachments, placeAttachments } from '../attachments/placing.ts';
 import { commandReconciler } from '../commands/reconciler.ts';
 import { stillRunningDue } from '../commands/still-running.ts';
 import type { StateDb } from '../db/state.ts';
@@ -115,6 +115,14 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     learnAgain: () => learnAgain(tools),
     keepImages: keepImages(attachments),
     imagesLeftOut: (messages, model) => imagesLeftOut(messages, images, imageRoom(model)),
+    prepareCopy: () => {
+      const place = store.place();
+
+      if (!place || !store.repos().baseUrl || hasUnplacedAttachments(db, place.sessionId, place.workspaceId))
+        return undefined;
+
+      return workspaces.prepareCopy(place.sessionId, place.workspaceId);
+    },
     trace,
     runEnded: () => {
       const parent = taskEnded({ store, inputs, transcript });

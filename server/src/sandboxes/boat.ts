@@ -8,7 +8,7 @@ import { json } from 'node:stream/consumers';
 import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import { runAbortable, timeoutSignal, tryAsync } from '../lib/concurrency.ts';
+import { runAbortable, timeoutSignal, tryAsync, untilAborted } from '../lib/concurrency.ts';
 import {
   ANSWER_MS,
   askUntilSaid,
@@ -21,14 +21,15 @@ import {
   isExpired,
   type Machine,
   pollAfter,
+  RESERVED_STARTS,
   type Wanted,
   watch,
   within,
 } from './cloud.ts';
-import { containersOf, removeRemadeContainers } from './copies.ts';
+import { cleanRemadeContainers, containersOf } from './copies.ts';
 import { WorkspaceError } from './errors.ts';
 import { type Method, query } from './guest.ts';
-import type { ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
+import type { CopyPrep, ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 
 const API = 'https://boat.dev/api/v1';
 const LOOK_MS = 250;
@@ -240,6 +241,59 @@ const copyNames = (installationId: string) => `cloud-swe-copy-${installationId}-
 const namesInUse = new Set<string>();
 const savePath = (name: string) => `/saved-snapshots/${name}`;
 
+type PreparedSave = {
+  name: string;
+  key: string;
+  ready: Promise<{ name: string; containers: Set<string> }>;
+  refs: number;
+  stop: AbortController;
+};
+
+/** In-flight or recently completed saves shared across parallel subagents in one turn, or started early while streaming. */
+const activeSaves = new Map<string, PreparedSave>();
+
+function startPreparedSave(
+  env: BoatKey,
+  from: string,
+  installationId: string,
+  parent: SandboxApi,
+  key: string,
+): PreparedSave {
+  const name = copyNames(installationId) + crypto.randomUUID().slice(0, 8);
+  const stop = new AbortController();
+  namesInUse.add(name);
+
+  const ready = (async () => {
+    const before = await containersOf(parent);
+    await save(env, from, name, stop.signal);
+    // Again, for one that was made only while it went on. A parent that has just been woken has all of its own by now.
+    const after = await containersOf(parent, before.at);
+
+    return { name, containers: new Set([...before.names, ...after.names]) };
+  })();
+
+  const prepared: PreparedSave = { name, key, ready, refs: 1, stop };
+  activeSaves.set(key, prepared);
+
+  // Drop from activeSaves on failure so a later caller starts fresh, and prevent unhandled rejections from early saves.
+  void ready.catch(() => {
+    if (activeSaves.get(prepared.key) === prepared) activeSaves.delete(prepared.key);
+  });
+
+  return prepared;
+}
+
+function releaseSave(env: BoatKey, prepared: PreparedSave) {
+  prepared.refs -= 1;
+  if (prepared.refs > 0) return;
+  if (activeSaves.get(prepared.key) === prepared) activeSaves.delete(prepared.key);
+  prepared.stop.abort();
+  // What was started from it doesn't need it any more. One that stays is deleted by the next sweep.
+  void dropSave(env, prepared.name)
+    .catch(() => undefined)
+    .finally(() => namesInUse.delete(prepared.name));
+}
+
 /** Saves a sandbox, awake or not, under a name that new ones can start from. Resolves when that is done. What was written
  * before the call is in it. */
 export async function save(env: BoatKey, sandboxId: string, name: string, signal: AbortSignal) {
@@ -280,35 +334,93 @@ function dropSave(env: BoatKey, name: string) {
 }
 
 /**
- * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again. The containers that
- * may be in the save are for `settle`.
+ * Saves a sandbox under a name of its own, starts another one from that, and deletes the name again once every copy in
+ * the same batch has started from it. The containers that may be in the save are for `settle`.
  */
 async function clone(env: ProviderKeys, request: CloneRequest, signal: AbortSignal) {
-  const { from, installationId, heard, parent, checkRoom } = request;
+  const { from, workspaceId, installationId, batch, heard, parent, checkRoom, serialize } = request;
+  const key = batch ? `${from}:${batch}` : `${from}:${crypto.randomUUID()}`;
+  let prepared = activeSaves.get(key);
+
+  if (prepared) {
+    prepared.refs += 1;
+  } else {
+    // Check room before spending time on a save when no start or sandbox slot is left.
+    await checkRoom();
+    prepared = activeSaves.get(key);
+
+    if (prepared) {
+      prepared.refs += 1;
+    } else {
+      prepared = startPreparedSave(env, from, installationId, parent, key);
+    }
+  }
+
   // Without `keepFiles` Boat removes what looks like a login of the agent's own, such as one in ~/.npmrc.
-  const wanted = { ...(await wantedOf(env, request, signal)), keepFiles: true };
-  const name = copyNames(installationId) + crypto.randomUUID().slice(0, 8);
-  namesInUse.add(name);
+  const wantedPromise = wantedOf(env, request, signal).then((base) => ({ ...base, keepFiles: true }));
+  void wantedPromise.catch(() => undefined);
 
   try {
-    const before = await containersOf(parent);
-    await save(env, from, name, signal);
-    // Again, for one that was made only while it went on. A parent that has just been woken has all of its own by now.
-    const after = await containersOf(parent, before.at);
-    await checkRoom();
-    const { id } = await askUntilSaid(
-      () => make(env, '/sandboxes', name, { from: name, ...wanted }, timeoutSignal(CALL_MS)),
-      heard,
-    );
-    const containers = new Set([...before.names, ...after.names]);
+    const [{ name, containers }, wanted] = await Promise.all([untilAborted(prepared.ready, signal), wantedPromise]);
 
-    return { id, settle: (copy: SandboxApi) => removeRemadeContainers(copy, containers) };
+    const { id } = await serialize(async () => {
+      await checkRoom();
+      // Distinct per copy even when several share one saved snapshot name.
+      const once = `${name}-${workspaceId.slice(0, 8)}`;
+
+      return askUntilSaid(
+        () => make(env, '/sandboxes', once, { from: name, ...wanted }, timeoutSignal(CALL_MS)),
+        heard,
+      );
+    });
+
+    return {
+      id,
+      settle: (copy: SandboxApi, records: string) => cleanRemadeContainers(copy, records, containers),
+    };
   } finally {
-    // What was started from it doesn't need it any more. One that stays is deleted by the next sweep.
-    void dropSave(env, name)
-      .catch(() => undefined)
-      .finally(() => namesInUse.delete(name));
+    releaseSave(env, prepared);
   }
+}
+
+/** Starts a save early while the model still streams `delegate_task`, using no start if the task is never run. */
+function prepareCopy(env: ProviderKeys, from: string, installationId: string, parent: SandboxApi): CopyPrep {
+  const tempKey = `${from}:prep:${crypto.randomUUID()}`;
+  let prepared: PreparedSave | undefined;
+  let boundBatch: string | undefined;
+  let released = false;
+  const gate = new AbortController();
+
+  void boatApi
+    .left(env, within(gate.signal, ANSWER_MS))
+    .then((left) => {
+      if (released || left.creates <= RESERVED_STARTS || left.sandboxes < 1) return;
+      const key = boundBatch ? `${from}:${boundBatch}` : tempKey;
+      if (boundBatch && activeSaves.has(key)) return;
+      prepared = startPreparedSave(env, from, installationId, parent, key);
+    })
+    .catch(() => undefined);
+
+  return {
+    bind(batch) {
+      if (released) return;
+      boundBatch = batch;
+      if (!prepared) return;
+      const nextKey = `${from}:${batch}`;
+
+      if (activeSaves.get(prepared.key) === prepared) {
+        activeSaves.delete(prepared.key);
+        prepared.key = nextKey;
+        activeSaves.set(nextKey, prepared);
+      }
+    },
+    release() {
+      if (released) return;
+      released = true;
+      gate.abort();
+      if (prepared) releaseSave(env, prepared);
+    },
+  };
 }
 
 const boxAt = (env: BoatKey, sandboxId: string, signal: AbortSignal) => ask(env, 'GET', pathOf(sandboxId), signal);
@@ -379,6 +491,7 @@ export const boatApi: Cloud = {
     await ask(env, 'PUT', `${pathOf(sandboxId)}/network`, signal, { inbound: 'boat-only', inboundAllow });
   },
   clone,
+  prepareCopy,
   async tidy(env, installationId, signal) {
     const prefix = copyNames(installationId);
     const { snapshots } = Names.parse(

@@ -269,3 +269,16 @@ for (const [cause, told, arrange, ran] of [
       [sandbox],
     );
   });
+
+test('parallel subagents at InstaBox share the copy note and fork without falling back', async () => {
+  await using server = await atInstaBox();
+  const { rig, double } = server;
+  const { id } = await working(rig);
+  const task = { task: 'Work', isolation: 'sandbox', wait: true };
+  const both = ['One', 'Two'].map((title) => call('delegate_task', { title, ...task }));
+
+  await rig.run(id, 'Go', both);
+  assert.equal(callsOf(double, 'fork').length, 2);
+  assert.equal(double.boxes.size, 3);
+  assert.doesNotMatch(rig.lastOutput(), /worktree/);
+});

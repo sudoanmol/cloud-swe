@@ -1690,3 +1690,48 @@ test('the sweep deletes the names that copies of this installation left, and no 
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.deepEqual([...double.names.keys()], others);
 });
+
+test('parallel subagents in one turn share a single Boat save and each gets its own copy', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await working(server);
+  const task = { task: 'Work', isolation: 'sandbox', wait: true };
+  const three = ['One', 'Two', 'Three'].map((title) => call('delegate_task', { title, ...task }));
+
+  await rig.run(id, 'Go', three);
+  const copies = copiesOf(double);
+  assert.equal(double.saved.length, 1, 'all three subagents share one Boat save');
+  assert.equal(copies.length, 3);
+  assert.equal(new Set(copies.map(({ once }) => once)).size, 3, 'each copy uses its own idempotency key');
+  assert.equal(double.boxes.size, 4);
+  assert.equal(double.names.size, 0);
+});
+
+test('an early Boat save is reused by a matching batch copy and dropped when unused', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  const { workspaces } = rig.services();
+
+  const unused = workspaces.prepareCopy(id, sandbox);
+  assert.ok(unused);
+  await waitFor(() => double.saved.length === 1, Boolean);
+  unused.release();
+  await waitFor(() => double.names.size === 0, Boolean);
+
+  const reused = workspaces.prepareCopy(id, sandbox);
+  assert.ok(reused);
+  await waitFor(() => double.saved.length === 2, Boolean);
+  reused.bind('turn-99');
+
+  const to = { sessionId: SessionId.parse(crypto.randomUUID()), workspaceId: WorkspaceId.parse(crypto.randomUUID()) };
+  const copied = await workspaces.copy({ sessionId: id, workspaceId: sandbox }, to, {
+    batch: 'turn-99',
+    prepare: async () => undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  assert.ok(typeof copied !== 'string');
+  assert.equal(double.saved.length, 2, 'copy reused the early save instead of taking a second one');
+  reused.release();
+  await waitFor(() => double.names.size === 0, Boolean);
+});

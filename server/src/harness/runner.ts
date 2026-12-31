@@ -17,6 +17,7 @@ import { logEvent, logFault } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 import { cachedSummaryRequest, isSummary, roomBeside, SUMMARY_TOKENS, summaryOf, summaryRequest } from './compactor.ts';
 import { contextTokens, density, modelMessages, RESERVE_TOKENS, selectCut } from './context.ts';
+import { type CopyPrep, CopyPreps, type CopyWatcher } from './copy-prep.ts';
 import {
   type CallRef,
   type CompactionReason,
@@ -78,6 +79,8 @@ export type RunnerHost = {
   keepImages: (result: ToolResult) => Promise<ToolResult>;
   /** How many of the oldest images a request with these messages leaves out. */
   imagesLeftOut: (messages: readonly Message[], model: Model<Api>) => number;
+  /** Starts preparing a copy's save early while streaming `delegate_task` with `isolation: 'sandbox'`. */
+  prepareCopy?: () => CopyPrep | undefined;
   trace: SessionTrace;
   /** Called in the write that ends a run. */
   runEnded: () => void;
@@ -108,6 +111,7 @@ export class Runner {
   // The last request that the provider answered, for as long as its prompt cache can be kept, and the conversation it was
   // for: once the person went back, the next one begins another way.
   #lastRequest: Sent | undefined;
+  readonly #copyPreps = new CopyPreps();
 
   /** `fork` starts the loop, which a test does with a clock of its own. */
   constructor(host: RunnerHost, fork: (work: Effect.Effect<void>) => Fiber.Fiber<void> = Effect.runFork) {
@@ -160,6 +164,7 @@ export class Runner {
     const loop = this.#loop;
     if (loop) await Effect.runPromise(Fiber.interrupt(loop));
     if (this.#loop === loop) this.#loop = undefined;
+    this.#copyPreps.releaseAll();
     await Effect.runPromise(this.#stopWarming());
   }
 
@@ -187,6 +192,7 @@ export class Runner {
     if (Cause.hasInterruptsOnly(cause) || !store.session()) return;
     logFault('A run failed', Cause.squash(cause), { chat: store.id });
     this.#loop = undefined;
+    this.#copyPreps.releaseAll();
 
     try {
       this.#fail(store.requireSession().conversationId, FAULT);
@@ -254,6 +260,7 @@ export class Runner {
     });
 
     live.clear();
+    this.#copyPreps.releaseAll();
     this.#ended('aborted', first);
   }
 
@@ -354,7 +361,7 @@ export class Runner {
     return Effect.raceFirst(
       Effect.all(work, { concurrency: 'unbounded', discard: true }),
       Effect.andThen(this.#keepWarm(id), Effect.never),
-    );
+    ).pipe(Effect.ensuring(Effect.sync(() => this.#copyPreps.releaseEntry(calls[0]?.ref.entryId))));
   }
 
   /** Keeps the conversation's prompt cache alive for the next request, for as long as `isWaiting` says that one comes. */
@@ -530,12 +537,18 @@ export class Runner {
     };
 
     const options = { sessionId: store.id, reasoning: conversation.model.effort, maxRetries: 0 };
+    const copyPrep = this.#copyPreps.watch(this.#host.prepareCopy);
 
     const answer = settled(async (signal) => {
       const stream = models.streamSimple(model, context, { ...options, signal });
 
       // What was written so far stays there when the request is stopped, for whoever stopped it.
-      for await (const event of stream) if ('partial' in event && !signal.aborted) live.setMessage(event.partial);
+      for await (const event of stream) {
+        if ('partial' in event && !signal.aborted) {
+          live.setMessage(event.partial);
+          copyPrep.inspect(event.partial);
+        }
+      }
 
       const message = await stream.result();
       // Stopped, it is paid for all the same. One that wrote something counts when the stop keeps it.
@@ -562,19 +575,28 @@ export class Runner {
 
         const shortening = isContextOverflow(message) ? this.#shortening(conversation.id) : undefined;
 
-        if (!shortening) return Effect.sync(() => this.#keepAnswer(conversation, first, message, answeredAt));
+        if (!shortening) return Effect.sync(() => this.#keepAnswer(conversation, first, message, answeredAt, copyPrep));
+        copyPrep.release();
         transcript.addUsage(message.usage);
 
         return this.#summarize(conversation, first, model, shortening);
       }),
+      Effect.ensuring(Effect.sync(copyPrep.release)),
     );
   }
 
   /** Saves an answer, and ends the run when it calls no tool, unless the model has to be asked to go on. */
-  #keepAnswer({ id: conversation }: Conversation, first: Input, message: AssistantMessage, now: number) {
+  #keepAnswer(
+    { id: conversation }: Conversation,
+    first: Input,
+    message: AssistantMessage,
+    now: number,
+    copyPrep: CopyWatcher,
+  ) {
     const { store, inputs, transcript, changed } = this.#host;
 
     if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+      copyPrep.release();
       transcript.addUsage(message.usage);
 
       if (!isContextOverflow(message) && this.#retryLater(first, message, now)) return undefined;
@@ -590,6 +612,7 @@ export class Runner {
       owesReport: thread(store.db, store.id)?.owesReport ?? false,
     });
     const isFinal = next === 'give up' || (isLast && next === undefined);
+    let savedEntryId: number | undefined;
 
     store.transaction(() => {
       if (first.retry.count > 0) inputs.setRetry(first, 0);
@@ -597,6 +620,7 @@ export class Runner {
       if (message.content.length > 0) {
         const startedAt = new Date(message.timestamp).toISOString();
         const entryId = transcript.append(conversation, { kind: 'assistant', message }, startedAt).id;
+        savedEntryId = entryId;
         this.#received.add(entryId);
 
         // The arguments of a call may be incomplete when the answer was cut, so none of them runs.
@@ -622,6 +646,8 @@ export class Runner {
 
       this.#host.runEnded();
     });
+
+    copyPrep.settle(savedEntryId, message.stopReason, calls);
 
     if (isFinal && next === 'give up') return this.#ended('model_error', first, UNFINISHED);
     if (isFinal) return this.#ended('answer', first);

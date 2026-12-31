@@ -136,9 +136,10 @@ pub fn keep() -> io::Result<()> {
 
     let routes = Arc::new(Routes::default());
     redirect::listen(&routes)?;
-    firewall::turn_on()?;
     more_files();
+    // Start the helper alongside firewall setup; CONTROL is only bound once both are ready.
     thread::spawn(serve_forever);
+    firewall::turn_on()?;
     wait_for_helper()?;
 
     let _ = fs::remove_file(CONTROL);

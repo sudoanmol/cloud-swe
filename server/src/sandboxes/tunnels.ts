@@ -47,6 +47,18 @@ export const headersOf = new Map<string, HostHeaders>();
 let wantedHeaders: (sandboxId: string) => Promise<HostHeaders> = async () => ({});
 export const headersFrom = (source: typeof wantedHeaders) => void (wantedHeaders = source);
 
+/** Starts reading a sandbox's headers ahead of `giveTunnel`, so that overlaps with logging in to the provider. */
+export function preloadHeaders(sandboxId: string): Promise<HostHeaders> {
+  const existing = headersOf.get(sandboxId);
+
+  if (existing) return Promise.resolve(existing);
+  const pending = wantedHeaders(sandboxId);
+  // Avoid an unhandled rejection if opening the tunnel fails before `giveTunnel` awaits this.
+  void pending.catch(() => undefined);
+
+  return pending;
+}
+
 /** Opens the tunnel of a sandbox that is ready, each call within the time that `limit` gives it. */
 export async function giveTunnel(
   env: Socket,
@@ -54,8 +66,9 @@ export async function giveTunnel(
   place: Place,
   chat: string | undefined,
   limit: () => AbortSignal,
+  preloaded?: Promise<HostHeaders>,
 ) {
-  const wanted = headersOf.get(sandboxId) ?? (await wantedHeaders(sandboxId));
+  const wanted = headersOf.get(sandboxId) ?? (await (preloaded ?? wantedHeaders(sandboxId)));
   // Some may have been set meanwhile.
   let headers = headersOf.get(sandboxId) ?? wanted;
 

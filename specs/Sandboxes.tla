@@ -50,7 +50,8 @@
   Putting attached files into a parent before it is copied changes no row of a sandbox. Looking at a subagent's model
   before its sandbox is made writes nothing. That a plan has too few starts left for a copy is found inside `copy`,
   after the last one was deleted: a refusal like any other. InstaBox keeps the key of a create whose sandbox is gone, so
-  `make` asks once more with another key, which is the provider making it anew.
+  `make` asks once more with another key, which is the provider making it anew. Starting a Boat save early or sharing one
+  save across parallel copies in `lifecycle.ts` and `create.ts` changes no sandbox row, hold, creation, or deletion step.
   Sleeping with Effect in provision.ts and removing the vm provider from store.ts and lifecycle.ts change no step.
 *)
 EXTENDS Naturals, FiniteSets

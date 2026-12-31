@@ -99,11 +99,21 @@ export type CopyRequest = {
   to: SessionCreation['workspaceId'];
   chat: SessionCreation['sessionId'];
   installationId: string;
+  /** Calls from the same assistant turn share this key so a provider can reuse one saved snapshot across them. */
+  batch?: string;
   /**
    * Told what a provider in the cloud answered to the start, as soon as it has. Our own server tells nothing here: the line asks it every
    * few seconds anyway.
    */
   heard?: (failed?: WorkspaceError) => void;
+};
+
+/** A save of a sandbox started early while the model still writes a subagent's task. */
+export type CopyPrep = {
+  /** Associates this save with the assistant turn's batch key once the answer is saved. */
+  bind: (batch: string) => void;
+  /** Drops this holder's reference; when no copy uses it, the save is aborted and deleted. */
+  release: () => void;
 };
 
 /** What a new sandbox is made with. */
@@ -203,6 +213,8 @@ export interface Provider {
    * its ID. After a failure for which `madeNothing` doesn't hold there may be one, for `deleteCopy`.
    */
   copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal): Promise<string>;
+  /** Starts preparing a copy's save early before `copy` is called, where that saves time without using a start. */
+  prepareCopy?(env: ProviderKeys, from: string, installationId: string, chat?: string): CopyPrep;
   /** Deletes what a copy made for this workspace, if it made one, however far it came. */
   deleteCopy(env: ProviderKeys, workspaceId: string, signal: AbortSignal): Promise<void>;
   /** Deletes what copies of this installation left behind that is no sandbox. Missing where nothing can be left. */

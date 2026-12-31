@@ -20,13 +20,13 @@ import {
   watch,
   within,
 } from './cloud.ts';
-import { announceCopy, removeKeptContainers } from './copies.ts';
+import { announceCopy, cleanKeptContainers } from './copies.ts';
 import { WorkspaceError } from './errors.ts';
 import { type Method, query } from './guest.ts';
-import type { ProviderKeys, WorkspaceState } from './provider.ts';
+import type { ProviderKeys, SandboxApi, WorkspaceState } from './provider.ts';
 
 const API = 'https://api.instabox.sh/v1';
-const LOOK_MS = 500;
+const LOOK_MS = 250;
 
 /**
  * How long one stays awake once nothing goes on in it and no lease of ours holds it: the least that a paid plan allows. The
@@ -260,9 +260,13 @@ async function imagesOf(env: InstaBoxKey, name: string, signal: AbortSignal) {
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Org ID by API key: an account's org ID does not change, while its tier is still read fresh on `make`. */
+const orgIds = new Map<string, string>();
+
 /** Which plan it is, and how long one that nobody holds may stay awake in it. */
 async function planOf(env: InstaBoxKey, signal: AbortSignal) {
   const { org } = Me.parse(await ask(env, 'GET', '/me', signal));
+  if (env.INSTABOX_API_KEY) orgIds.set(env.INSTABOX_API_KEY, org.id);
 
   return { ...org, pause: org.tier === 'free' ? {} : { autoSuspendAfterSeconds: PAUSE_SECONDS } };
 }
@@ -325,27 +329,40 @@ const free = (most: number, used: number) => (most === 0 ? Infinity : most - use
  * Copies a sandbox that runs, with its files as they are at this moment. The copy boots anew. It is made on the machine of
  * its parent if there is room, which takes seconds, and else on another one.
  */
-async function clone(env: ProviderKeys, { from, labels, parent, heard }: CloneRequest, signal: AbortSignal) {
+async function clone(
+  env: ProviderKeys,
+  { from, labels, parent, heard, checkRoom, serialize }: CloneRequest,
+  signal: AbortSignal,
+) {
+  await checkRoom();
   const body = { elsewhere: 'allow', metadata: labels, ...NOTHING_OF_THE_OWNER };
   let once = crypto.randomUUID();
   // What Docker starts in the copy must see that it is one from the first moment on.
-  const done = await announceCopy(parent);
+  const done = await announceCopy(from, parent);
 
   try {
-    const operation = await askUntilSaid(async () => {
-      try {
-        return begun(await ask(env, 'POST', `${pathOf(from)}/fork`, timeoutSignal(CALL_MS), { body, once }));
-      } catch (error) {
-        // InstaBox gives the same answer to the same key for days.
-        if (isBusy(error)) once = crypto.randomUUID();
-        throw error;
-      }
-    }, heard);
+    // Only room check + fork creation are serialized so each sees remaining slots; waiting for the fork runs in parallel.
+    const operation = await serialize(async () => {
+      await checkRoom();
+
+      return askUntilSaid(async () => {
+        try {
+          return begun(await ask(env, 'POST', `${pathOf(from)}/fork`, timeoutSignal(CALL_MS), { body, once }));
+        } catch (error) {
+          // InstaBox gives the same answer to the same key for days.
+          if (isBusy(error)) once = crypto.randomUUID();
+          throw error;
+        }
+      }, heard);
+    });
 
     // By then it has the files. Whether it runs is seen later.
     await untilDone(env, operation.id, signal).catch(() => undefined);
 
-    return { id: operation.machineId, settle: removeKeptContainers };
+    return {
+      id: operation.machineId,
+      settle: (copy: SandboxApi, records: string) => cleanKeptContainers(copy, records),
+    };
   } finally {
     // If this fails, the note is too old to mean anything a few minutes later.
     await done().catch(() => undefined);
@@ -438,18 +455,20 @@ export const instaboxApi: Cloud = {
   // The image lets the tunnels' key in. A sandbox has no address of its own: InstaBox's SSH server passes the connection on
   // to the one in the sandbox, for whoever has a token.
   async login(env, sandboxId, _sshKey, signal) {
-    // One that has just got up stays so for as long as after any other use.
-    await instaboxApi.renew(env, sandboxId, idleSeconds(env), signal);
     // `background`: the tunnel neither wakes a sandbox nor keeps it awake.
     const body = { name: 'cloud-swe', ttlSeconds: TOKEN_SECONDS, background: true };
-    const answer = Token.parse(await ask(env, 'POST', `${pathOf(sandboxId)}/ssh-tokens`, signal, { body }));
-    const { host, port, token, hostKeyFingerprint: fingerprint } = answer;
+    // One that has just got up stays so for as long as after any other use, in parallel with fetching the token.
+    const [, raw] = await Promise.all([
+      instaboxApi.renew(env, sandboxId, idleSeconds(env), signal),
+      ask(env, 'POST', `${pathOf(sandboxId)}/ssh-tokens`, signal, { body }),
+    ]);
+    const { host, port, token, hostKeyFingerprint: fingerprint } = Token.parse(raw);
 
     return { address: '127.0.0.1:22', gateway: { address: `${host}:${port}`, token, fingerprint } };
   },
   clone,
   async left(env, signal) {
-    const { id } = await planOf(env, signal);
+    const id = (env.INSTABOX_API_KEY && orgIds.get(env.INSTABOX_API_KEY)) || (await planOf(env, signal)).id;
     const { limits, usage } = Org.parse(await ask(env, 'GET', `/orgs/${encodeURIComponent(id)}`, signal));
     const { starts } = usage;
     const isCounted = starts && starts.enforced !== false && !starts.unlimited;

@@ -1061,3 +1061,88 @@ func TestAGatewayMustBeTheRightOne(t *testing.T) {
 		}
 	}
 }
+
+func TestPinningAnEarlyTunnelWakesRetryAtOnce(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	// Reject auth once so keep() enters a retry pause, then allow auth right before open() pins the host key.
+	var allow atomic.Bool
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	m := &machine{t: t, address: listener.Addr().String(), hostKey: newKey(t), listener: listener}
+	t.Cleanup(func() {
+		listener.Close()
+		m.cut()
+	})
+	var tries atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				tries.Add(1)
+				if !allow.Load() {
+					conn.Close()
+					return
+				}
+				m.serve(conn)
+			}()
+		}
+	}()
+	b.ask("PUT", "one/early", object{"address": m.address})
+	eventually(t, "early try", func() bool { return tries.Load() >= 1 })
+	allow.Store(true)
+	since := time.Now()
+	if w := b.open("one", m, keyed("first")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if took := time.Since(since); took > 500*time.Millisecond {
+		t.Errorf("open took %v after pinning", took)
+	}
+	b.ask("DELETE", "one", "")
+	ends(t)
+}
+
+func TestAGatewayRetriesQuicklyAtStart(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	m := newMachine(t)
+	// Reject the first dial from the gateway so keep() retries once with the initial 100ms pause.
+	orig := m.address
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { listener.Close() })
+	var dials atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				if dials.Add(1) == 1 {
+					conn.Close()
+					return
+				}
+				real, err := net.Dial("tcp4", orig)
+				if err != nil {
+					conn.Close()
+					return
+				}
+				go func() { _, _ = io.Copy(real, conn); real.Close() }()
+				_, _ = io.Copy(conn, real)
+				conn.Close()
+			}()
+		}
+	}()
+	d := newDoor(t, "made-up-token", &machine{address: listener.Addr().String()})
+	since := time.Now()
+	if w := b.openBehind("one", d.gateway, keyed("first")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if took := time.Since(since); took > 700*time.Millisecond {
+		t.Errorf("gateway retry took %v", took)
+	}
+	b.ask("DELETE", "one", "")
+	ends(t)
+}

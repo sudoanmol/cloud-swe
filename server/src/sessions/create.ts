@@ -14,7 +14,7 @@ import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { hasEnvironment } from '../environments/environments.ts';
 import { initialRepos } from '../git/clone.ts';
-import { startInCopy } from '../git/handover.ts';
+import { leftOutFrom, startInCopy } from '../git/handover.ts';
 import { clonesIn, subagentBranch } from '../git/repos.ts';
 import { guidanceOf, learnAgain } from '../guidance/repo-files.ts';
 import { Inputs } from '../harness/inputs.ts';
@@ -150,6 +150,7 @@ type Copied = {
   commit: string;
   guidance: Record<string, RepoGuidance>;
   cloned: StoredRepo[];
+  leftOut?: string;
 };
 
 /** What was made for a new subagent. Nothing when it works in its parent's sandbox as it is. */
@@ -187,7 +188,7 @@ const NO_ROOM = {
 async function copyFor(
   { db, env, workspaces }: Services,
   above: SessionStore,
-  { operationId, title, asking: { signal } }: NewTask,
+  { operationId, title, asking: { ref, signal } }: NewTask,
 ): Promise<Copied> {
   const { baseUrl, repos } = above.repos();
 
@@ -198,10 +199,10 @@ async function copyFor(
 
   const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
   // It must be awake to be copied.
-  const sandbox = await workspaces.binding(from.sessionId, from.workspaceId, signal);
+  const parentSandbox = await workspaces.binding(from.sessionId, from.workspaceId, signal);
   // The copy has them where the parent was told they are.
-  await placeAttachments({ db, env }, from.sessionId, sandbox, signal);
-  const cloned = await clonesIn(sandbox, repos);
+  await placeAttachments({ db, env }, from.sessionId, parentSandbox, signal);
+  const cloned = await clonesIn(parentSandbox, repos);
   const path = cloned.find(({ url }) => url === baseUrl)?.path;
 
   if (path === undefined)
@@ -216,7 +217,12 @@ async function copyFor(
   let guidance: Record<string, RepoGuidance> = {};
   let why = 'a copy of yours could not be made';
 
+  // Read uncommitted files in parallel with copying so it adds no wall-clock wait.
+  const uncommitted = leftOutFrom(parentSandbox, path, signal, above.id);
+  void uncommitted.catch(() => undefined);
+
   const copy = await workspaces.copy(from, ids, {
+    batch: String(ref.entryId),
     prepare: async (sandbox) => {
       commit = await startInCopy(sandbox, { path, others, branch }).catch((error: unknown) => {
         if (error instanceof Error) why = error.message;
@@ -227,7 +233,7 @@ async function copyFor(
     signal,
   });
 
-  if (typeof copy !== 'string' && commit) return { copy, commit, guidance, cloned };
+  if (typeof copy !== 'string' && commit) return { copy, commit, guidance, cloned, leftOut: await uncommitted };
   signal.throwIfAborted();
 
   if (copy === 'unknown')
@@ -378,7 +384,10 @@ export async function createSubagent(
   // A command of the call is the copy of its worktree: before a restart it had found that there is no sandbox.
   if (task.hasOwnSandbox && !readCommand(above, task.asking.ref)) {
     try {
-      return await begin(services, above, task, { copied: await copyFor(services, above, task) }, prepare);
+      const copied = await copyFor(services, above, task);
+      const begun = await begin(services, above, task, { copied }, prepare);
+
+      return begun.ok ? success({ ...begun.value, leftOut: copied.leftOut }) : begun;
     } catch (error) {
       if (!(error instanceof NoSandbox)) throw error;
       why = error.message;

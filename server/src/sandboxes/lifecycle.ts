@@ -8,10 +8,13 @@ import { tracedWake } from '../telemetry.ts';
 import {
   isOwnTrouble,
   isShortage,
+  notMade,
+  notWoken,
   type Refusal,
   refusalOf,
   refusedBy,
-  shortageOf,
+  RESUME_REFUSED,
+  resumeRefused,
   WORKSPACE_API_ERROR,
   WorkspaceError,
 } from './errors.ts';
@@ -21,6 +24,7 @@ import {
   hasSpareStart,
   inspectWorkspace,
   openSandbox,
+  prepareCopyWorkspace,
   providerPolicy,
   renewWorkspace,
   resumeWorkspace,
@@ -28,7 +32,7 @@ import {
   sleepWorkspace,
   waitForWorkspace,
 } from './index.ts';
-import type { WorkspaceState as State } from './provider.ts';
+import type { CopyPrep, WorkspaceState as State } from './provider.ts';
 import { admitReplacement, type FirstSandbox, Provisioner, type Users } from './provision.ts';
 import { type Place, RoomLine, type TurnedAway } from './room.ts';
 import { OUTAGE_TTL_SECONDS, sandboxTtls } from './settings.ts';
@@ -47,37 +51,8 @@ import {
   type WorkspaceProvider,
 } from './store.ts';
 
-const RESUME_REFUSED = {
-  expired: 'The session workspace was deleted or its saved disk expired',
-  refused: 'The session workspace is stopped, and the sandbox service refused to resume it',
-  unavailable: 'The session workspace is stopped and could not be resumed; try again',
-  not_ready: 'The session workspace was resumed but is not ready yet; try again',
-} as const;
-
-function resumeRefused(refused: Refusal): string {
-  if (isShortage(refused))
-    return `The session workspace is stopped, and it could not be resumed. ${renderMessage(WORKSPACE_API_ERROR[refused])}`;
-
-  return RESUME_REFUSED[refused];
-}
-
 type NewPlace = Pick<SessionCreation, 'sessionId' | 'workspaceId'>;
-type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal };
-
-/** Whether waiting in line for room may still wake a sandbox that was refused, or make one. */
-function notWoken(refused: Refusal | undefined) {
-  if (refused === 'not_ready') return 'uncertain';
-
-  return refused === 'unavailable' || isShortage(refused) ? refused : undefined;
-}
-
-function notMade(made: Result<WorkspaceEntry>) {
-  if (made.ok) return undefined;
-
-  if (made.code === 'sandbox_creation_unconfirmed' || made.code === 'sandbox_not_ready') return 'uncertain';
-
-  return made.code === 'sandbox_unreachable' ? 'unavailable' : shortageOf(made.code);
-}
+type CopyOptions = { prepare: (sandbox: Sandbox) => Promise<void>; signal: AbortSignal; batch?: string };
 
 /** An unanswered look says nothing about the sandbox. */
 const stateOr = (answer: State | WorkspaceError): State => (answer instanceof WorkspaceError ? 'unreachable' : answer);
@@ -626,6 +601,16 @@ export class Workspaces {
     });
   }
 
+  /** Starts preparing a copy's save early when awake and supported; never wakes a sleeping sandbox or waits for room. */
+  prepareCopy(sessionId: string, workspaceId: string): CopyPrep | undefined {
+    const entry = readWorkspace(this.db, workspaceId);
+    if (!entry || entry.sessionId !== sessionId || isGone(entry)) return undefined;
+    if (entry.state !== 'running' || this.waking.has(entry.id) || this.sleeping.has(entry.id)) return undefined;
+    if (this.rooms[entry.provider].blocked()) return undefined;
+
+    return prepareCopyWorkspace(this.env, entry, installationId(this.db));
+  }
+
   /**
    * Makes a sandbox for a new chat with every file of another chat's, which must be awake. `prepare` sets it up before it
    * counts as made. It doesn't wait for room: the chat that asks holds some itself, and several that wait for each other
@@ -655,7 +640,7 @@ export class Workspaces {
   private async makeCopy(
     from: Place,
     { sessionId, workspaceId }: NewPlace,
-    { prepare, signal }: CopyOptions,
+    { prepare, signal, batch }: CopyOptions,
   ): Promise<WorkspaceEntry | Refusal | 'unknown'> {
     const { entry } = this.owned(from.sessionId, from.workspaceId);
 
@@ -672,7 +657,7 @@ export class Workspaces {
     }
 
     const heard = (failed?: WorkspaceError) => this.rooms[provider].heard(workspaceId, failed);
-    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db), heard };
+    const request = { to: workspaceId, chat: sessionId, installationId: installationId(this.db), batch, heard };
     const without = async (why: Refusal) => ((await this.discard(place)) ? why : 'unknown');
     const since = Date.now();
     const lastActiveAt = new Date().toISOString();
