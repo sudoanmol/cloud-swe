@@ -29,7 +29,7 @@ const session = Session.parse({
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   },
-  archivedAt: null,
+  settledAt: null,
   createdAt: '2026-11-16T09:30:00.000Z',
   updatedAt: '2026-11-16T09:31:00.000Z',
 });

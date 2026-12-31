@@ -52,7 +52,7 @@ export function fakeSession(overrides: Partial<z.input<typeof StoredSession>> = 
     environment: 'dev',
     title: null,
     titleFrom: null,
-    archivedAt: null,
+    settledAt: null,
     createdAt: new Date().toISOString(),
     ...overrides,
   });

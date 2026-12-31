@@ -431,29 +431,27 @@ test('when the sandbox is replaced for one chat, another that waits for a comman
   }
 });
 
-test('a chat is not deleted while its subagent is in use, which then can still answer without a sandbox', async () => {
-  const old = new Date(0).toISOString();
-  const rests = (rig: Rig, chat: string) =>
-    rig
-      .services()
-      .db.sql.query("UPDATE sessions SET activity = json_set(activity, '$.updatedAt', ?) WHERE id = ?")
-      .run(old, chat);
+test('a chat is deleted with its subagents, and not while one of them works', async () => {
+  await using rig = await family();
+  const letGo = await thinking(rig, rig.child);
+  assert.deepEqual(await rig.removeRefusal(rig.id), { status: 409, code: 'session_not_idle' });
+  assert.equal(await rig.boxState(rig.workspace.id), 'running');
+  await letGo();
 
-  for (const leaves of [(rig: Rig, chat: string) => rig.archive(chat), rests]) {
-    await using rig = await family();
-    await rig.retire(rig.id);
-    await rig.services().sweep();
-    // Not while the subagent is in use: the sandbox would go, with what is only there.
-    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 200);
-    // Nor when it came into use after the sweep had made its list.
-    assert.equal(await rig.services().sessions.get(rig.id)?.remove(old), false);
-    await leaves(rig, rig.child);
-    await rig.services().sweep();
-    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
-    assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
-    assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
-    assert.equal(rig.creates().length, 1);
-  }
+  await rig.remove(rig.id);
+  await rig.services().sweep();
+  for (const one of [rig.id, rig.child]) assert.equal((await rig.api(`/v1/sessions/${one}`)).status, 404);
+  assert.equal(await rig.boxState(rig.workspace.id), 'deleted');
+});
+
+test('a subagent whose chat is gone still answers, without a sandbox', async () => {
+  await using rig = await family();
+  // No client can do it: a chat takes its subagents along.
+  rig.services().sessions.get(rig.id)?.deleteRow();
+  await rig.services().sweep();
+  assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
+  assert.equal(rig.creates().length, 1);
 });
 
 /** Has a chat work until `letGo`, without a command. */

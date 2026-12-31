@@ -84,11 +84,15 @@ export function sessionRoutes(services: Services): Routes {
 
         return Response.json(answer, { status: replay ? 200 : 201 });
       },
-      // The main list, or with `archived=true` the archived one; each has its own cursors.
+      // The main list, or with `settled=true` the settled one; each has its own cursors.
       GET(request) {
-        const { archived, cursor, limit } = parse(ListSessionsQuery, queryOf(request));
-        const list = archived ? 'archived' : 'activity';
-        const page = listSessions(db, list, readCursor(list, cursor), limit);
+        const { settled, cursor, limit, repo } = parse(ListSessionsQuery, queryOf(request));
+        const list = settled ? 'settled' : 'activity';
+        const page = listSessions(db, list, {
+          after: readCursor(list, cursor),
+          limit,
+          repo: repo === 'none' ? null : repo,
+        });
 
         return Response.json(
           ListSessionsResponse.parse({ sessions: page.sessions, nextCursor: cursorOf(list, page.next) }),
@@ -96,7 +100,7 @@ export function sessionRoutes(services: Services): Routes {
       },
     },
 
-    // Every session, archived ones too.
+    // Every session, settled ones too.
     '/v1/sessions/search': {
       GET(request) {
         const { query, cursor, limit } = parse(SearchSessionsQuery, queryOf(request));
@@ -109,9 +113,18 @@ export function sessionRoutes(services: Services): Routes {
     [SESSION]: {
       GET: on(SessionParams, NOTHING, (session) => session.session()),
       PATCH: on(SessionParams, UpdateSessionRequest, (session, { input }) => session.update(input)),
+      // Its subagents go with it.
+      async DELETE(request) {
+        const { sessionId } = parse(SessionParams, request.params);
+        const deleted = await sessions.remove(sessionId);
+        if (!deleted.ok) return respond(deleted);
+        services.sweepSoon();
+
+        return new Response(null, { status: 204 });
+      },
     },
-    [`${SESSION}/archive`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ archived: true })) },
-    [`${SESSION}/unarchive`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ archived: false })) },
+    [`${SESSION}/settle`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ settled: true })) },
+    [`${SESSION}/unsettle`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ settled: false })) },
 
     [`${CONVERSATION}/messages`]: {
       POST: on(

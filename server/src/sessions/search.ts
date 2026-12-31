@@ -68,7 +68,7 @@ function snippet(text: string, terms: readonly string[]): string {
 }
 
 /**
- * One page of the sessions whose title, repository name or messages hold every word, archived ones included. `after` is
+ * One page of the sessions whose title, repository name or messages hold every word, settled ones included. `after` is
  * the last page's end. The field that holds the most words is the one shown, title first on a tie.
  */
 export function searchSessions(

@@ -10,7 +10,8 @@ import { SearchSessionsResponse } from '@cloud-swe/protocol/search';
 import { png, upload } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { conversationTopic } from '../support/live-client.ts';
-import { headers, refusal } from '../support/rig.ts';
+import { modelAnswer } from '../support/model-answer.ts';
+import { headers, model, refusal } from '../support/rig.ts';
 
 /** The session's folder of images, if it has one. */
 const images = async (rig: Rig, id: string) =>
@@ -40,7 +41,7 @@ function sessionRoutes(id: string): Array<[method: string, path: string, body?: 
   ];
 }
 
-test('past its retention an archived session is gone: every route 404s, and its rows, images and sandbox are deleted', async () => {
+test('a deleted session is gone: every route 404s, and its rows, images and sandbox are deleted', async () => {
   await using rig = await lifecycleRig();
 
   const operationId = crypto.randomUUID();
@@ -50,7 +51,7 @@ test('past its retention an archived session is gone: every route 404s, and its 
   await rig.services().workspaces.idle();
   const paused = await rig.create();
   const vanished = await rig.create();
-  const recent = await rig.create();
+  const settled = await rig.create();
   const kept = await rig.create();
 
   const attachmentId = crypto.randomUUID();
@@ -77,8 +78,8 @@ test('past its retention an archived session is gone: every route 404s, and its 
   live.follow(conversationTopic(running.id, '1'));
   assert.equal((await live.read()).kind, 'conversation');
 
-  for (const session of doomed) await rig.retire(session.id);
-  await rig.archive(recent.id);
+  await rig.putAway(settled.id);
+  for (const session of doomed) await rig.remove(session.id);
   await rig.services().sweep();
   // Whoever follows it hears that it is gone, and so does whoever tries to.
   const gone = { kind: 'ended', id: 1, code: 'session_not_found' };
@@ -117,9 +118,9 @@ test('past its retention an archived session is gone: every route 404s, and its 
   const listed = async (query: string) => (await rig.list(query)).sessions.map(({ id }) => id);
 
   assert.deepEqual(await listed(''), [kept.id]);
-  assert.deepEqual(await listed('?archived=true'), [recent.id], 'one archived a moment ago is kept');
+  assert.deepEqual(await listed('?settled=true'), [settled.id], 'a settled one is kept');
   assert.deepEqual(await found(), [], 'a deleted session is never found by search');
-  assert.equal((await rig.session(kept.id)).workspace.state, 'running', 'a session never archived is untouched');
+  assert.equal((await rig.session(kept.id)).workspace.state, 'running', 'another session is untouched');
 });
 
 test('a failed sandbox delete is tried again by the next sweep, and images no session owns go at the next start', async () => {
@@ -127,8 +128,8 @@ test('a failed sandbox delete is tried again by the next sweep, and images no se
 
   const session = await rig.create();
   const kept = await rig.create();
-  await rig.retire(session.id);
   rig.setIntercept(({ method }) => (method === 'DELETE' ? new Response('down', { status: 503 }) : undefined));
+  await rig.remove(session.id);
   await rig.services().sweep();
 
   // The session is gone at once, while its sandbox waits.
@@ -151,34 +152,41 @@ test('a failed sandbox delete is tried again by the next sweep, and images no se
   assert.equal((await rig.session(kept.id)).workspace.state, 'running');
 });
 
-test('a message racing the deletion is either refused with 404 or keeps the session, never admitted and then deleted', async () => {
+test('a message racing the deletion is refused with 404, or it keeps the session, whose deletion is then refused', async () => {
   await using rig = await lifecycleRig();
+  const answers = Promise.withResolvers<void>();
 
-  // Each session's message is sent its own moment after the sweep starts or before it, the timing under test.
+  // A chat that took the message works for as long as the race goes on.
+  rig.setAnswer(async () => {
+    await answers.promise;
+
+    return modelAnswer(model.id);
+  });
+
+  // Each session's message is sent its own moment after the deletion or before it, the timing under test.
   const leads = [200, 20, 5, 0, -5, -20, -200];
-  const attempts = [];
+  const kept: string[] = [];
 
-  for (const lead of leads) attempts.push({ lead, session: await rig.create() });
-
-  for (const [index, { lead, session }] of attempts.entries()) {
-    await rig.retire(session.id);
-    const sending = setTimeout(Math.max(0, -lead)).then(() => rig.send(session.id, 'Still here'));
+  for (const [index, lead] of leads.entries()) {
+    const { id } = await rig.create();
+    const sending = setTimeout(Math.max(0, -lead)).then(() => rig.send(id, 'Still here'));
     // The head start is what this test varies.
     await setTimeout(Math.max(0, lead));
-    await rig.services().sweep();
-    const response = await sending;
+    const deletion = await rig.api(`/v1/sessions/${id}`, {}, 'DELETE');
+    const message = await sending;
 
-    if (response.status === 202) {
-      assert.equal((await rig.session(session.id)).archivedAt, null, 'an admitted message unarchives it');
-      assert.equal((await rig.settled(session.id)).run.kind, 'completed');
-      assert.equal(await rig.boxState(session.workspace.id), 'running');
+    if (message.status === 202) {
+      assert.deepEqual(await refusal(deletion), { status: 409, code: 'session_not_idle' });
+      kept.push(id);
     } else {
-      assert.deepEqual(await refusal(response), { status: 404, code: 'session_not_found' });
-      assert.equal(await rig.boxState(session.workspace.id), 'deleted');
+      assert.equal(deletion.status, 204);
+      assert.deepEqual(await refusal(message), { status: 404, code: 'session_not_found' });
     }
 
-    if (index === 0) assert.equal(response.status, 202, 'a message well before the sweep keeps the session');
-
-    if (index === leads.length - 1) assert.equal(response.status, 404, 'a message well after it is refused');
+    if (index === 0) assert.equal(message.status, 202, 'a message well before the deletion keeps the session');
+    if (index === leads.length - 1) assert.equal(message.status, 404, 'a message well after it is refused');
   }
+
+  answers.resolve();
+  for (const id of kept) assert.equal((await rig.settled(id)).run.kind, 'completed');
 });

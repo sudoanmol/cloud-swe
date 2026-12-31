@@ -22,7 +22,7 @@ function assertSameAs(row: SessionSummary, session: Session) {
 
   assert.equal(row.openRequests, open);
 
-  for (const field of ['id', 'title', 'activeConversationId', 'archivedAt', 'createdAt', 'updatedAt'] as const)
+  for (const field of ['id', 'title', 'activeConversationId', 'settledAt', 'createdAt', 'updatedAt'] as const)
     assert.equal(row[field], session[field], field);
   assert.deepEqual(row.run, session.run);
 }
@@ -34,25 +34,50 @@ test('each list is newest first, ties by ID, pages by position, and leaves out a
   writeRow(db, 1);
   writeRow(db, 2, { updatedAt: '2026-12-03T00:00:00.000Z' });
   writeRow(db, 3, { updatedAt: '2026-12-01T00:00:00.000Z' });
-  writeRow(db, 4, { archivedAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' });
-  writeRow(db, 5, { archivedAt: '2026-12-06T00:00:00.000Z' });
+  writeRow(db, 4, { settledAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' });
+  writeRow(db, 5, { settledAt: '2026-12-06T00:00:00.000Z' });
 
-  const first = listSessions(db, 'activity', undefined, 2);
+  const first = listSessions(db, 'activity', { limit: 2 });
   assert.deepEqual(ids(first), [rowId(2), rowId(3)]);
-  const second = listSessions(db, 'activity', readCursor('activity', cursorOf('activity', first.next) ?? ''), 2);
+  const after = readCursor('activity', cursorOf('activity', first.next) ?? '');
+  const second = listSessions(db, 'activity', { after, limit: 2 });
   assert.deepEqual([ids(second), second.next], [[rowId(1)], undefined]);
 
-  // An archived session is only in the archived list, by when it was archived.
-  const archived = listSessions(db, 'archived', undefined, 1);
-  assert.deepEqual(ids(archived), [rowId(5)]);
-  assert.deepEqual(ids(listSessions(db, 'archived', archived.next, 1)), [rowId(4)]);
-  assert.throws(() => readCursor('archived', cursorOf('activity', first.next) ?? ''), Refusal);
+  // A settled session is only in the settled list, by when it was settled.
+  const settled = listSessions(db, 'settled', { limit: 1 });
+  assert.deepEqual(ids(settled), [rowId(5)]);
+  assert.deepEqual(ids(listSessions(db, 'settled', { after: settled.next, limit: 1 })), [rowId(4)]);
+  assert.throws(() => readCursor('settled', cursorOf('activity', first.next) ?? ''), Refusal);
 
   // One bad row takes only itself out, and the page's end still moves past it.
-  db.sql.query(`UPDATE sessions SET record = '{"archivedAt":null}' WHERE id = ?`).run(rowId(2));
-  const past = listSessions(db, 'activity', undefined, 1);
+  db.sql.query(`UPDATE sessions SET record = '{"settledAt":null}' WHERE id = ?`).run(rowId(2));
+  const past = listSessions(db, 'activity', { limit: 1 });
   assert.deepEqual(ids(past), []);
-  assert.deepEqual(ids(listSessions(db, 'activity', past.next, 1)), [rowId(3)]);
+  assert.deepEqual(ids(listSessions(db, 'activity', { after: past.next, limit: 1 })), [rowId(3)]);
+  db.close();
+});
+
+test('a list can hold the chats of one repository, or those of none, with subagents by the one they work in', () => {
+  const db = memoryDb();
+  const url = 'https://github.com/octo/hello';
+  writeRow(db, 1, { repo: 'octo/hello' });
+  writeRow(db, 2, { repo: 'octo/other' });
+  writeRow(db, 3);
+  writeRow(db, 4);
+  db.sql.query('UPDATE sessions SET parent_session_id = ?, role = ? WHERE id = ?').run(rowId(1), SUBAGENT, rowId(4));
+  const of = (repo: string | null) => listSessions(db, 'activity', { limit: 10, repo }).sessions;
+
+  assert.deepEqual(
+    of(url).map(({ id, parentId, baseRepo }) => [id, parentId, baseRepo?.name]),
+    [
+      [rowId(4), rowId(1), 'octo/hello'],
+      [rowId(1), null, 'octo/hello'],
+    ],
+  );
+  assert.deepEqual(
+    of(null).map(({ id }) => id),
+    [rowId(3)],
+  );
   db.close();
 });
 
@@ -215,8 +240,9 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['GET', '/v1/sessions/search?query=cache'],
   ['GET', `/v1/sessions/${id}`],
   ['PATCH', `/v1/sessions/${id}`, { title: 'Named' }],
-  ['POST', `/v1/sessions/${id}/archive`],
-  ['POST', `/v1/sessions/${id}/unarchive`],
+  ['DELETE', `/v1/sessions/${id}`],
+  ['POST', `/v1/sessions/${id}/settle`],
+  ['POST', `/v1/sessions/${id}/unsettle`],
   ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
   ['POST', `${conversation}/cancel`, { operationId, runId: operationId }],
   ['POST', `${conversation}/rewind`, { operationId, before: '1' }],

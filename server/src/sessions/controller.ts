@@ -31,7 +31,6 @@ import {
   closeTask,
   type Delivery,
   dropMessages,
-  expired,
   heldReports,
   isHeld,
   type NewTask,
@@ -112,7 +111,7 @@ export class SessionController {
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
-        if (store.session()?.archivedAt) return false;
+        if (store.session()?.settledAt) return false;
         const owed = [await questions.deliverAll(this.followUps), await secretRequests.deliverAll(this.followUps)];
 
         return owed.some(Boolean);
@@ -147,7 +146,7 @@ export class SessionController {
     this.publish();
   }
 
-  /** Goes on with what is on its way to the session. In the archive nothing is taken in, so it is looked for again after that. */
+  /** Goes on with what is on its way to the session. A settled one takes nothing in, so it is looked for again after that. */
   private takeWaiting() {
     this.delivery.watch();
     this.arrivals.watch();
@@ -166,26 +165,21 @@ export class SessionController {
     await waitAtMost(CLOSE_WITHIN_MS, () => Promise.all([...jobs.map((job) => job.stop()), this.host.runner.close()]));
   }
 
-  /**
-   * Deletes the session for good if it is still to be deleted for `cutoff`; returns whether it did. Its row goes
-   * first, so every request answers 404 from then on, and its sandboxes pass to the sweep.
-   */
-  async remove(cutoff: string): Promise<boolean> {
-    const { store } = this;
+  /** Whether the session works, or will again without anyone writing to it. */
+  get isWorking(): boolean {
+    return isWorking(this.host, this.store.requireSession().conversationId);
+  }
 
-    const claimed = store.transaction(() => {
-      if (!expired(store.db, cutoff).includes(store.id)) return false;
-      releaseSession(store.db, store.id);
-      store.deleteSession();
+  /** Deletes the session's row, so every request answers 404 from then on, and passes its sandboxes to the sweep. */
+  deleteRow() {
+    releaseSession(this.store.db, this.store.id);
+    this.store.deleteSession();
+  }
 
-      return true;
-    });
-
-    if (!claimed) return false;
+  /** Stops what a deleted session still does, and deletes its images. */
+  async clear(): Promise<void> {
     await this.close();
     await this.host.attachments.removeAll();
-
-    return true;
   }
 
   /** Runs one request. A session deleted before or during it is that request's 404. */
@@ -426,7 +420,7 @@ export class SessionController {
   private async takeArrivals(): Promise<boolean> {
     const { store, transcript } = this.host;
     let isLeft = false;
-    if (store.requireSession().archivedAt) return false;
+    if (store.requireSession().settledAt) return false;
 
     for (const delivery of arriving(store.db, store.id)) {
       if (delivery.isAwaited) {
@@ -489,25 +483,25 @@ export class SessionController {
     return this.use(() => sandboxRead(this.host, read));
   }
 
-  /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */
-  update({ title, model, archived }: UpdateSessionRequest & { archived?: boolean }): Promise<Result<Session>> {
+  /** Renames, settles or unsettles the session, or picks its model; repeating a change changes nothing. */
+  update({ title, model, settled }: UpdateSessionRequest & { settled?: boolean }): Promise<Result<Session>> {
     return this.use(async () => {
       const refused = model && refusedChoice(model);
       if (refused) return failure(refused);
       const { store, host } = this;
 
       const isChanged = store.transaction(() => {
-        if (archived && isWorking(host, store.requireSession().conversationId)) return false;
-        store.changeSession({ title, archived });
-        // A message from another agent would take it out of the archive.
-        if (archived) dropMessages(store.db, store.id);
+        if (settled && this.isWorking) return false;
+        store.changeSession({ title, settled });
+        // A message from another agent would unsettle it.
+        if (settled) dropMessages(store.db, store.id);
         if (model) changeModel(host, model);
 
         return true;
       });
 
       if (!isChanged) return failure('session_not_idle');
-      if (archived === false) this.takeWaiting();
+      if (settled === false) this.takeWaiting();
       this.publish();
 
       return success(await this.view());

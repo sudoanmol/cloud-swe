@@ -39,7 +39,7 @@ export const SessionsEvent = z.discriminatedUnion('kind', [
     sessions: z.array(SessionSummary),
     nextCursor: Cursor.nullable(),
   }),
-  // The rows that are new or changed, archived ones too, and the sessions that are gone for good.
+  // The rows that are new or changed, settled ones too, and the sessions that are gone for good.
   z.strictObject({ kind: z.literal('changes'), changed: z.array(SessionSummary), removed: z.array(SessionId) }),
 ]);
 

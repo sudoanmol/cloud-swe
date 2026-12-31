@@ -44,8 +44,8 @@ export const StoredSession = z.object({
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
   // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
   titleFrom: OperationId.nullable(),
-  // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
-  archivedAt: Timestamp.nullable(),
+  // `Session.settledAt`: set by settling, cleared by unsettling or a new message.
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
 
@@ -151,10 +151,10 @@ const rowOf = (name: Column) => (OF_SANDBOX.has(name) ? OWNER : '?');
 // What a list row is made from (sessions/list.ts).
 const LISTED = new Set<Column>(['record', 'activity', 'repos']);
 
-/** The session archived, keeping the first time on a repeat, or unarchived. */
-const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
+/** The session settled, keeping the first time on a repeat, or unsettled. */
+const withSettled = (session: StoredSession, isSettled: boolean): StoredSession => ({
   ...session,
-  archivedAt: archived ? (session.archivedAt ?? new Date().toISOString()) : null,
+  settledAt: isSettled ? (session.settledAt ?? new Date().toISOString()) : null,
 });
 
 /**
@@ -260,13 +260,13 @@ export class SessionStore {
     this.db.listChanged(this.id);
   }
 
-  /** Renames, archives or unarchives the session. */
-  changeSession(change: { title?: string; archived?: boolean }) {
+  /** Renames, settles or unsettles the session. */
+  changeSession(change: { title?: string; settled?: boolean }) {
     this.transaction(() => {
       const saved = this.requireSession();
       // A rename ends the provisional title, so a model's title arriving later is dropped.
       const titled = change.title === undefined ? saved : { ...saved, title: change.title, titleFrom: null };
-      this.saveSession(change.archived === undefined ? titled : withArchive(titled, change.archived));
+      this.saveSession(change.settled === undefined ? titled : withSettled(titled, change.settled));
     });
   }
 
@@ -357,11 +357,11 @@ export class SessionStore {
   }
 
   /**
-   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also
+   * What a new message does to the session: it wakes and unsettles it. The person's first one also
    * gives it `title` for now, and is the one a model titles. Only a message of the person's comes with a title.
    */
   messageAdmitted(operationId: string, title?: string) {
-    const session = withArchive(this.requireSession(), false);
+    const session = withSettled(this.requireSession(), false);
     const isFirst = title !== undefined && session.title === null;
     const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
     this.saveSession(isFirst ? { ...session, ...titled } : session);

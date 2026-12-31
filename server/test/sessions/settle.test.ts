@@ -9,7 +9,7 @@ import { call, model, option, refusal, waitFor } from '../support/rig.ts';
 
 const ids = async (rig: Rig, query = '') => (await rig.list(query)).sessions.map(({ id }) => id);
 
-test('archiving moves a session to the archived list, newest archived first, and unarchiving moves it back', async () => {
+test('settling moves a session to the settled list, newest settled first, and unsettling moves it back', async () => {
   await using rig = await lifecycleRig();
 
   const a = await rig.create();
@@ -18,76 +18,73 @@ test('archiving moves a session to the archived list, newest archived first, and
   const events = await rig.events(a.id);
   await events.next();
 
-  const archived = await rig.archive(a.id);
-  assert.ok(archived.archivedAt);
-  assert.equal(
-    (await events.until((state) => state.session.archivedAt !== null)).session.archivedAt,
-    archived.archivedAt,
-  );
-  assert.equal((await rig.archive(a.id)).archivedAt, archived.archivedAt, 'archiving again keeps the first time');
-  assert.equal((await rig.session(a.id)).archivedAt, archived.archivedAt);
+  const settled = await rig.putAway(a.id);
+  assert.ok(settled.settledAt);
+  assert.equal((await events.until((state) => state.session.settledAt !== null)).session.settledAt, settled.settledAt);
+  assert.equal((await rig.putAway(a.id)).settledAt, settled.settledAt, 'settling again keeps the first time');
+  assert.equal((await rig.session(a.id)).settledAt, settled.settledAt);
   events.close();
 
-  await rig.archive(c.id);
+  await rig.putAway(c.id);
   await waitFor(
     () => ids(rig),
     (main) => main.length === 1,
   );
-  assert.deepEqual(await ids(rig), [b.id], 'the main list leaves archived sessions out');
-  assert.deepEqual(await ids(rig, '?archived=true'), [c.id, a.id], 'newest archived first');
+  assert.deepEqual(await ids(rig), [b.id], 'the main list leaves settled sessions out');
+  assert.deepEqual(await ids(rig, '?settled=true'), [c.id, a.id], 'newest settled first');
 
-  // The archived list pages by its own cursors, which the main list refuses, and the other way round.
-  const first = await rig.list('?archived=true&limit=1');
+  // The settled list pages by its own cursors, which the main list refuses, and the other way round.
+  const first = await rig.list('?settled=true&limit=1');
   assert.deepEqual(
     first.sessions.map(({ id }) => id),
     [c.id],
   );
   assert.ok(first.nextCursor);
-  const second = await rig.list(`?archived=true&limit=1&cursor=${encodeURIComponent(first.nextCursor)}`);
+  const second = await rig.list(`?settled=true&limit=1&cursor=${encodeURIComponent(first.nextCursor)}`);
   assert.deepEqual(
     second.sessions.map(({ id }) => id),
     [a.id],
   );
   assert.equal(second.nextCursor, null);
-  assert.equal(second.sessions[0]?.archivedAt, archived.archivedAt);
+  assert.equal(second.sessions[0]?.settledAt, settled.settledAt);
 
   const crossed = await rig.api(`/v1/sessions?cursor=${encodeURIComponent(first.nextCursor)}`);
   assert.deepEqual(await refusal(crossed), { status: 400, code: 'invalid_cursor' });
   await rig.create();
   const main = await rig.list('?limit=1');
   assert.ok(main.nextCursor);
-  const back = await rig.api(`/v1/sessions?archived=true&cursor=${encodeURIComponent(main.nextCursor)}`);
+  const back = await rig.api(`/v1/sessions?settled=true&cursor=${encodeURIComponent(main.nextCursor)}`);
   assert.equal(back.status, 400);
 
-  const unarchived = await rig.archive(a.id, 'unarchive');
-  assert.equal(unarchived.archivedAt, null);
-  assert.equal((await rig.archive(a.id, 'unarchive')).archivedAt, null, 'unarchiving again changes nothing');
+  const unsettled = await rig.putAway(a.id, 'unsettle');
+  assert.equal(unsettled.settledAt, null);
+  assert.equal((await rig.putAway(a.id, 'unsettle')).settledAt, null, 'unsettling again changes nothing');
   await waitFor(
-    () => ids(rig, '?archived=true'),
+    () => ids(rig, '?settled=true'),
     (rows) => rows.length === 1,
   );
-  assert.deepEqual(await ids(rig, '?archived=true'), [c.id]);
+  assert.deepEqual(await ids(rig, '?settled=true'), [c.id]);
   assert.ok((await ids(rig)).includes(a.id));
-  assert.equal((await rig.row(a.id))?.archivedAt, null);
+  assert.equal((await rig.row(a.id))?.settledAt, null);
 
-  // A new message unarchives a session, while a retry of an operation sent before archiving does not.
+  // A new message unsettles a session, while a retry of an operation sent before settling does not.
   const operationId = crypto.randomUUID();
   const receipt = await rig.accepted(await rig.send(b.id, 'First', operationId));
   await rig.settled(b.id);
 
-  const { archivedAt: bArchivedAt } = await rig.archive(b.id);
+  const { settledAt: bSettledAt } = await rig.putAway(b.id);
   assert.deepEqual(await rig.accepted(await rig.send(b.id, 'First', operationId)), receipt);
-  assert.equal((await rig.session(b.id)).archivedAt, bArchivedAt, 'a retried receipt leaves it archived');
+  assert.equal((await rig.session(b.id)).settledAt, bSettledAt, 'a retried receipt leaves it settled');
 
   await rig.accepted(await rig.send(b.id, 'Second'));
-  assert.equal((await rig.session(b.id)).archivedAt, null);
+  assert.equal((await rig.session(b.id)).settledAt, null);
   await waitFor(
     () => ids(rig),
     (rows) => rows.includes(b.id),
   );
 });
 
-test('a chat that works is archived only once it is done', { timeout: 60_000 }, async () => {
+test('a chat that works is settled only once it is done', { timeout: 60_000 }, async () => {
   await using rig = await lifecycleRig();
   const answer = Promise.withResolvers<Response>();
   rig.setAnswer(() => answer.promise);
@@ -96,18 +93,18 @@ test('a chat that works is archived only once it is done', { timeout: 60_000 }, 
     const { id } = await rig.create();
     await rig.accepted(await rig.send(id, 'Take your time'));
     await waitFor(() => rig.bodies.length, Boolean);
-    assert.deepEqual(await rig.archiveRefusal(id), { status: 409, code: 'session_not_idle' });
-    assert.equal((await rig.session(id)).archivedAt, null);
+    assert.deepEqual(await rig.putAwayRefusal(id), { status: 409, code: 'session_not_idle' });
+    assert.equal((await rig.session(id)).settledAt, null);
 
     answer.resolve(modelAnswer(model.id));
     assert.equal((await rig.settled(id)).run.kind, 'completed');
-    assert.ok((await rig.archive(id)).archivedAt);
+    assert.ok((await rig.putAway(id)).settledAt);
   } finally {
     answer.resolve(modelAnswer(model.id));
   }
 });
 
-test('an answer the chat still owes its agent waits until the chat is out of the archive', async () => {
+test('an answer the chat still owes its agent waits until the chat is unsettled', async () => {
   await using rig = await lifecycleRig({ DELIVERY_INTERVAL_MS: '50' });
   const { id } = await rig.create();
   const items = [{ question: 'Which cache?', header: 'Cache', options: [option('Redis'), option('LRU')] }];
@@ -120,31 +117,31 @@ test('an answer the chat still owes its agent waits until the chat is out of the
   // The model has no key, so the chat can't take the answer.
   key({ kind: 'disabled' });
   assert.equal((await decline(first?.id)).status, 200);
-  assert.ok((await rig.archive(id)).archivedAt);
+  assert.ok((await rig.putAway(id)).settledAt);
   const { length } = rig.bodies;
   key({ kind: 'api_key', key: 'fake-key-fake-key' });
   await setTimeout(300);
   await rig.restart();
   await setTimeout(300);
-  assert.ok((await rig.session(id)).archivedAt, 'it stays in the archive');
+  assert.ok((await rig.session(id)).settledAt, 'it stays settled');
   assert.equal(rig.bodies.length, length, 'and asks no model');
 
-  await rig.archive(id, 'unarchive');
+  await rig.putAway(id, 'unsettle');
   assert.match(await waitFor(() => rig.bodies[length]), /User declined to answer/);
   await rig.settled(id);
 
-  // Answering in the archive takes the chat out of it, as a message does.
+  // Answering in a settled chat unsettles it, as a message does.
   const second = (await ask()).questions.at(-1);
-  await rig.archive(id);
+  await rig.putAway(id);
   await decline(second?.id);
-  assert.equal((await rig.session(id)).archivedAt, null);
+  assert.equal((await rig.session(id)).settledAt, null);
   await rig.settled(id);
 
   // A message brings what waits, too.
   const third = (await ask()).questions.at(-1);
   key({ kind: 'disabled' });
   await decline(third?.id);
-  await rig.archive(id);
+  await rig.putAway(id);
   key({ kind: 'api_key', key: 'fake-key-fake-key' });
   const declined = () => rig.bodies.at(-1)?.match(/User declined to answer/g)?.length;
   assert.equal(declined(), 2);

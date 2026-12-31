@@ -127,10 +127,14 @@ export class Services {
     });
   }
 
-  /** Deletes for good what has outlived its keep. Sessions first, since their sandboxes go in the same sweep. */
-  async sweep(): Promise<void> {
-    await this.sessions.deleteExpired();
-    await sweepSandboxes(this.db, this.env);
+  /** Deletes the sandboxes nobody needs any more. */
+  sweep(): Promise<void> {
+    return sweepSandboxes(this.db, this.env);
+  }
+
+  /** Sweeps now, for a chat that was just deleted, rather than at the next hour. */
+  sweepSoon() {
+    this.sweeper.watch();
   }
 
   /** Starts the work the server does by itself. Called once, before the first request. */

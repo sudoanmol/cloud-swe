@@ -130,7 +130,7 @@ export function setUpSession(
     environment: environment ?? null,
     title,
     titleFrom: null,
-    archivedAt: null,
+    settledAt: null,
     createdAt: creation.createdAt,
   };
 

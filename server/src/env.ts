@@ -1,6 +1,5 @@
 import { createPrivateKey } from 'node:crypto';
 
-import { ARCHIVE_RETENTION_DAYS } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { configuredModel } from './account/models.ts';
@@ -73,8 +72,6 @@ const Env = z.object({
   TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
   // Enables the web_search and web_fetch tools; never enters a sandbox.
   FIRECRAWL_API_KEY: optional,
-  // An archived session is deleted this long after it was archived.
-  ARCHIVE_RETENTION_DAYS: positive(ARCHIVE_RETENTION_DAYS),
   // How often an active run renews its sandbox's deadline (sandboxes/settings.ts).
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
   // Timings only tests change, to avoid waiting on real clocks.

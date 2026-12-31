@@ -122,7 +122,7 @@ test('a chat deleted while its sandbox is being made leaves none behind', async 
   try {
     const { id, workspace } = await rig.begin();
     await waitFor(() => rig.creates().length === 1, Boolean);
-    await rig.retire(id);
+    await rig.remove(id);
     await rig.services().sweep();
     assert.equal((await rig.api(`/v1/sessions/${id}`)).status, 404);
 

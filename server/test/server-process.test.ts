@@ -170,15 +170,15 @@ test('a stopped server closes its connections and exits, and the next one takes 
   await using rig = await processRig();
 
   const server = await rig.first({ KEEPALIVE_INTERVAL_SECONDS: '1' });
-  const [{ id: idle }, { id: busy }, { id: expired }] = [await rig.create(), await rig.create(), await rig.create()];
+  const [{ id: idle }, { id: busy }, { id: settled }] = [await rig.create(), await rig.create(), await rig.create()];
 
-  for (const id of [idle, expired]) {
+  for (const id of [idle, settled]) {
     (await rig.send(id)).answer();
     await rig.settled(id);
     await waitFor(() => !rig.awake(id), Boolean);
   }
 
-  assert.equal((await rig.api(`/v1/sessions/${expired}/archive`, 'POST', {})).status, 200);
+  assert.equal((await rig.api(`/v1/sessions/${settled}/settle`, 'POST', {})).status, 200);
   await rig.send(busy);
   const { activeConversationId } = await rig.session(busy);
   const live = await rig.live();
@@ -196,15 +196,13 @@ test('a stopped server closes its connections and exits, and the next one takes 
   assert.ok(took < 10_000, `it took ${took} ms`);
   // An end that says so, rather than a broken connection.
   assert.equal(await live.closed(), 1001);
-  assert.equal(rig.entries(expired), 2);
 
-  const next = rig.spawn({ ARCHIVE_RETENTION_DAYS: '0.0000001' });
+  const next = rig.spawn();
   const resumed = await waitFor(() => rig.asked.find(({ pid }) => pid === next.pid));
-  await waitFor(() => rig.entries(expired) === 0, Boolean);
 
   resumed.answer();
   assert.equal((await rig.settled(busy)).run.kind, 'completed');
-  assert.equal((await rig.api(`/v1/sessions/${expired}`)).status, 404);
+  assert.equal(rig.entries(settled), 2);
 });
 
 test('only this machine reaches the server, and a second one on its data stops before it touches a chat', async () => {

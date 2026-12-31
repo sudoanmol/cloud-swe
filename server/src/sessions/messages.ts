@@ -50,11 +50,11 @@ export function repeatedMessage(
 }
 
 /**
- * Only a message of the person's takes a chat out of the archive. Whatever else is on its way to the chat waits until it
+ * Only a message of the person's unsettles a chat. Whatever else is on its way to the chat waits until it
  * is out.
  */
 export const isShut = ({ store }: Pick<Host, 'store'>, sender: Sender): boolean =>
-  !isPersons(sender) && !!store.session()?.archivedAt;
+  !isPersons(sender) && !!store.session()?.settledAt;
 
 /** Why the conversation can't take a new message now, if it can't. */
 function refusal(

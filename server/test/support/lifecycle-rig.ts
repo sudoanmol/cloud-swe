@@ -177,15 +177,13 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     /** The session's row in the list. */
     row: async (id: string) => (await rig.list()).sessions.find((summary) => summary.id === id),
     update: async (id: string, change: Json) => changed(await api(`/v1/sessions/${id}`, change, 'PATCH')),
-    archive: async (id: string, action: 'archive' | 'unarchive' = 'archive') =>
+    /** Settles the session, or unsettles it. */
+    putAway: async (id: string, action: 'settle' | 'unsettle' = 'settle') =>
       changed(await api(`/v1/sessions/${id}/${action}`, {})),
-    archiveRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/archive`, {})),
-    /** Archives the session as if its retention had passed since. */
-    retire: async (id: string, archivedAt = new Date(0)) => {
-      await rig.archive(id);
-      const store = rig.store(id);
-      store.saveSession({ ...store.requireSession(), archivedAt: archivedAt.toISOString() });
-    },
+    putAwayRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/settle`, {})),
+    /** Deletes the session, as a person does. Its sandboxes go in the sweep that follows. */
+    remove: async (id: string) => assert.equal((await api(`/v1/sessions/${id}`, {}, 'DELETE')).status, 204),
+    removeRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}`, {}, 'DELETE')),
     sandbox,
     firstConversation,
     conversation,

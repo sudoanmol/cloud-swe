@@ -11,5 +11,5 @@ test('a search query is trimmed, bounded and caps its term count', () => {
   }
 
   assert.equal(SearchSessionsQuery.safeParse({}).success, false);
-  assert.equal(SearchSessionsQuery.safeParse({ query: 'x', archived: 'true' }).success, false);
+  assert.equal(SearchSessionsQuery.safeParse({ query: 'x', settled: 'true' }).success, false);
 });

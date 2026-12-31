@@ -333,7 +333,7 @@ export const threadTools = (host: Pick<ToolHost, 'store' | 'transcript' | 'threa
         throw new Error(
           'A subagent writes only to the agent that made it. Tell that agent what you need from the session',
         );
-      if (new SessionStore(db, session).session()?.archivedAt) throw new Error('The user has archived that session');
+      if (new SessionStore(db, session).session()?.settledAt) throw new Error('The user has settled that session');
       allowSending(host);
       const operationId = operationOf('message', ref);
       const to = thread(db, session);

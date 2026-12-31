@@ -13,7 +13,8 @@ Every route except sign-in, and the socket, needs a session: a script sends `Aut
 - **`sent` on a user's message** has the operation ID it was admitted with, the same as in `Session.pending`, so match a waiting bubble by ID, never by text. `steered` is true only when the run that was going read it after a tool call.
 - **A cancel names one message.** One that waits is withdrawn alone. One that runs takes the waiting ones with it. Their texts come back in `restoredMessages`, for the composer. `cancelling` is not `cancelled` yet. A `waiting` run has ended and can still be cancelled, which stops what the chat waits for.
 - **Rewind** removes an entry and everything after it, on an idle chat only (409 `session_not_idle`). The chat goes on in a new conversation, `activeConversationId`; the old one can be read but takes nothing. Editing a message is a rewind before it, then a message. Files are never put back.
-- **Archiving** needs a chat that doesn't work (409 `session_not_idle`): cancel the run first, also one that is `waiting` or that failed with a `for`. So a client offers it only when `run` is none of these: `running`, `retrying`, `cancelling`, `waiting`, `failed` with a `for`, and `pending` is empty. Messages behind a failed run are cancelled one by one.
+- **Settling** a chat, which puts it away, needs a chat that doesn't work (409 `session_not_idle`): cancel the run first, also one that is `waiting` or that failed with a `for`. So a client offers it only when `run` is none of these: `running`, `retrying`, `cancelling`, `waiting`, `failed` with a `for`, and `pending` is empty. Messages behind a failed run are cancelled one by one.
+- **Deleting** a chat (`DELETE /v1/sessions/:sessionId`, 204) takes its subagents along, for good. It is refused like settling, also while one of them works. Nothing else ever deletes a chat.
 - **An answer to a question or a secret request counts once.** The first wins and a repeat returns it. The server delivers it by itself, also after a restart.
 
 ## What a value means
@@ -44,7 +45,7 @@ Every route except sign-in, and the socket, needs a session: a script sends `Aut
 | `sessions`     | The main list: its first page, then the rows that changed and the sessions deleted |
 | `conversation` | One conversation: its session, newest entries, and what is being written and run   |
 
-Everything else is read when it is shown: environments, MCP servers, sign-ins, files, changes, search, the archive and older pages.
+Everything else is read when it is shown: environments, MCP servers, sign-ins, files, changes, search, the settled chats and older pages.
 
 ## What a client does with it
 
@@ -52,7 +53,7 @@ Everything else is read when it is shown: environments, MCP servers, sign-ins, f
 
 1. **`pong`** answers `ping`. After about 30 seconds without a frame, ping included, the connection is dead: open another. Do so at once when the device wakes or gets its network back.
 2. **After a new connection,** follow everything again. `sessions` begins with a snapshot that replaces the rows, later pages too. For `conversation`, send `after`, the newest entry held (`resumeAfter`): what is missing follows, or a snapshot when that entry is unknown to this conversation or more than 100 entries behind.
-3. **`sessions`:** a `changes` row replaces the one with its ID and is put in order. One with `archivedAt` leaves the list. One below the end of the last page that was loaded isn't shown yet.
+3. **`sessions`:** a `changes` row replaces the one with its ID and is put in order. One with `settledAt` leaves the list. One below the end of the last page that was loaded isn't shown yet.
 4. **`conversation`:** apply the `events` of a frame together. `snapshot` replaces everything but the older pages that join on to it, and can come at any time. `entries` replaces entries whose ID is held and appends the rest. `live` and `session` replace theirs whole.
 5. **`entries.after`** must be the newest entry held, or null for none. If not, entries were missed: follow the conversation again.
 6. **An old entry can come again,** when a tool entry's outcome changed. One whose outcome is `uncertain` may still change, so a client that holds one when it comes back sends no `after`.

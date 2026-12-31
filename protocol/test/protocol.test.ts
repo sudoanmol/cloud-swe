@@ -44,7 +44,7 @@ const session = {
   secretRequests: [],
   backgroundCommands: [],
   usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
-  archivedAt: null,
+  settledAt: null,
   createdAt: now,
   updatedAt: now,
 };

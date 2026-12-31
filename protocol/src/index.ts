@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { MessageAttachments } from './attachments.ts';
 import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
-import { InitialRepo, Repo } from './git.ts';
+import { InitialRepo, Repo, RepoUrl } from './git.ts';
 import { Question } from './interaction.ts';
 import { ModelChoice, ThinkingEffort } from './models.ts';
 import {
@@ -77,7 +77,7 @@ export const ApiErrorCode = z.enum([
   'chatgpt_sign_in_failed',
   // GET /v1/account before sign-in has stored the account's GitHub profile.
   'github_identity_missing',
-  // GET /v1/repositories: GitHub failed or refused, so the list can't be read.
+  // GET /v1/repositories, /v1/repositories/branches or /v1/github-app: GitHub failed or refused.
   'github_unavailable',
   'operation_conflict',
   'run_not_active',
@@ -269,16 +269,12 @@ export const Session = z.strictObject({
   // handed over counts towards no limit.
   backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
-  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later,
-  // or later still while a subagent that works in its sandbox is in use.
-  // Sending it a message unarchives it.
-  archivedAt: Timestamp.nullable(),
+  // Set while the session is settled: the person is done with it, and it leaves the main list. It is kept until somebody
+  // deletes it. Sending it a message unsettles it.
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
-
-// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
-export const ARCHIVE_RETENTION_DAYS = 30;
 
 // Without a model the server uses its configured one, and DEFAULT_EFFORT.
 export const CreateSessionRequest = z.strictObject({
@@ -304,8 +300,12 @@ export const PageQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-// GET /v1/sessions: the main list, or with `archived=true` the archived sessions, most recently archived first.
-export const ListSessionsQuery = PageQuery.extend({ archived: z.stringbool().default(false) });
+// GET /v1/sessions: the main list, or with `settled=true` the settled sessions, most recently settled first. `repo` keeps
+// those with that base repository, or with `none` those without one.
+export const ListSessionsQuery = PageQuery.extend({
+  settled: z.stringbool().default(false),
+  repo: z.union([z.literal('none'), RepoUrl]).optional(),
+});
 
 // A list row's preview is at most this many characters.
 export const SESSION_PREVIEW_LIMIT = 200;
@@ -313,6 +313,8 @@ export const SESSION_PREVIEW_LIMIT = 200;
 /** A row of the session list: enough to draw it and to open the session's active conversation without another call. */
 export const SessionSummary = z.strictObject({
   id: SessionId,
+  // The session whose agent made this one, a subagent. Null for a person's.
+  parentId: SessionId.nullable(),
   title: SessionTitle.nullable(),
   // The start of the newest message's text; null before the first message.
   preview: z.string().min(1).max(SESSION_PREVIEW_LIMIT).nullable(),
@@ -322,7 +324,7 @@ export const SessionSummary = z.strictObject({
   activeConversationId: ConversationId,
   // The base repository, so a row can show it; null when the session has none. `name` is `owner/repo` on GitHub.
   baseRepo: z.strictObject({ url: Repo.shape.url, name: z.string().min(1) }).nullable(),
-  archivedAt: Timestamp.nullable(),
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
   // The session's `updatedAt`: its newest committed message, or its last rewind if that is later.
   updatedAt: Timestamp,

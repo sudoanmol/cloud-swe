@@ -11,13 +11,14 @@ const uuid = (number: number) => `00000000-0000-4000-8000-${String(number).padSt
 const row = (number: number, minute: number, changed: object = {}) =>
   SessionSummary.parse({
     id: uuid(number),
+    parentId: null,
     title: null,
     preview: null,
     run: { kind: 'idle' },
     openRequests: 0,
     activeConversationId: '1',
     baseRepo: null,
-    archivedAt: null,
+    settledAt: null,
     createdAt: time(0),
     updatedAt: time(minute),
     ...changed,
@@ -40,8 +41,8 @@ test('the list keeps its order, drops what left it, and never shows a row from b
   assert.deepEqual(numbers(applySessions(moved, changes([row(1, 10)]))), [2, 3], 'on a page not loaded yet');
   assert.deepEqual(numbers(applySessions(moved, changes([row(1, 25)]))), [2, 3, 1]);
 
-  const archived = changes([row(3, 30, { archivedAt: time(50) })]);
-  assert.deepEqual(numbers(applySessions(moved, archived)), [2]);
+  const settled = changes([row(3, 30, { settledAt: time(50) })]);
+  assert.deepEqual(numbers(applySessions(moved, settled)), [2]);
   assert.deepEqual(numbers(applySessions(moved, changes([], [uuid(2)]))), [3]);
   // Rows of one time are in the order of the server's list.
   assert.deepEqual(numbers(applySessions(moved, changes([row(4, 30)]))), [2, 4, 3]);
@@ -84,7 +85,7 @@ const snapshot = (entries: Entry[], nextCursor: string | null = null) =>
       secretRequests: [],
       backgroundCommands: [],
       usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
-      archivedAt: null,
+      settledAt: null,
       createdAt: time(0),
       updatedAt: time(0),
     },

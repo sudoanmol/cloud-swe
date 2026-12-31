@@ -160,7 +160,7 @@ export class LiveSockets {
 
       if (!isFirst) return ids.length > 0 ? { kind: 'changes', ...listChanges(db, ids) } : undefined;
       isFirst = false;
-      const { sessions, next: end } = listSessions(db, 'activity', undefined, LIST_PAGE);
+      const { sessions, next: end } = listSessions(db, 'activity', { limit: LIST_PAGE });
 
       return { kind: 'snapshot', sessions, nextCursor: cursorOf('activity', end) };
     };

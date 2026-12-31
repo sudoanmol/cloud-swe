@@ -5,9 +5,9 @@ import type { Session } from '@cloud-swe/protocol';
 
 import { pushKeys } from '../environments/sync.ts';
 import { SessionStore } from '../harness/session-store.ts';
-import { type Delegated, expired, type NewTask, sharing, type Threads } from '../harness/threads.ts';
+import { type Delegated, type NewTask, sharing, subagents, type Threads } from '../harness/threads.ts';
 import { attachmentsRoot } from '../images/attachments.ts';
-import { logEvent, logFault, type Result, success } from '../lib/errors.ts';
+import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
@@ -151,19 +151,33 @@ export class Sessions implements Threads {
   }
 
   /**
-   * Deletes every session archived longer ago than the retention, unless a subagent that works in its sandbox was used
-   * since. One that fails is tried again by the next sweep.
+   * Deletes a session and its subagents for good, unless one of them works. Images that can't be deleted now go at the
+   * next start.
    */
-  async deleteExpired(): Promise<void> {
-    const cutoff = new Date(Date.now() - this.deps.env.ARCHIVE_RETENTION_DAYS * 86_400_000).toISOString();
+  async remove(id: string): Promise<Result<void>> {
+    const { db } = this.deps;
 
-    for (const id of expired(this.deps.db, cutoff)) {
-      try {
-        if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
-      } catch (error) {
-        logFault('Session deletion failed', error, { chat: id });
-      }
-    }
+    const family = db.transaction(() => {
+      if (!this.exists(id)) return 'session_not_found';
+      const ids = [id, ...subagents(db, id).map((child) => child.id)];
+      if (ids.some((one) => this.controller(one).isWorking)) return 'session_not_idle';
+      for (const one of ids) this.controller(one).deleteRow();
+
+      return ids;
+    });
+
+    if (typeof family === 'string') return failure(family);
+
+    await Promise.all(
+      family.map(async (one) => {
+        await this.controller(one)
+          .clear()
+          .catch((error: unknown) => logFault('Session not cleared', error, { chat: one }));
+        this.controllers.delete(one);
+      }),
+    );
+
+    return success(undefined);
   }
 
   /** Stops every session's work, which goes on after the next start. */

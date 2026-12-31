@@ -27,7 +27,7 @@ export function applySessions(held: HeldSessions | undefined, event: SessionsEve
   if (!held) return undefined;
   const { end } = held;
   const touched = new Set([...event.removed, ...event.changed.map(({ id }) => id)]);
-  const shown = event.changed.filter((row) => row.archivedAt === null && !(end && isLater(row, end)));
+  const shown = event.changed.filter((row) => row.settledAt === null && !(end && isLater(row, end)));
 
   return {
     ...held,

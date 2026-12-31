@@ -66,9 +66,9 @@ test('every client that follows the list sees each change to it, and holds what 
 
   await rig.update(second.id, { title: 'Renamed' });
   await all((held) => row(held, second.id)?.title === 'Renamed');
-  await rig.archive(second.id);
+  await rig.putAway(second.id);
   await all((held) => !row(held, second.id));
-  await rig.archive(second.id, 'unarchive');
+  await rig.putAway(second.id, 'unsettle');
   const [held] = await all((list) => row(list, second.id) !== undefined);
 
   // The title model may still be at work on the first chat.
@@ -80,7 +80,7 @@ test('every client that follows the list sees each change to it, and holds what 
   assert.ok(held);
   await all(same);
 
-  await rig.retire(second.id);
+  await rig.remove(second.id);
   await rig.services().sweep();
   await all((list) => list.sessions.length === 1);
   for (const client of clients) client.close();

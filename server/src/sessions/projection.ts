@@ -48,7 +48,7 @@ export function sessionProjection(
     activeConversationId: String(conversationId),
     workspace: { id: workspaceId, state: workspace, ...(wait && { wait }) },
     environment: saved.environment,
-    archivedAt: saved.archivedAt,
+    settledAt: saved.settledAt,
     createdAt: saved.createdAt,
     ...sessionCore(host),
     compacting: host.live.isSummarizing,

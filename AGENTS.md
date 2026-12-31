@@ -51,7 +51,7 @@ Never cross these.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address**: it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
 - **Sandboxes at Boat use up a plan:** each start counts toward an hour's and a day's, and each hour awake toward the month's. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a real sandbox: GitHub access, header rules, the image, the model path, other network hops or provider behavior. Never turn on Boat's paid extras.
-- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Archive each test chat afterwards and say which.
+- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Settle each test chat afterwards and say which.
 - **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those.
 
 ## Checks

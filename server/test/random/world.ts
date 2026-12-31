@@ -42,7 +42,6 @@ type Server = {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** Much shorter than a sandbox that nobody uses is kept, so what is gone by then went with its chat. */
-const RETENTION_DAYS = 5;
 
 /** What the server logs as an error only when it is wrong itself. The others can come of a sandbox that doesn't answer. */
 const ITS_OWN_FAULT = /^(A run failed|A broken run could not be ended|Unhandled request error|Session .*|Images .*)$/;
@@ -86,8 +85,8 @@ export class World {
   readonly #todo = new Map<string, Turn[]>();
   readonly #read = new Map<string, Set<number>>();
   readonly #said: Said[] = [];
-  /** The chats that the person put into the archive and hasn't touched since. */
-  readonly #archived = new Map<string, 'asked' | 'done'>();
+  /** The chats that the person settled and hasn't touched since. */
+  readonly #settled = new Map<string, 'asked' | 'done'>();
   #given: Given[] = [];
   readonly #open = new Set<Ask>();
   readonly #last = new Map<string, { asked: Asked; at: number; beginning: string }>();
@@ -166,7 +165,6 @@ export class World {
       WORKSPACE_BACKEND: 'docker',
       DOCKER_SANDBOX_URL: HOST_URL,
       DOCKER_SANDBOX_TOKEN: 'fake-token',
-      ARCHIVE_RETENTION_DAYS: String(RETENTION_DAYS),
       ...(this.#hasKey && { [this.#payer.setting]: FAKE_KEYS[this.#payer.setting] }),
     });
     const services = new Services(env);
@@ -285,7 +283,7 @@ export class World {
     const chat = this.#chatOf(body);
     if (!chat && !isSummary) throw new Error('A request to the model of no chat');
     const id = chat?.id ?? '';
-    if (chat?.archivedAt) this.#wrong.push(`the archived chat ${id} asks the model`);
+    if (chat?.settledAt) this.#wrong.push(`the settled chat ${id} asks the model`);
     // It only keeps the provider's cache alive (harness/warming.ts).
     const isWarming = body.includes('"max_tokens":1,') || body.includes('"max_tokens":1}');
     const what = isSummary ? 'summary' : isWarming ? 'warming' : 'request';
@@ -418,14 +416,14 @@ export class World {
   }
 
   chats() {
-    return this.#rows<{ id: string; parent: string | null; archivedAt: string | null; conversation: string }>(
-      `SELECT id, parent_session_id AS parent, archived_at AS archivedAt, record ->> 'conversationId' AS conversation
+    return this.#rows<{ id: string; parent: string | null; settledAt: string | null; conversation: string }>(
+      `SELECT id, parent_session_id AS parent, settled_at AS settledAt, record ->> 'conversationId' AS conversation
        FROM sessions ORDER BY record ->> 'createdAt', id`,
     );
   }
 
   #ask(method: string, path: string, body: Json = {}, heard?: Ask['heard']) {
-    if (method !== 'GET') this.#archived.delete(path.split('/')[2] ?? '');
+    if (method !== 'GET') this.#settled.delete(path.split('/')[2] ?? '');
     const ask = { method, path, body, heard };
     this.#open.add(ask);
     this.#send(ask);
@@ -442,7 +440,7 @@ export class World {
 
     void (async () => {
       const response = await dispatch(server.app, request);
-      const answer: unknown = await response.json();
+      const answer: unknown = response.status === 204 ? {} : await response.json();
       // Its connection is cut as the server closes, whatever it was about to hear.
       if (this.#server !== server || (this.#isClosing && response.status === 500)) return;
       const { code } = (answer as { error?: { code: string } }).error ?? {};
@@ -511,14 +509,14 @@ export class World {
     );
   }
 
-  #archive(chat: string) {
+  #settle(chat: string) {
     // Something that the person asked before may still come after it.
     const isLast = [...this.#open].every(({ path }) => !path.startsWith(`/sessions/${chat}/`));
-    this.#ask('POST', `/sessions/${chat}/archive`, {}, (status) => {
-      if (status === 200 && isLast && this.#archived.has(chat)) this.#archived.set(chat, 'done');
-      else this.#archived.delete(chat);
+    this.#ask('POST', `/sessions/${chat}/settle`, {}, (status) => {
+      if (status === 200 && isLast && this.#settled.has(chat)) this.#settled.set(chat, 'done');
+      else this.#settled.delete(chat);
     });
-    this.#archived.set(chat, 'asked');
+    this.#settled.set(chat, 'asked');
   }
 
   #goBack(chat: { id: string; conversation: string }, to: number) {
@@ -575,7 +573,7 @@ export class World {
     this.#ask('POST', `/sessions/${chat}/questions/${question.id}`, { answers }, (status) => {
       if (status !== 200) return;
       this.#told({ number, chat, operationId: '' });
-      if (isPutAway) this.#archive(chat);
+      if (isPutAway) this.#settle(chat);
     });
   }
 
@@ -592,11 +590,11 @@ export class World {
     const having = (sql: string) => new Set(this.#rows<{ id: string }>(sql).map(({ id }) => id));
     const running = having(`SELECT session_id AS id FROM inputs WHERE status = 'running'`);
 
-    const fits = chats.filter(({ id, archivedAt }) => {
+    const fits = chats.filter(({ id, settledAt }) => {
       if (kind === 'stop' || kind === 'lose sandbox') return running.has(id);
-      if (kind === 'archive') return !archivedAt && !running.has(id);
+      if (kind === 'settle') return !settledAt && !running.has(id);
 
-      return kind === 'unarchive' ? archivedAt : !archivedAt;
+      return kind === 'unsettle' ? settledAt : !settledAt;
     });
     const from = fits.length > 0 || chat === 0 ? fits : chats;
 
@@ -621,11 +619,11 @@ export class World {
       case 'stop':
         if (chat) this.#stop(chat);
         break;
-      case 'archive':
-        if (chat) this.#archive(chat.id);
+      case 'settle':
+        if (chat) this.#settle(chat.id);
         break;
-      case 'unarchive':
-        if (chat) this.#ask('POST', `/sessions/${chat.id}/unarchive`);
+      case 'unsettle':
+        if (chat) this.#ask('POST', `/sessions/${chat.id}/unsettle`);
         break;
       case 'answer':
         await this.#answerQuestion(step);
@@ -681,8 +679,8 @@ export class World {
     const twice = numbers.find((number, at) => numbers.indexOf(number) !== at);
     if (twice !== undefined) throw new Error(`command ${twice} ran twice`);
     if (!this.#server) return;
-    const out = this.chats().find(({ id, archivedAt }) => !archivedAt && this.#archived.get(id) === 'done');
-    if (out) throw new Error(`chat ${out.id} left the archive by itself`);
+    const out = this.chats().find(({ id, settledAt }) => !settledAt && this.#settled.get(id) === 'done');
+    if (out) throw new Error(`chat ${out.id} was unsettled by nobody`);
 
     for (const { number, chat, signal, server } of this.#given.splice(0)) {
       const rows = this.#rows(
@@ -760,7 +758,7 @@ export class World {
     }
   }
 
-  /** Nobody has to write again for the agent to read what waits, unless its last run failed or it is in the archive. */
+  /** Nobody has to write again for the agent to read what waits, unless its last run failed or it is settled. */
   async #checkWaiting() {
     const chats = this.chats();
     const runs = await this.#runs();
@@ -774,7 +772,7 @@ export class World {
       const isShown =
         ended.some(({ text }) => text.includes(`[[${number}]]`)) ||
         runs.some(({ id, run }) => id === chat && run.kind === 'failed') ||
-        chats.some(({ id, archivedAt }) => id === chat && archivedAt);
+        chats.some(({ id, settledAt }) => id === chat && settledAt);
       if (!isSeen && !isTakenBack && !isShown && chats.some(({ id }) => id === chat))
         throw new Error(`message ${number} waits, and nothing says so`);
     }
@@ -850,14 +848,10 @@ export class World {
   }
 
   async #deleteAll() {
-    for (const { id } of this.chats()) this.#ask('POST', `/sessions/${id}/archive`);
+    // A chat takes its subagents along, for which the server then answers that they aren't there.
+    for (const { id } of this.chats()) this.#ask('DELETE', `/sessions/${id}`);
     await this.time.pass(60_000);
-
-    // Twice, as a subagent that was used since keeps its chat.
-    for (let sweeps = 0; sweeps < 2; sweeps++) {
-      await this.time.pass((RETENTION_DAYS + 1) * DAY);
-      await this.#sweep();
-    }
+    await this.#sweep();
 
     if (this.chats().length > 0) throw new Error(`${this.chats().length} chats are not deleted`);
     const known = new Set(this.#rows<{ id: string }>('SELECT id FROM workspaces').map(({ id }) => id));

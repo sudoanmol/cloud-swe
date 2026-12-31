@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 
+import { MIGRATIONS } from '../../src/db/migrations.ts';
 import { StateDb } from '../../src/db/state.ts';
 import { Vault } from '../../src/db/vault.ts';
 import { readEnv } from '../../src/env.ts';
+import { SessionStore } from '../../src/harness/session-store.ts';
 import { Services } from '../../src/services.ts';
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { settings } from '../support/server.ts';
@@ -67,6 +69,34 @@ test('the database keeps its rows when reopened, undoes a failed change, and ref
     assert.throws(() => new StateDb(path, KEY), /newer server/);
   }));
 
+test('a chat that was archived before the change of name is settled since then, and any other is not', () =>
+  withFolder((folder) => {
+    const path = join(folder, 'state.db');
+    const [archived, open] = [fakeSession(), fakeSession()];
+    const at = '2026-12-01T10:00:00.000Z';
+    const old = new Database(path);
+
+    for (const [index, change] of MIGRATIONS.slice(0, 2).entries()) {
+      old.run(change);
+      old.run(`PRAGMA user_version = ${index + 1}`);
+    }
+
+    for (const [{ settledAt: _, ...session }, archivedAt] of [
+      [archived, at],
+      [open, null],
+    ] as const)
+      old
+        .query("INSERT INTO sessions (id, record, repos, activity, usage_json) VALUES (?, ?, '{}', ?, '{}')")
+        .run(session.id, JSON.stringify({ ...session, archivedAt }), JSON.stringify({ updatedAt: at }));
+    old.close();
+
+    const db = new StateDb(path, KEY);
+    assert.deepEqual(new SessionStore(db, archived.id).session(), { ...archived, settledAt: at });
+    assert.deepEqual(new SessionStore(db, open.id).session(), open);
+    assert.deepEqual(db.sql.query('SELECT id FROM sessions WHERE settled_at IS NOT NULL').all(), [{ id: archived.id }]);
+    db.close();
+  }));
+
 test('a database of an earlier layout is refused and left as it is, however little it lacks', () =>
   withFolder((folder) => {
     const path = join(folder, 'state.db');
@@ -100,7 +130,6 @@ test('a missing or malformed setting stops the server by name, without its value
     GITHUB_APP_PRIVATE_KEY: 'not a PEM',
     MODEL_ID: 'gpt-1',
     KEEPALIVE_INTERVAL_SECONDS: 'four',
-    ARCHIVE_RETENTION_DAYS: '-1',
     LIVE_CHECK_MS: '0',
   }))
     assert.throws(() => readEnv({ ...good, [name]: value }), { message: `Missing or malformed settings: ${name}` });

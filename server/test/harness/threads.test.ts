@@ -169,8 +169,8 @@ test('a message goes out once per call, and says who sent it', async () => {
     text: message.message,
   });
 
-  to.store.changeSession({ archived: true });
-  assert.match((await from.use('thread_send', message)).said, /archived/);
+  to.store.changeSession({ settled: true });
+  assert.match((await from.use('thread_send', message)).said, /settled/);
 });
 
 test("what isn't the user's stands between marks that its own words can't close", () => {

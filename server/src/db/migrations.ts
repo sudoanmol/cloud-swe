@@ -283,4 +283,11 @@ export const MIGRATIONS = [
   `
   DROP TABLE sign_in_codes;
   `,
+  `
+  UPDATE sessions SET record =
+    json_insert(json_remove(record, '$.archivedAt'), '$.settledAt', record ->> 'archivedAt');
+
+  ALTER TABLE sessions DROP COLUMN archived_at;
+  ALTER TABLE sessions ADD COLUMN settled_at TEXT AS (record ->> 'settledAt');
+  `,
 ];

@@ -128,21 +128,6 @@ export const sharing = (db: StateDb, id: string): string[] => [
 ];
 
 /**
- * The chats to delete for good: archived at `cutoff` or before, and with no subagent in their sandbox that was used since
- * and isn't archived.
- */
-export const expired = (db: StateDb, cutoff: string): string[] =>
-  db.sql
-    .query<{ id: string }, [string]>(
-      `SELECT id FROM sessions WHERE archived_at <= ?1 AND NOT EXISTS
-         (SELECT 1 FROM sessions AS child WHERE child.parent_session_id = sessions.id AND child.role = '${SUBAGENT}'
-            AND child.archived_at IS NULL AND child.updated_at > ?1)
-       ORDER BY archived_at`,
-    )
-    .all(cutoff)
-    .map(({ id }) => id);
-
-/**
  * The chats an agent may see: its parent, its subagents, and every chat on the repository its person picked. This is the
  * only place that decides it, for what it lists, reads and writes to. The repository is the one picked when the chat was
  * made, because an agent can change every other one itself.
@@ -169,11 +154,11 @@ export const isSubagent = ({ db, id }: Pick<SessionStore, 'db' | 'id'>): boolean
 export const writesTo = (db: StateDb, me: string, id: string): boolean =>
   !isSubagent({ db, id: me }) || thread(db, me)?.parent === id;
 
-/** The newest chats an agent may see that aren't archived. */
+/** The newest chats an agent may see that aren't settled. */
 export const visible = (db: StateDb, me: string, limit: number): string[] =>
   db.sql
     .query<{ id: string }, Record<string, string | number>>(
-      `${VISIBLE} AND sessions.archived_at IS NULL ORDER BY sessions.updated_at DESC, sessions.id LIMIT $limit`,
+      `${VISIBLE} AND sessions.settled_at IS NULL ORDER BY sessions.updated_at DESC, sessions.id LIMIT $limit`,
     )
     .all({ me, limit })
     .map(({ id }) => id);
@@ -342,7 +327,7 @@ export const isTaskedSince = (db: StateDb, { id, parent }: Thread, since: string
     )
     .get(parent, id, since) !== null;
 
-/** Drops the messages on their way to a chat that is being archived. */
+/** Drops the messages on their way to a chat that is being settled. */
 export const dropMessages = (db: StateDb, id: string) =>
   db.sql
     .query(
