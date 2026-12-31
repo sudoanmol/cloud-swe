@@ -76,6 +76,8 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 
 The cloud providers have no flag: their test must run beside the service that holds the tunnels: a deployed one, or `scripts/dev-boat.sh` with its `TUNNELS_SOCKET` and snapshot name. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/cloud-live.test.ts`, or with `INSTABOX_API_KEY`. It takes six of Boat's starts. On InstaBox's free plan it is free, and skips what needs two sandboxes at once.
 
+Keys for a live run come from the root `.env`, not from 1Password (2026-12-30). Give a command only the key it needs, by name (`docker exec -e BOAT_API_KEY`), and never print the file. Save a test image under a name of its own (`BOAT_SNAPSHOT`, `INSTABOX_SNAPSHOT`): the default is the one that new chats on the deployed server start from.
+
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
 **Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, and with `--opencode` or `--opencode-go` for an account there. It prints what each request read and cost. ChatGPT has no flag, because only a person signs in to it: run a chat on it and see that the server logs no `Prompt cache lost`. Google promises no cache, so run a failure at Gemini once more before you look for a bug. It also adds about 420 tokens of its own to some requests, and the next one without them can miss: a request that was billed for that many more than Google's free `countTokens` finds in its body is such a one.
