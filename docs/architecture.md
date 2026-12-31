@@ -7,7 +7,7 @@ web app, scripts
       |  https, tailnet only (tailscale serve)
       v
 Bun process on 127.0.0.1:8787, run by systemd
-  sign-in, routes, body limits                    app.ts, account/
+  sign-in, routes, body limits                    app.ts, lib/http.ts
   one controller per chat                         sessions/controller.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI, OpenCode
     tools and commands                            tools/, commands/  --> a sandbox per chat, at Boat

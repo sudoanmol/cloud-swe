@@ -18,14 +18,14 @@ import { AnswerSecretRequest, SecretRequestParams } from '@cloud-swe/protocol/en
 import { FilePathQuery, FileSearchQuery } from '@cloud-swe/protocol/files';
 import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/interaction';
 import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol/search';
-import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
 import { listDirectory, readFileText, searchFiles } from '../files/browse.ts';
 import { readChanges, readRefs } from '../files/changes.ts';
 import { inRepo } from '../files/sandbox-reads.ts';
 import type { SessionStore } from '../harness/session-store.ts';
-import { apiError, parse, parseBody, respond, type Result } from '../lib/errors.ts';
+import { apiError, parse, respond, type Result } from '../lib/errors.ts';
+import { type Handler, parseBody, queryOf, readJson, type Routes } from '../lib/http.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { Services } from '../services.ts';
 import type { SessionController } from './controller.ts';
@@ -33,9 +33,7 @@ import { createSession } from './create.ts';
 import { cursorOf, listSessions, readCursor } from './list.ts';
 import { searchSessions } from './search.ts';
 
-type Method = 'GET' | 'POST' | 'PATCH';
-
-type Input<P, S> = { params: P; input: S; c: Context };
+type Input<P, S> = { params: P; input: S; request: Request };
 
 // For a route that reads nothing but its path: whatever else is sent is ignored.
 const NOTHING = z.unknown();
@@ -43,136 +41,143 @@ const SESSION = '/v1/sessions/:sessionId';
 const CONVERSATION = `${SESSION}/conversations/:conversationId`;
 const BACKGROUND = `${SESSION}/background-commands/:commandId`;
 
-export function sessionRoutes(app: Hono, services: Services): void {
+export function sessionRoutes(services: Services): Routes {
   const { db, sessions } = services;
 
   /** A route on one session. `input` is its body, or its query for a GET; `status` the answer's when it succeeds. */
-  const route = <P extends z.ZodType<{ sessionId: string }>, S extends z.ZodType>(
-    method: Method,
-    path: string,
-    params: P,
-    input: S,
-    call: (session: SessionController, sent: Input<z.output<P>, z.output<S>>) => Promise<Result<unknown>>,
-    status = 200,
-  ) =>
-    app.on(method, path, async (c) => {
-      const named = parse(params, c.req.param());
+  const on =
+    <P extends z.ZodType<{ sessionId: string }>, S extends z.ZodType>(
+      params: P,
+      input: S,
+      call: (session: SessionController, sent: Input<z.output<P>, z.output<S>>) => Promise<Result<unknown>>,
+      status = 200,
+    ): Handler =>
+    async (request) => {
+      const named = parse(params, request.params);
+      const sent = request.method === 'GET' ? queryOf(request) : await readJson(request);
       const session = sessions.get(named.sessionId);
 
       if (!session) return apiError('session_not_found');
-      const sent = method === 'GET' ? parse(input, c.req.query()) : await parseBody(c, input);
-      const result = await call(session, { params: named, input: sent, c });
+      const result = await call(session, { params: named, input: parse(input, sent), request });
 
       // An event stream is a response already.
       return result.ok && result.value instanceof Response ? result.value : respond(result, status);
-    });
+    };
 
-  app.post('/v1/sessions', async (c) => {
-    const request = await parseBody(c, CreateSessionRequest);
-    const created = await createSession(services, request);
-
-    if (!created.ok) return respond(created);
-    const { session, replay } = created.value;
-
-    return c.json(CreateSessionResponse.parse({ operationId: request.operationId, session }), replay ? 200 : 201);
-  });
-
-  // The main list, or with `archived=true` the archived one; each has its own cursors.
-  app.get('/v1/sessions', (c) => {
-    const { archived, cursor, limit } = parse(ListSessionsQuery, c.req.query());
-    const list = archived ? 'archived' : 'activity';
-    const page = listSessions(db, list, readCursor(list, cursor), limit);
-
-    return c.json(ListSessionsResponse.parse({ sessions: page.sessions, nextCursor: cursorOf(list, page.next) }));
-  });
-
-  // Before the session routes, which would take `search` as a session ID. Every session, archived ones too.
-  app.get('/v1/sessions/search', (c) => {
-    const { query, cursor, limit } = parse(SearchSessionsQuery, c.req.query());
-    const { results, next } = searchSessions(services, query, readCursor('activity', cursor), limit);
-
-    return c.json(SearchSessionsResponse.parse({ results, nextCursor: cursorOf('activity', next) }));
-  });
-
-  route('GET', SESSION, SessionParams, NOTHING, (session) => session.session());
-  route('POST', `${SESSION}/archive`, SessionParams, NOTHING, (session) => session.update({ archived: true }));
-  route('POST', `${SESSION}/unarchive`, SessionParams, NOTHING, (session) => session.update({ archived: false }));
-  route('PATCH', SESSION, SessionParams, UpdateSessionRequest, (session, { input }) => session.update(input));
-
-  route(
-    'POST',
-    `${CONVERSATION}/messages`,
-    ConversationParams,
-    SubmitMessageRequest,
-    (session, { params, input }) => session.submitMessage(params.conversationId, input),
-    202,
-  );
-
-  route(
-    'POST',
-    `${CONVERSATION}/cancel`,
-    ConversationParams,
-    CancelRunRequest,
-    (session, { params, input }) => session.cancelRun(params.conversationId, input),
-    202,
-  );
-
-  route('POST', `${CONVERSATION}/rewind`, ConversationParams, RewindRequest, (session, { params, input }) =>
-    session.rewind(params.conversationId, input),
-  );
-
-  route('GET', `${CONVERSATION}/history`, ConversationParams, PageQuery, (session, { params, input }) =>
-    session.history(params.conversationId, input),
-  );
-
-  // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
-  route('GET', `${CONVERSATION}/events`, ConversationParams, EventsQuery, (session, { params, input, c }) =>
-    session.events(params.conversationId, c.req.header('Last-Event-ID') || input.after),
-  );
-
-  route(
-    'POST',
-    `${SESSION}/questions/:questionId`,
-    QuestionParams,
-    AnswerQuestionRequest,
-    (session, { params, input }) => session.answerQuestion(params.questionId, input),
-  );
-
-  // The value goes from this request to the environment; the session keeps only the outcome.
-  route(
-    'POST',
-    `${SESSION}/secret-requests/:requestId`,
-    SecretRequestParams,
-    AnswerSecretRequest,
-    (session, { params, input }) => session.answerSecretRequest(params.requestId, input),
-  );
-
-  route('GET', `${BACKGROUND}/output`, BackgroundCommandParams, BackgroundOutputQuery, (session, { params, input }) =>
-    session.backgroundOutput(params.commandId, input.offset),
-  );
-
-  // No body: stopping twice is the same as once.
-  route('POST', `${BACKGROUND}/stop`, BackgroundCommandParams, NOTHING, (session, { params }) =>
-    session.stopBackground(params.commandId),
-  );
-
-  // Read-only looks into the sandbox.
+  /** A read-only look into the sandbox. */
   const look = <Q extends z.ZodType>(
-    path: string,
     query: Q,
     read: (sandbox: Sandbox, query: z.output<Q>, store: SessionStore) => Promise<Result<unknown>>,
-  ) =>
-    route('GET', `${SESSION}/${path}`, SessionParams, query, (session, { input }) =>
+  ) => ({
+    GET: on(SessionParams, query, (session, { input }) =>
       session.sandboxRead((sandbox, store) => read(sandbox, input, store)),
-    );
+    ),
+  });
 
-  look('files', FilePathQuery, (sandbox, { path }) => listDirectory(sandbox, path));
-  look('files/search', FileSearchQuery, (sandbox, { query }) => searchFiles(sandbox, query));
-  look('files/content', FilePathQuery, (sandbox, { path }) => readFileText(sandbox, path));
-  look('changes', ChangesQuery, (sandbox, query, store) =>
-    inRepo(store, query.repo, (repo) => readChanges(sandbox, repo, query)),
-  );
-  look('changes/refs', RefsQuery, (sandbox, query, store) =>
-    inRepo(store, query.repo, (repo) => readRefs(sandbox, repo)),
-  );
+  return {
+    '/v1/sessions': {
+      async POST(request) {
+        const asked = await parseBody(request, CreateSessionRequest);
+        const created = await createSession(services, asked);
+
+        if (!created.ok) return respond(created);
+        const { session, replay } = created.value;
+        const answer = CreateSessionResponse.parse({ operationId: asked.operationId, session });
+
+        return Response.json(answer, { status: replay ? 200 : 201 });
+      },
+      // The main list, or with `archived=true` the archived one; each has its own cursors.
+      GET(request) {
+        const { archived, cursor, limit } = parse(ListSessionsQuery, queryOf(request));
+        const list = archived ? 'archived' : 'activity';
+        const page = listSessions(db, list, readCursor(list, cursor), limit);
+
+        return Response.json(
+          ListSessionsResponse.parse({ sessions: page.sessions, nextCursor: cursorOf(list, page.next) }),
+        );
+      },
+    },
+
+    // Every session, archived ones too.
+    '/v1/sessions/search': {
+      GET(request) {
+        const { query, cursor, limit } = parse(SearchSessionsQuery, queryOf(request));
+        const { results, next } = searchSessions(services, query, readCursor('activity', cursor), limit);
+
+        return Response.json(SearchSessionsResponse.parse({ results, nextCursor: cursorOf('activity', next) }));
+      },
+    },
+
+    [SESSION]: {
+      GET: on(SessionParams, NOTHING, (session) => session.session()),
+      PATCH: on(SessionParams, UpdateSessionRequest, (session, { input }) => session.update(input)),
+    },
+    [`${SESSION}/archive`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ archived: true })) },
+    [`${SESSION}/unarchive`]: { POST: on(SessionParams, NOTHING, (session) => session.update({ archived: false })) },
+
+    [`${CONVERSATION}/messages`]: {
+      POST: on(
+        ConversationParams,
+        SubmitMessageRequest,
+        (session, { params, input }) => session.submitMessage(params.conversationId, input),
+        202,
+      ),
+    },
+    [`${CONVERSATION}/cancel`]: {
+      POST: on(
+        ConversationParams,
+        CancelRunRequest,
+        (session, { params, input }) => session.cancelRun(params.conversationId, input),
+        202,
+      ),
+    },
+    [`${CONVERSATION}/rewind`]: {
+      POST: on(ConversationParams, RewindRequest, (session, { params, input }) =>
+        session.rewind(params.conversationId, input),
+      ),
+    },
+    [`${CONVERSATION}/history`]: {
+      GET: on(ConversationParams, PageQuery, (session, { params, input }) =>
+        session.history(params.conversationId, input),
+      ),
+    },
+    // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
+    [`${CONVERSATION}/events`]: {
+      GET: on(ConversationParams, EventsQuery, (session, { params, input, request }) =>
+        session.events(params.conversationId, request.headers.get('Last-Event-ID') || input.after),
+      ),
+    },
+
+    [`${SESSION}/questions/:questionId`]: {
+      POST: on(QuestionParams, AnswerQuestionRequest, (session, { params, input }) =>
+        session.answerQuestion(params.questionId, input),
+      ),
+    },
+    // The value goes from this request to the environment; the session keeps only the outcome.
+    [`${SESSION}/secret-requests/:requestId`]: {
+      POST: on(SecretRequestParams, AnswerSecretRequest, (session, { params, input }) =>
+        session.answerSecretRequest(params.requestId, input),
+      ),
+    },
+
+    [`${BACKGROUND}/output`]: {
+      GET: on(BackgroundCommandParams, BackgroundOutputQuery, (session, { params, input }) =>
+        session.backgroundOutput(params.commandId, input.offset),
+      ),
+    },
+    // No body: stopping twice is the same as once.
+    [`${BACKGROUND}/stop`]: {
+      POST: on(BackgroundCommandParams, NOTHING, (session, { params }) => session.stopBackground(params.commandId)),
+    },
+
+    [`${SESSION}/files`]: look(FilePathQuery, (sandbox, { path }) => listDirectory(sandbox, path)),
+    [`${SESSION}/files/search`]: look(FileSearchQuery, (sandbox, { query }) => searchFiles(sandbox, query)),
+    [`${SESSION}/files/content`]: look(FilePathQuery, (sandbox, { path }) => readFileText(sandbox, path)),
+    [`${SESSION}/changes`]: look(ChangesQuery, (sandbox, query, store) =>
+      inRepo(store, query.repo, (repo) => readChanges(sandbox, repo, query)),
+    ),
+    [`${SESSION}/changes/refs`]: look(RefsQuery, (sandbox, query, store) =>
+      inRepo(store, query.repo, (repo) => readRefs(sandbox, repo)),
+    ),
+  };
 }

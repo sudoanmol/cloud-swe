@@ -60,7 +60,7 @@ async function signIn(server: TestServer, { seen }: GitHub, code: string, change
   seen.challenge = authorize.searchParams.get('code_challenge') ?? '';
 
   const cookie = login.headers.getSetCookie()[0] ?? '';
-  assert.match(cookie, /^__Host-.*; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+  assert.match(cookie, /^__Host-.*; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/);
   const state = changed.state || (authorize.searchParams.get('state') ?? '');
 
   const callback = await fetch(server.url(`/v1/auth/callback/github?${new URLSearchParams({ code, state })}`), {
@@ -80,7 +80,10 @@ test('a server on localhost, without https, sets a cookie Safari takes', async (
   await using server = await testServer({ APP_URL: 'http://localhost:8787' });
 
   const login = await fetch(server.url('/v1/auth/login'), { redirect: 'manual' });
-  assert.match(login.headers.getSetCookie()[0] ?? '', /^cloud-swe-sign-in=.*; Path=\/; HttpOnly; SameSite=Lax$/);
+  assert.match(
+    login.headers.getSetCookie()[0] ?? '',
+    /^cloud-swe-sign-in=.*; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax$/,
+  );
 });
 
 test('only the allowed GitHub account can sign in and reach the API', async () => {

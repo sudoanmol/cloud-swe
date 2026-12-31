@@ -1,11 +1,12 @@
 import { FinishChatGptSignInRequest, StartChatGptSignInResponse } from '@cloud-swe/protocol/credentials';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import type { Hono } from 'hono';
 import type { z } from 'zod';
 
 import { oneAtATime, untilAborted } from '../lib/concurrency.ts';
-import { failure, logCallFailed, parseBody, respond, type Result, success } from '../lib/errors.ts';
+import { failure, logCallFailed, respond, type Result, success } from '../lib/errors.ts';
+import { parseBody, type Routes } from '../lib/http.ts';
 import { deterministicUuid } from '../lib/ids.ts';
+import type { Services } from '../services.ts';
 import { type Credentials, tokenStatus } from './credentials.ts';
 
 /** How long OpenAI's page may stay open before its answer is refused. */
@@ -130,19 +131,14 @@ export class ChatGptSignIns {
 
 const SIGN_IN = '/v1/credentials/models/chatgpt/sign-in';
 
-export function chatGptRoutes(app: Hono, chatGpt: ChatGptSignIns, credentials: Credentials) {
-  app.post(SIGN_IN, async (c) => {
-    c.header('Cache-Control', 'no-store');
-    const started = await chatGpt.start();
+export const chatGptRoutes = ({ chatGpt, credentials }: Services): Routes => ({
+  [SIGN_IN]: { POST: async () => respond(await chatGpt.start()) },
+  [`${SIGN_IN}/finish`]: {
+    async POST(request) {
+      const { url } = await parseBody(request, FinishChatGptSignInRequest);
+      const finished = await chatGpt.finish(url);
 
-    return started.ok ? c.json(started.value) : respond(started);
-  });
-
-  app.post(`${SIGN_IN}/finish`, async (c) => {
-    c.header('Cache-Control', 'no-store');
-    const { url } = await parseBody(c, FinishChatGptSignInRequest);
-    const finished = await chatGpt.finish(url);
-
-    return finished.ok ? c.json(credentials.modelStatus('chatgpt')) : respond(finished);
-  });
-}
+      return finished.ok ? Response.json(credentials.modelStatus('chatgpt')) : respond(finished);
+    },
+  },
+});

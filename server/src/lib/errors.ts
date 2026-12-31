@@ -3,9 +3,6 @@
 import { ApiError, type ApiErrorCode } from '@cloud-swe/protocol';
 import { ENVIRONMENT_LIMITS } from '@cloud-swe/protocol/environments';
 import { MCP_LIMITS } from '@cloud-swe/protocol/mcp';
-import type { Context } from 'hono';
-import { HTTPException } from 'hono/http-exception';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
 
 type ErrorParams = Record<string, string | number>;
@@ -169,7 +166,7 @@ const API_ERRORS = {
   },
   cancel_unconfirmed: { status: 503, message: "We couldn't confirm the work was stopped. Try cancelling again." },
   internal_error: { status: 500, message: 'Something went wrong on our side. Try again in a moment.' },
-} satisfies Record<ApiErrorCode, { status: ContentfulStatusCode; message: string }>;
+} satisfies Record<ApiErrorCode, { status: number; message: string }>;
 
 /** Fills `{name}` placeholders in a catalog message. */
 export function renderMessage(code: ApiErrorCode, params: ErrorParams = {}): string {
@@ -203,7 +200,16 @@ export function respond<T>(result: Result<T>, status = 200): Response {
 }
 
 /** Thrown to end a request with this error from anywhere under a route (`handleError`). */
-export const refusal = (code: ApiErrorCode) => new HTTPException(API_ERRORS[code].status, { res: apiError(code) });
+export class Refusal extends Error {
+  readonly code: ApiErrorCode;
+
+  constructor(code: ApiErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export const refusal = (code: ApiErrorCode) => new Refusal(code);
 
 /** A part of a request, checked by its schema. Anything else ends the request with `code`. */
 export function parse<S extends z.ZodType>(
@@ -216,9 +222,6 @@ export function parse<S extends z.ZodType>(
   if (parsed.success) return parsed.data;
   throw refusal(code);
 }
-
-export const parseBody = async <S extends z.ZodType>(c: Context, schema: S): Promise<z.output<S>> =>
-  parse(schema, await c.req.json().catch(() => null));
 
 /** The IDs an event is about, by the names the sandbox server's log has for them too, and what else there is to say. */
 type LogFields = { chat?: string; run?: string; command?: string; sandbox?: string } & Record<
@@ -245,8 +248,8 @@ export const logFault = (event: string, error: unknown, fields: LogFields = {}) 
 export const logCallFailed = (to: string, fields: LogFields & { status?: number; reason?: string }) =>
   logEvent('Call failed', { to, ...fields }, 'warn');
 
-export function handleError(error: Error): Response {
-  if (error instanceof HTTPException) return error.getResponse();
+export function handleError(error: unknown): Response {
+  if (error instanceof Refusal) return apiError(error.code);
   logFault('Unhandled request error', error);
 
   return apiError('internal_error');

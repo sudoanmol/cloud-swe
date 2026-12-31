@@ -1,8 +1,8 @@
 import { Account, ListRepositoriesResponse, type Repository } from '@cloud-swe/protocol/account';
 import { canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git';
-import type { Hono } from 'hono';
 
 import { apiError, logFault } from '../lib/errors.ts';
+import type { Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
 import { installationRepositories } from './github.ts';
 
@@ -33,42 +33,42 @@ function newestFirst(listed: Listed[]): Repository[] {
   );
 }
 
-export function accountRoutes(app: Hono, { env, credentials }: Services) {
-  app.get('/v1/account', (c) => {
-    // Sign-in stores the profile; without it, nothing here would be true.
-    const identity = credentials.githubIdentity();
-    const id = env.GITHUB_ALLOWED_USER_ID;
+export const accountRoutes = ({ env, credentials }: Services): Routes => ({
+  '/v1/account': {
+    GET() {
+      // Sign-in stores the profile; without it, nothing here would be true.
+      const identity = credentials.githubIdentity();
+      const id = env.GITHUB_ALLOWED_USER_ID;
 
-    if (!identity) return apiError('github_identity_missing');
-    c.header('Cache-Control', 'no-store');
+      if (!identity) return apiError('github_identity_missing');
 
-    return c.json(
-      Account.parse({
-        github: {
-          id,
-          login: identity.login,
-          name: identity.name,
-          avatarUrl: `https://avatars.githubusercontent.com/u/${id}?v=4`,
-        },
-      }),
-    );
-  });
+      return Response.json(
+        Account.parse({
+          github: {
+            id,
+            login: identity.login,
+            name: identity.name,
+            avatarUrl: `https://avatars.githubusercontent.com/u/${id}?v=4`,
+          },
+        }),
+      );
+    },
+  },
+  '/v1/repositories': {
+    // ponytail: every installation is read on each request; cache the list if it is ever opened often.
+    async GET() {
+      let listed: Listed[];
 
-  // ponytail: every installation is read on each request; cache the list if it is ever opened often.
-  app.get('/v1/repositories', async (c) => {
-    let listed: Listed[];
+      try {
+        const tokens = await credentials.everyInstallationToken();
+        listed = (await Promise.all(tokens.map((token) => installationRepositories(token)))).flat();
+      } catch (error) {
+        logFault('Repository list failed', error);
 
-    try {
-      const tokens = await credentials.everyInstallationToken();
-      listed = (await Promise.all(tokens.map((token) => installationRepositories(token)))).flat();
-    } catch (error) {
-      logFault('Repository list failed', error);
+        return apiError('github_unavailable');
+      }
 
-      return apiError('github_unavailable');
-    }
-
-    c.header('Cache-Control', 'no-store');
-
-    return c.json(ListRepositoriesResponse.parse({ repositories: newestFirst(listed) }));
-  });
-}
+      return Response.json(ListRepositoriesResponse.parse({ repositories: newestFirst(listed) }));
+    },
+  },
+});

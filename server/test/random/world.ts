@@ -10,6 +10,7 @@ import type { Call } from '../support/rig.ts';
 import { call, headers } from '../support/rig.ts';
 import { Boxes, HOST_URL, workText } from './boxes.ts';
 import { ignoreCommits, onCommit } from './commits.ts';
+import { dispatch } from './dispatch.ts';
 import type { Scripted, Step, Turn } from './steps.ts';
 import { Time } from './time.ts';
 
@@ -440,7 +441,7 @@ export class World {
     });
 
     void (async () => {
-      const response = await server.app.fetch(request);
+      const response = await dispatch(server.app, request);
       const answer: unknown = await response.json();
       // Its connection is cut as the server closes, whatever it was about to hear.
       if (this.#server !== server || (this.#isClosing && response.status === 500)) return;

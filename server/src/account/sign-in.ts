@@ -1,13 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { AuthToken } from '@cloud-swe/protocol/credentials';
-import type { Context, Hono } from 'hono';
-import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 
 import { decode } from '../db/state.ts';
 import type { Env } from '../env.ts';
 import { apiError, logEvent } from '../lib/errors.ts';
+import { type Incoming, queryOf, type Routes } from '../lib/http.ts';
 import { sameSecret } from '../lib/ids.ts';
 import type { Services } from '../services.ts';
 import { exchangeUserCode, GitHubError, githubProfile, gitIdentity } from './github.ts';
@@ -57,7 +56,7 @@ function createSession({ db }: Services, githubId: string): string {
   return token;
 }
 
-const bearer = (c: Context) => /^Bearer (\S+)$/i.exec(c.req.header('Authorization') ?? '')?.[1];
+const bearer = (request: Request) => /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
 
 /** Whether the token belongs to a live session of the allowed account; changing the ID locks out older sessions. */
 function signedIn({ db, env }: Services, token: string): boolean {
@@ -79,13 +78,11 @@ function signedIn({ db, env }: Services, token: string): boolean {
   return true;
 }
 
-export const requireSignIn = (services: Services) => async (c: Context, next: () => Promise<void>) => {
-  const token = bearer(c);
+/** Refuses a request without a live session. */
+export const requireSignIn = (services: Services) => (request: Request) => {
+  const token = bearer(request);
 
-  if (!token || !signedIn(services, token)) return apiError('unauthorized');
-  await next();
-
-  return undefined;
+  return token && signedIn(services, token) ? undefined : apiError('unauthorized');
 };
 
 /** The allowed account's ID once GitHub confirms it is the one signing in; undefined for anyone else or a spent code. */
@@ -106,73 +103,72 @@ async function confirmedAccount({ env, credentials }: Services, code: string, ve
  * Open GET /v1/auth/login in a browser. GitHub then returns to the callback, which shows the token a client sends as
  * `Authorization: Bearer <token>`.
  */
-export function authRoutes(app: Hono, services: Services) {
+export function authRoutes(services: Services): Routes {
   const { env, db } = services;
   const cookie = signInCookie(env);
 
-  app.use(`${BASE_PATH}/*`, async (c, next) => {
-    await next();
-    c.header('Cache-Control', 'no-store');
-  });
+  /** Sets the sign-in cookie, or ends it with no value: a browser takes either only with all of its attributes. */
+  const setPending = ({ cookies }: Incoming, value: string, maxAge: number) =>
+    cookies.set(cookie.name, value, { path: '/', secure: cookie.secure, httpOnly: true, sameSite: 'lax', maxAge });
 
-  app.get(`${BASE_PATH}/login`, (c) => {
-    const pending = {
-      state: secret(),
-      verifier: secret(),
-      expiresAt: Date.now() + SIGN_IN_SECONDS * 1000,
-    };
+  return {
+    [`${BASE_PATH}/login`]: {
+      GET(request) {
+        const pending = { state: secret(), verifier: secret(), expiresAt: Date.now() + SIGN_IN_SECONDS * 1000 };
+        const sealed = Buffer.from(db.vault.seal(SEALED_FOR, JSON.stringify(pending))).toString('base64url');
+        setPending(request, sealed, SIGN_IN_SECONDS);
 
-    setCookie(c, cookie.name, Buffer.from(db.vault.seal(SEALED_FOR, JSON.stringify(pending))).toString('base64url'), {
-      path: '/',
-      secure: cookie.secure,
-      httpOnly: true,
-      sameSite: 'Lax',
-      maxAge: SIGN_IN_SECONDS,
-    });
+        return redirect(
+          `https://github.com/login/oauth/authorize?${new URLSearchParams({
+            client_id: env.GITHUB_APP_CLIENT_ID,
+            redirect_uri: env.APP_URL + CALLBACK_PATH,
+            state: pending.state,
+            code_challenge: hash(pending.verifier),
+            code_challenge_method: 'S256',
+          }).toString()}`,
+        );
+      },
+    },
 
-    return c.redirect(
-      `https://github.com/login/oauth/authorize?${new URLSearchParams({
-        client_id: env.GITHUB_APP_CLIENT_ID,
-        redirect_uri: env.APP_URL + CALLBACK_PATH,
-        state: pending.state,
-        code_challenge: hash(pending.verifier),
-        code_challenge_method: 'S256',
-      }).toString()}`,
-    );
-  });
+    [CALLBACK_PATH]: {
+      async GET(request) {
+        const query = CallbackQuery.safeParse(queryOf(request));
+        const pending = pendingSignIn(services, request.cookies.get(cookie.name));
+        setPending(request, '', 0);
 
-  app.get(CALLBACK_PATH, async (c) => {
-    const query = CallbackQuery.safeParse(c.req.query());
-    const pending = pendingSignIn(services, getCookie(c, cookie.name));
-    deleteCookie(c, cookie.name, { path: '/', secure: cookie.secure });
+        // GitHub also returns here with an error instead of a code, when the person declines.
+        if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
+        let githubId: string | undefined;
 
-    // GitHub also returns here with an error instead of a code, when the person declines.
-    if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
-    let githubId: string | undefined;
+        try {
+          githubId = await confirmedAccount(services, query.data.code, pending.verifier);
+        } catch (error) {
+          if (!(error instanceof GitHubError)) throw error;
+          logEvent('GitHub sign-in failed', { status: error.status }, 'warn');
 
-    try {
-      githubId = await confirmedAccount(services, query.data.code, pending.verifier);
-    } catch (error) {
-      if (!(error instanceof GitHubError)) throw error;
-      logEvent('GitHub sign-in failed', { status: error.status }, 'warn');
+          return apiError('github_unavailable');
+        }
 
-      return apiError('github_unavailable');
-    }
+        return githubId === undefined
+          ? apiError('unauthorized')
+          : Response.json(AuthToken.parse({ token: createSession(services, githubId) }));
+      },
+    },
 
-    if (githubId === undefined) return apiError('unauthorized');
+    [`${BASE_PATH}/sign-out`]: {
+      POST(request) {
+        db.sql.query('DELETE FROM auth_sessions WHERE token_hash = ?').run(hash(bearer(request) ?? ''));
 
-    return c.json(AuthToken.parse({ token: createSession(services, githubId) }));
-  });
-
-  app.post(`${BASE_PATH}/sign-out`, (c) => {
-    db.sql.query('DELETE FROM auth_sessions WHERE token_hash = ?').run(hash(bearer(c) ?? ''));
-
-    return c.body(null, 204);
-  });
+        return new Response(null, { status: 204 });
+      },
+    },
+  };
 }
 
+const redirect = (to: string) => new Response(null, { status: 302, headers: { Location: to } });
+
 /** The sign-in this browser started, or undefined when there is none, it is too old, or its cookie was changed. */
-function pendingSignIn({ db }: Services, cookie: string | undefined) {
+function pendingSignIn({ db }: Services, cookie: string | null) {
   if (!cookie) return undefined;
 
   try {

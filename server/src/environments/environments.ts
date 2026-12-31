@@ -16,11 +16,11 @@ import {
   NetworkSecretValue,
   SecretName,
 } from '@cloud-swe/protocol/environments';
-import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
-import { failure, parse, parseBody, respond, type Result, success } from '../lib/errors.ts';
+import { failure, parse, respond, type Result, success } from '../lib/errors.ts';
+import { parseBody, type Routes } from '../lib/http.ts';
 import type { HostHeaders } from '../sandboxes/provider.ts';
 import type { Services } from '../services.ts';
 import { defaultFormat, fitsHeader, HeaderFormat, HeaderName, headerValue, type NetworkAccess } from './key-header.ts';
@@ -331,51 +331,42 @@ export function promptView(db: StateDb, environment: string) {
   };
 }
 
-export function environmentRoutes(app: Hono, { db }: Services) {
-  app.use('/v1/environments/*', async (c, next) => {
-    await next();
-    c.header('Cache-Control', 'no-store');
-  });
+export const environmentRoutes = ({ db }: Services): Routes => ({
+  '/v1/environments': {
+    GET: () => Response.json(ListEnvironmentsResponse.parse({ environments: listEnvironments(db) })),
+  },
+  '/v1/environments/:name': {
+    async PUT(request) {
+      const { name } = parse(EnvironmentParams, request.params);
+      await parseBody(request, PutEnvironmentRequest);
 
-  app.get('/v1/environments', (c) => c.json(ListEnvironmentsResponse.parse({ environments: listEnvironments(db) })));
+      return respond(putEnvironment(db, name));
+    },
+    DELETE: ({ params }) => respond(deleteEnvironment(db, parse(EnvironmentParams, params).name), 204),
+  },
+  '/v1/environments/:name/variables/:key': {
+    async PUT(request) {
+      const { name, key } = parse(SecretParams, request.params);
+      const { value } = await parseBody(request, SetVariableRequest);
 
-  app.put('/v1/environments/:name', async (c) => {
-    const { name } = parse(EnvironmentParams, c.req.param());
-    await parseBody(c, PutEnvironmentRequest);
+      return respond(setVariable(db, name, key, value, { kind: 'client' }));
+    },
+    DELETE({ params }) {
+      const { name, key } = parse(SecretParams, params);
 
-    return respond(putEnvironment(db, name));
-  });
+      return respond(setVariable(db, name, key, null, { kind: 'client' }));
+    },
+  },
+  '/v1/environments/:name/network-secrets/:key': {
+    async PUT(request) {
+      const { name, key } = parse(SecretParams, request.params);
 
-  app.delete('/v1/environments/:name', (c) =>
-    respond(deleteEnvironment(db, parse(EnvironmentParams, c.req.param()).name), 204),
-  );
+      return respond(setNetworkSecret(db, name, key, await parseBody(request, SetNetworkSecretRequest)));
+    },
+    DELETE({ params }) {
+      const { name, key } = parse(SecretParams, params);
 
-  const variable = '/v1/environments/:name/variables/:key';
-
-  app.put(variable, async (c) => {
-    const { name, key } = parse(SecretParams, c.req.param());
-    const { value } = await parseBody(c, SetVariableRequest);
-
-    return respond(setVariable(db, name, key, value, { kind: 'client' }));
-  });
-
-  app.delete(variable, (c) => {
-    const { name, key } = parse(SecretParams, c.req.param());
-
-    return respond(setVariable(db, name, key, null, { kind: 'client' }));
-  });
-
-  const networkSecret = '/v1/environments/:name/network-secrets/:key';
-
-  app.put(networkSecret, async (c) => {
-    const { name, key } = parse(SecretParams, c.req.param());
-
-    return respond(setNetworkSecret(db, name, key, await parseBody(c, SetNetworkSecretRequest)));
-  });
-
-  app.delete(networkSecret, (c) => {
-    const { name, key } = parse(SecretParams, c.req.param());
-
-    return respond(deleteNetworkSecret(db, name, key));
-  });
-}
+      return respond(deleteNetworkSecret(db, name, key));
+    },
+  },
+});

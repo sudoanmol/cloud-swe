@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { type Session, type SessionSummary } from '@cloud-swe/protocol';
-import { HTTPException } from 'hono/http-exception';
 
+import { Refusal } from '../../src/lib/errors.ts';
 import { cursorOf, listSessions, readCursor } from '../../src/sessions/list.ts';
 import { memoryDb } from '../support/fakes.ts';
 import { holdModel } from '../support/held-rig.ts';
@@ -44,7 +44,7 @@ test('each list is newest first, ties by ID, pages by position, and leaves out a
   const archived = listSessions(db, 'archived', undefined, 1);
   assert.deepEqual(ids(archived), [rowId(5)]);
   assert.deepEqual(ids(listSessions(db, 'archived', archived.next, 1)), [rowId(4)]);
-  assert.throws(() => readCursor('archived', cursorOf('activity', first.next) ?? ''), HTTPException);
+  assert.throws(() => readCursor('archived', cursorOf('activity', first.next) ?? ''), Refusal);
 
   // One bad row takes only itself out, and the page's end still moves past it.
   db.sql.query(`UPDATE sessions SET record = '{"archivedAt":null}' WHERE id = ?`).run(rowId(2));

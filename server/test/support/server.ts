@@ -71,7 +71,7 @@ export function answerFetch(outbound: Outbound) {
 
 export function start(dataDir: string, overrides: Settings) {
   const services = new Services(readEnv({ ...settings, DATA_DIR: dataDir, ...overrides }));
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: createApp(services).fetch, idleTimeout: 0 });
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, ...createApp(services) });
   // Not services.start(), whose hourly sweep a test runs itself.
   services.sessions.start();
 
