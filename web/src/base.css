@@ -32,6 +32,8 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  /* No bounce at the ends, and no pull to reload. Sideways stays, for the swipe that goes back. */
+  overscroll-behavior-y: none;
 }
 
 @media (prefers-color-scheme: dark) {

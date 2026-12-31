@@ -26,6 +26,7 @@ const styles = stylex.create({
     height: '100%',
     overflowX: 'hidden',
     overflowY: 'auto',
+    overscrollBehaviorY: 'none',
     isolation: 'isolate',
   },
   clouds: { position: 'absolute', zIndex: -1, inset: 0 },

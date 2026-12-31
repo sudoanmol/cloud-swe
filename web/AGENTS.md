@@ -41,6 +41,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **No inline script or style element, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`).
 - **The service worker keeps the app's own files only,** never an answer of the API.
 - **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the name and the headings of pages, at the sizes of `pixelSize` only.
+- **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
 - **What opens is loaded when somebody may open it:** a menu, a dialog, the search and the form are files of their own, asked for when the pointer or the focus comes near. Base UI's popups alone would take a third of the first visit's limit. A picker shows a button that looks the same until then, and keeps a press.
 - **The sidebar leaves out no chat that isn't settled.** "Needs you" holds each one that isn't at work, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.

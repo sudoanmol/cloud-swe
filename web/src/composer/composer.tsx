@@ -32,6 +32,7 @@ const styles = stylex.create({
     paddingBlock: '15px 10px',
     paddingInline: 17,
     overflowY: 'auto',
+    overscrollBehaviorY: 'none',
     fieldSizing: 'content',
     // iOS zooms the page into a field with smaller text.
     fontSize: { default: 15, [screen.phone]: 16 },

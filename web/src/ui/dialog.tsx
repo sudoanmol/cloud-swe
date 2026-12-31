@@ -68,7 +68,7 @@ const styles = stylex.create({
   body: {
     minHeight: 0,
     overflowY: 'auto',
-    overscrollBehavior: 'contain',
+    overscrollBehaviorY: 'none',
     paddingBottom: { default: 20, [screen.phone]: 'calc(20px + env(safe-area-inset-bottom))' },
     paddingInline: 20,
   },

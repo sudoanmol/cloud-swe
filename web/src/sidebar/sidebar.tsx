@@ -74,7 +74,7 @@ const styles = stylex.create({
     flexGrow: 1,
     minHeight: 0,
     overflowY: 'auto',
-    overscrollBehavior: 'contain',
+    overscrollBehaviorY: 'none',
     paddingBottom: 12,
     paddingInline: 8,
   },
