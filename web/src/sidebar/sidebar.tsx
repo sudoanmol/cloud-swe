@@ -290,7 +290,9 @@ export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; on
   const { needsYou, working } = groupsOf(sessions, repo);
   // Asked for even while it is folded, to know whether there is anything to unfold. Another filter's stay until its own come.
   const settled = useInfiniteQuery({ ...settledQuery(repo), placeholderData: keepPreviousData });
-  const done = settled.data?.pages.flatMap((page) => page.sessions) ?? [];
+  // One that was moved back is in the live list before this one has loaded again.
+  const unsettled = new Set(sessions.map(({ id }) => id));
+  const done = settled.data?.pages.flatMap((page) => page.sessions).filter(({ id }) => !unsettled.has(id)) ?? [];
   const hasChats = sessions.length > 0 || done.length > 0;
 
   return (
