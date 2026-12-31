@@ -35,7 +35,7 @@ type Ask = { method: string; path: string; body: Json; heard?: (status: number, 
 type ServerCode = ReturnType<typeof newProcess>;
 type Server = {
   services: InstanceType<ServerCode['Services']>;
-  app: ReturnType<ServerCode['createApp']>;
+  app: ReturnType<ServerCode['api']>;
   folder: string;
 };
 
@@ -159,7 +159,7 @@ export class World {
   }
 
   #open_(folder: string, isNew: boolean) {
-    const { createApp, readEnv, Services } = newProcess();
+    const { api, readEnv, Services } = newProcess();
     const env = readEnv({
       ...settings,
       DATA_DIR: folder,
@@ -172,7 +172,7 @@ export class World {
     const services = new Services(env);
     services.db.sql.run('PRAGMA synchronous = OFF');
     if (isNew) signIn(services);
-    this.#server = { services, app: createApp(services), folder };
+    this.#server = { services, app: api(services), folder };
     this.#isClosing = false;
     if (this.#crashing) this.#armCrash();
     services.sessions.start();

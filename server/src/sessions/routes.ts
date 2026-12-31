@@ -3,7 +3,6 @@ import {
   ConversationParams,
   CreateSessionRequest,
   CreateSessionResponse,
-  EventsQuery,
   ListSessionsQuery,
   ListSessionsResponse,
   PageQuery,
@@ -33,7 +32,7 @@ import { createSession } from './create.ts';
 import { cursorOf, listSessions, readCursor } from './list.ts';
 import { searchSessions } from './search.ts';
 
-type Input<P, S> = { params: P; input: S; request: Request };
+type Input<P, S> = { params: P; input: S };
 
 // For a route that reads nothing but its path: whatever else is sent is ignored.
 const NOTHING = z.unknown();
@@ -58,10 +57,9 @@ export function sessionRoutes(services: Services): Routes {
       const session = sessions.get(named.sessionId);
 
       if (!session) return apiError('session_not_found');
-      const result = await call(session, { params: named, input: parse(input, sent), request });
+      const result = await call(session, { params: named, input: parse(input, sent) });
 
-      // An event stream is a response already.
-      return result.ok && result.value instanceof Response ? result.value : respond(result, status);
+      return respond(result, status);
     };
 
   /** A read-only look into the sandbox. */
@@ -139,12 +137,6 @@ export function sessionRoutes(services: Services): Routes {
     [`${CONVERSATION}/history`]: {
       GET: on(ConversationParams, PageQuery, (session, { params, input }) =>
         session.history(params.conversationId, input),
-      ),
-    },
-    // EventSource sends the newest ID it saw on its own reconnects, which is newer than the URL it was opened with.
-    [`${CONVERSATION}/events`]: {
-      GET: on(ConversationParams, EventsQuery, (session, { params, input, request }) =>
-        session.events(params.conversationId, request.headers.get('Last-Event-ID') || input.after),
       ),
     },
 

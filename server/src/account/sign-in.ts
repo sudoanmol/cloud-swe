@@ -59,7 +59,7 @@ function createSession({ db }: Services, githubId: string): string {
 const bearer = (request: Request) => /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
 
 /** Whether the token belongs to a live session of the allowed account; changing the ID locks out older sessions. */
-function signedIn({ db, env }: Services, token: string): boolean {
+export function signedIn({ db, env }: Services, token: string): boolean {
   const now = Date.now();
 
   const session = db.sql
@@ -78,12 +78,16 @@ function signedIn({ db, env }: Services, token: string): boolean {
   return true;
 }
 
-/** Refuses a request without a live session. */
-export const requireSignIn = (services: Services) => (request: Request) => {
+/** The token of the live session a request comes with. */
+export function sessionOf(services: Services, request: Request): string | undefined {
   const token = bearer(request);
 
-  return token && signedIn(services, token) ? undefined : apiError('unauthorized');
-};
+  return token && signedIn(services, token) ? token : undefined;
+}
+
+/** Refuses a request without a live session. */
+export const requireSignIn = (services: Services) => (request: Request) =>
+  sessionOf(services, request) ? undefined : apiError('unauthorized');
 
 /** The allowed account's ID once GitHub confirms it is the one signing in; undefined for anyone else or a spent code. */
 async function confirmedAccount({ env, credentials }: Services, code: string, verifier: string) {

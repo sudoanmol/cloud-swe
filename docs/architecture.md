@@ -9,6 +9,7 @@ web app, scripts
 Bun process on 127.0.0.1:8787, run by systemd
   sign-in, routes, body limits                    app.ts, lib/http.ts
   one controller per chat                         sessions/controller.ts
+  live socket: the chat list, open chats          sessions/live-socket.ts
     the harness: model loop and transcript        harness/  --> Anthropic, Google, OpenAI, OpenCode
     tools and commands                            tools/, commands/  --> a sandbox per chat, at Boat
     MCP servers                                   mcp/  --> each server's own address
@@ -30,7 +31,7 @@ The sandbox owns the files, processes and Docker data of its chat. Which sandbox
 ## Starting and stopping
 
 - **Start:** the server first locks its data folder (`lock`) for as long as its process lives, so a second one on the same data stops before it changes anything. Then it binds the port. Images of chats with no row are removed. If `state.db` is missing beside images, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
-- **Stop:** streams end, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
+- **Stop:** the live sockets close, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
 - **Crash or power loss:** the same without the goodbye. Every commit is flushed, so the server knows about each command it sent.
 
 ## Requests

@@ -1,3 +1,5 @@
+import type { Server } from 'bun';
+
 import { chatGptRoutes } from './account/chatgpt.ts';
 import { credentialRoutes } from './account/credentials.ts';
 import { accountRoutes } from './account/github-account.ts';
@@ -5,34 +7,49 @@ import { modelRoutes } from './account/model-lists.ts';
 import { authRoutes, requireSignIn } from './account/sign-in.ts';
 import { environmentRoutes } from './environments/environments.ts';
 import { attachmentRoutes } from './images/upload-routes.ts';
-import { answering, notFound, served } from './lib/http.ts';
+import { answering, notFound, type Routes, served } from './lib/http.ts';
 import { mcpCallbackRoute, mcpRoutes } from './mcp/routes.ts';
 import type { Services } from './services.ts';
+import type { Connection } from './sessions/live-socket.ts';
 import { sessionRoutes } from './sessions/routes.ts';
+
+/** Everything that answers a request with a response. */
+export function api(services: Services) {
+  const signedIn = requireSignIn(services);
+
+  const routes: Routes = {
+    ...served({ ...authRoutes(services), ...mcpCallbackRoute(services) }),
+    ...served(
+      {
+        ...accountRoutes(services),
+        ...chatGptRoutes(services),
+        ...credentialRoutes(services),
+        ...modelRoutes(services),
+        ...environmentRoutes(services),
+        ...mcpRoutes(services),
+        ...attachmentRoutes(services),
+        ...sessionRoutes(services),
+      },
+      signedIn,
+    ),
+  };
+
+  // Whatever has no route, and a known path with another method. It tells a stranger nothing.
+  return { routes, fetch: answering('/*', (request: Request) => signedIn(request) ?? notFound()) };
+}
 
 /** What `Bun.serve` needs beside an address. */
 export function createApp(services: Services) {
-  const signedIn = requireSignIn(services);
+  const { live } = services;
+  const { routes, fetch } = api(services);
 
   return {
+    fetch,
     routes: {
-      ...served({ ...authRoutes(services), ...mcpCallbackRoute(services) }),
-      ...served(
-        {
-          ...accountRoutes(services),
-          ...chatGptRoutes(services),
-          ...credentialRoutes(services),
-          ...modelRoutes(services),
-          ...environmentRoutes(services),
-          ...mcpRoutes(services),
-          ...attachmentRoutes(services),
-          ...sessionRoutes(services),
-        },
-        signedIn,
-      ),
+      ...routes,
+      '/v1/live': { GET: (request: Request, server: Server<Connection>) => live.upgrade(request, server) },
     },
-    // Whatever has no route, and a known path with another method. It tells a stranger nothing.
-    fetch: answering('/*', (request: Request) => signedIn(request) ?? notFound()),
+    websocket: live.handler,
     // No idle limit: a request may wait minutes for a sandbox to start.
     idleTimeout: 0,
   };

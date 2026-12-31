@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, SessionEvent, Snapshot } from '@cloud-swe/protocol';
+import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, type SessionEvent, Snapshot } from '@cloud-swe/protocol';
 
 import { callKey, type Entry as StoredEntry } from '../../src/harness/entries.ts';
 import { resumed, type Sent, step } from '../../src/sessions/events.ts';
@@ -75,122 +75,75 @@ function state(entries: StoredEntry[], remote: Record<string, string> = {}, curr
   };
 }
 
-/** The frame's events, with each `id:` line. */
-function events(frame: string) {
-  return frame
-    .split('\n\n')
-    .filter(Boolean)
-    .map((block) => {
-      const lines = block.split('\n');
-      const data = lines.find((line) => line.startsWith('data: ')) ?? '';
-
-      return {
-        event: SessionEvent.parse(JSON.parse(data.slice(6))),
-        id: lines.find((line) => line.startsWith('id:'))?.replace(/^id: ?/, ''),
-      };
-    });
-}
-
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => note(from + index));
 
-const kinds = (frame: string) => events(frame).map(({ event }) => event.kind);
+const kinds = (events: readonly SessionEvent[]) => events.map(({ kind }) => kind);
+/** The first event, which has to be one of entries. */
+function entriesIn([event]: readonly SessionEvent[]) {
+  assert.ok(event?.kind === 'entries');
 
-test('a connection starts with a snapshot, then sends only what changed', () => {
-  const start = step(undefined, state(range(1, 3)), true);
-  assert.deepEqual(
-    events(start.frame).map(({ event, id }) => [event.kind, id]),
-    [['snapshot', '3']],
-  );
+  return { after: event.after, ids: event.entries.map(({ id }) => id) };
+}
 
-  // Nothing changed and no heartbeat: nothing to send.
-  assert.equal(step(start.sent, state(range(1, 3)), false).frame, '');
+test('a client starts with a snapshot, then gets only what changed', () => {
+  const start = step(undefined, state(range(1, 3)));
+  assert.deepEqual(kinds(start.events), ['snapshot']);
+
+  // Nothing changed: nothing to send.
+  assert.deepEqual(step(start.sent, state(range(1, 3))).events, []);
 
   // Two bursts committed between frames: one entries event after the last ID sent.
-  const next = step(start.sent, state(range(1, 6)), false);
-  const [entries] = events(next.frame);
-  assert.equal(entries?.event.kind === 'entries' && entries.event.after, '3');
-  assert.deepEqual(entries?.event.kind === 'entries' && entries.event.entries.map((entry) => entry.id), [
-    '4',
-    '5',
-    '6',
-  ]);
-  assert.equal(entries?.id, '6');
-
-  const beat = step(next.sent, state(range(1, 6)), true);
-  assert.deepEqual(
-    events(beat.frame).map(({ event, id }) => [event.kind, id]),
-    [['session', undefined]],
-  );
+  const next = step(start.sent, state(range(1, 6)));
+  assert.deepEqual(entriesIn(next.events), { after: '3', ids: ['4', '5', '6'] });
 
   const streaming = LiveState.parse({
     ...live,
     message: { createdAt: session.createdAt, content: [{ kind: 'text', text: 'hi' }] },
   });
 
-  assert.deepEqual(kinds(step(beat.sent, state(range(1, 6), {}, streaming), false).frame), ['live']);
+  assert.deepEqual(kinds(step(next.sent, state(range(1, 6), {}, streaming)).events), ['live']);
 
   // The session comes last, so a run never shows as ended before its last entry.
-  assert.deepEqual(kinds(step(beat.sent, state(range(1, 7), {}, streaming), true).frame), [
-    'entries',
-    'live',
-    'session',
-  ]);
+  const ended = { ...state(range(1, 7), {}, streaming), session: { ...session, title: 'Done' } };
+  assert.deepEqual(kinds(step(next.sent, ended).events), ['entries', 'live', 'session']);
 });
 
-test('an empty conversation sends an empty id, and entries after it start with no after', () => {
-  const start = step(undefined, state([]), true);
-  assert.deepEqual(
-    events(start.frame).map(({ id }) => id),
-    [''],
-  );
-  const [entries] = events(step(start.sent, state(range(1, 2)), false).frame);
-  assert.equal(entries?.event.kind === 'entries' && entries.event.after, null);
+test('entries after an empty conversation start with no after', () => {
+  const start = step(undefined, state([]));
+  assert.equal(entriesIn(step(start.sent, state(range(1, 2))).events).after, null);
 });
 
 test('IDs may skip, and more than a page of new entries resets', () => {
-  const start = step(undefined, state(range(1, 5)), true);
+  const start = step(undefined, state(range(1, 5)));
 
   // Another chat's entries have the IDs between.
   const skipped = [...range(1, 5), note(9)];
-  const next = step(start.sent, state(skipped), false);
-  const [entries] = events(next.frame);
-  assert.deepEqual(entries?.event.kind === 'entries' && entries.event.entries.map((entry) => entry.id), ['9']);
-  assert.equal(entries?.id, '9');
-  assert.deepEqual(kinds(step(next.sent, state([...skipped, note(10)]), false).frame), ['entries']);
+  const next = step(start.sent, state(skipped));
+  assert.deepEqual(entriesIn(next.events), { after: '5', ids: ['9'] });
+  assert.deepEqual(entriesIn(step(next.sent, state([...skipped, note(10)])).events), { after: '9', ids: ['10'] });
 
   // More than one entries event can carry.
-  assert.deepEqual(kinds(step(start.sent, state(range(1, 6 + HISTORY_PAGE_LIMIT)), false).frame), ['snapshot']);
+  assert.deepEqual(kinds(step(start.sent, state(range(1, 6 + HISTORY_PAGE_LIMIT))).events), ['snapshot']);
 });
 
 test('a committed entry whose remote outcome changed is sent again, only if the client holds it', () => {
   const held = [...range(1, 2), result(3, 'a'), note(4), result(5, 'b')];
-  const start = step(undefined, state(held, { a: 'uncertain' }), true);
-  const resolved = step(start.sent, state(held, {}), false);
-  const [entries] = events(resolved.frame);
-  assert.equal(entries?.event.kind, 'entries');
-
-  if (entries?.event.kind === 'entries') {
-    assert.equal(entries.event.after, '5');
-    assert.deepEqual(
-      entries.event.entries.map((entry) => entry.id),
-      ['3'],
-    );
-  }
-
-  assert.equal(entries?.id, '5');
+  const start = step(undefined, state(held, { a: 'uncertain' }));
+  const resolved = step(start.sent, state(held, {}));
+  assert.deepEqual(entriesIn(resolved.events), { after: '5', ids: ['3'] });
   // A change to an entry not yet sent goes out with it as new; one older than the client's tail is history's.
   const old: Sent = { ...resolved.sent, floor: 4 };
-  assert.equal(step(old, state(held, { a: 'uncertain again' }), false).frame, '');
+  assert.deepEqual(step(old, state(held, { a: 'uncertain again' })).events, []);
 });
 
-test('a resumed client gets session, the entries after its cursor, and live, or a snapshot', () => {
+test('a client that comes back gets the entries after its cursor, live and the session, or a snapshot', () => {
   const held = range(1, 10);
-  assert.deepEqual(kinds(step(resumed(state(held), 7), state(held), true).frame), ['session', 'entries', 'live']);
-  assert.deepEqual(kinds(step(resumed(state(held), 10), state(held), true).frame), ['session', 'live']);
-  assert.deepEqual(kinds(step(resumed(state(held), 11), state(held), true).frame), ['snapshot']);
+  const back = (entries: StoredEntry[], after: number) =>
+    kinds(step(resumed(state(entries), after), state(entries)).events);
 
-  const long = range(1, 1 + HISTORY_PAGE_LIMIT);
-  assert.deepEqual(kinds(step(resumed(state(long), 1), state(long), true).frame), ['session', 'entries', 'live']);
-  const longer = range(1, 2 + HISTORY_PAGE_LIMIT);
-  assert.deepEqual(kinds(step(resumed(state(longer), 1), state(longer), true).frame), ['snapshot']);
+  assert.deepEqual(back(held, 7), ['entries', 'live', 'session']);
+  assert.deepEqual(back(held, 10), ['live', 'session']);
+  assert.deepEqual(back(held, 11), ['snapshot']);
+  assert.deepEqual(back(range(1, 1 + HISTORY_PAGE_LIMIT), 1), ['entries', 'live', 'session']);
+  assert.deepEqual(back(range(1, 2 + HISTORY_PAGE_LIMIT), 1), ['snapshot']);
 });

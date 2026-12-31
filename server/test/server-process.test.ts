@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
 import { StateDb } from '../src/db/state.ts';
+import { conversationTopic, liveSocket } from './support/live-client.ts';
 import { answerTitle, modelAnswer } from './support/model-answer.ts';
 import { type Call, callApi, headers, model, runEnded, sandboxSettled, waitFor } from './support/rig.ts';
 import { sandboxFetch, sandboxLedger } from './support/sandbox-reader.ts';
@@ -103,6 +104,7 @@ async function processRig() {
     asked,
     heard,
     api,
+    live: () => liveSocket(`http://127.0.0.1:${PORT}`, headers),
     session,
     spawn,
     /** Answers for the sandboxes where `next` returns a response. */
@@ -164,7 +166,7 @@ async function stopped(child: Bun.Subprocess, signal: 'SIGTERM' | 'SIGINT') {
   return performance.now() - asked;
 }
 
-test('a stopped server ends its streams and exits, and the next one takes up its unfinished work with no request from a client', async () => {
+test('a stopped server closes its connections and exits, and the next one takes up its unfinished work with no request from a client', async () => {
   await using rig = await processRig();
 
   const server = await rig.first({ KEEPALIVE_INTERVAL_SECONDS: '1' });
@@ -179,9 +181,9 @@ test('a stopped server ends its streams and exits, and the next one takes up its
   assert.equal((await rig.api(`/v1/sessions/${expired}/archive`, 'POST', {})).status, 200);
   await rig.send(busy);
   const { activeConversationId } = await rig.session(busy);
-  const events = await rig.api(`/v1/sessions/${busy}/conversations/${activeConversationId}/events`);
-  const stream = events.body?.getReader();
-  assert.equal((await stream?.read())?.done, false);
+  const live = await rig.live();
+  live.follow(conversationTopic(busy, activeConversationId));
+  assert.equal((await live.read()).kind, 'conversation');
 
   // The database and its log hold everything the user said.
   const written = readdirSync(rig.dataDir, { recursive: true }).map(String);
@@ -192,8 +194,8 @@ test('a stopped server ends its streams and exits, and the next one takes up its
 
   const took = await stopped(server, 'SIGTERM');
   assert.ok(took < 10_000, `it took ${took} ms`);
-  // Its last frames, then its end rather than a broken connection.
-  while (!(await stream?.read())?.done);
+  // An end that says so, rather than a broken connection.
+  assert.equal(await live.closed(), 1001);
   assert.equal(rig.entries(expired), 2);
 
   const next = rig.spawn({ ARCHIVE_RETENTION_DAYS: '0.0000001' });

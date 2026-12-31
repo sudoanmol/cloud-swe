@@ -18,6 +18,7 @@ import { Workspaces } from './sandboxes/lifecycle.ts';
 import { chatOf, installationId } from './sandboxes/store.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { sandboxUse } from './sessions/keep-alive.ts';
+import { LiveSockets } from './sessions/live-socket.ts';
 import { Sessions } from './sessions/registry.ts';
 import { tellWentBack } from './sessions/workspace-ready.ts';
 
@@ -67,6 +68,7 @@ export class Services {
   readonly mcp: Mcp;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
+  readonly live: LiveSockets;
   private readonly sweeper: Job;
   private readonly lock: Database;
 
@@ -111,6 +113,7 @@ export class Services {
     });
 
     this.sessions = new Sessions(this);
+    this.live = new LiveSockets(this);
 
     this.sweeper = new Job({
       name: 'sweep',
@@ -138,6 +141,7 @@ export class Services {
 
   /** Waits for work in progress, then closes the database. */
   async close(): Promise<void> {
+    this.live.close();
     const provider = () => Promise.all([this.sweeper.stop(), this.workspaces.idle()]);
 
     // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is

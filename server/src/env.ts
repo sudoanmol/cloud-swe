@@ -102,7 +102,8 @@ const Env = z.object({
   // How often an agent is told that a command it waits for still runs.
   COMMAND_REMIND_MS: positive(1_800_000),
   DELIVERY_INTERVAL_MS: positive(15_000),
-  SSE_HEARTBEAT_MS: positive(15_000),
+  // How often a live socket looks again at its sign-in, and at the sandbox of a chat it follows.
+  LIVE_CHECK_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
   // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, and

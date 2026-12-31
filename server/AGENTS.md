@@ -22,7 +22,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `prompts/`      | Text the model reads                                                         |
 | `mcp/`          | MCP servers: connections, sign-in, their tools' calls, the catalog           |
 | `tools/`        | Files, `bash`, questions, `web/`, and the list of all tools                  |
-| `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
+| `sessions/`     | The chat itself: messages, cancel, rewind, live socket, list, search, title  |
 
 ## Working rules
 

@@ -148,6 +148,8 @@ const OWNER = `(SELECT iif(role = '${SUBAGENT}', parent_session_id, id) FROM ses
 // What is known of a sandbox is kept once, with the chat it was made for.
 const OF_SANDBOX = new Set<Column>(['repos', 'guidance', 'sandbox_sync']);
 const rowOf = (name: Column) => (OF_SANDBOX.has(name) ? OWNER : '?');
+// What a list row is made from (sessions/list.ts).
+const LISTED = new Set<Column>(['record', 'activity', 'repos']);
 
 /** The session archived, keeping the first time on a repeat, or unarchived. */
 const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
@@ -181,6 +183,20 @@ export class SessionStore {
   /** Writes to the session's row, or to that of its sandbox. One whose session was deleted meanwhile writes nothing. */
   private setColumn(name: Column, value: string | null) {
     this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ${rowOf(name)}`).run(value, this.id);
+
+    if (LISTED.has(name)) for (const id of OF_SANDBOX.has(name) ? this.sharing() : [this.id]) this.db.listChanged(id);
+  }
+
+  /** The chats that work in the session's sandbox, itself included. */
+  private sharing(): string[] {
+    return this.db.sql
+      .query<{ id: string }, [string]>(
+        `WITH owner AS (SELECT ${OWNER} AS id)
+         SELECT id FROM sessions WHERE id = (SELECT id FROM owner)
+           OR (role = '${SUBAGENT}' AND parent_session_id = (SELECT id FROM owner))`,
+      )
+      .all(this.id)
+      .map(({ id }) => id);
   }
 
   /** Undefined for a session that was never set up, or has been deleted. */
@@ -231,6 +247,7 @@ export class SessionStore {
         encode(StoredActivity, activity),
         JSON.stringify(noUsage()),
       );
+    this.db.listChanged(this.id);
   }
 
   saveSession(session: z.input<typeof StoredSession>) {
@@ -240,6 +257,7 @@ export class SessionStore {
   /** Removes the session and everything in the main database that belongs to it. */
   deleteSession() {
     this.db.sql.query('DELETE FROM sessions WHERE id = ?').run(this.id);
+    this.db.listChanged(this.id);
   }
 
   /** Renames, archives or unarchives the session. */

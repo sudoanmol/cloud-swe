@@ -92,7 +92,7 @@ test('a missing or malformed setting stops the server by name, without its value
   );
 
   const good = { ...settings, DATA_DIR: '/data' };
-  assert.equal(readEnv(good).SSE_HEARTBEAT_MS, 15_000);
+  assert.equal(readEnv(good).LIVE_CHECK_MS, 15_000);
   assert.equal(readEnv({ ...good, APP_URL: 'http://localhost:8787/' }).APP_URL, 'http://localhost:8787');
 
   for (const [name, value] of Object.entries({
@@ -101,7 +101,7 @@ test('a missing or malformed setting stops the server by name, without its value
     MODEL_ID: 'gpt-1',
     KEEPALIVE_INTERVAL_SECONDS: 'four',
     ARCHIVE_RETENTION_DAYS: '-1',
-    SSE_HEARTBEAT_MS: '0',
+    LIVE_CHECK_MS: '0',
   }))
     assert.throws(() => readEnv({ ...good, [name]: value }), { message: `Missing or malformed settings: ${name}` });
 });

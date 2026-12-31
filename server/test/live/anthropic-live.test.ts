@@ -5,9 +5,9 @@ import type { Session, Snapshot } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { failureMessage } from '../../src/harness/failures.ts';
-import { sameState, sessionEvents } from '../support/event-stream.ts';
 import { type Answer, lifecycleRig } from '../support/lifecycle-rig.ts';
-import { headers, runEnded, storedText, waitFor } from '../support/rig.ts';
+import { sameState } from '../support/live-client.ts';
+import { runEnded, storedText, waitFor } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 import { realFetch } from '../support/server.ts';
 
@@ -44,12 +44,7 @@ test(
     assert.equal((await sandboxRun(session.workspace.id, `printf %s ${token} > live-check.txt`)).code, 0);
     const before = await rig.session(session.id);
 
-    const stream = await sessionEvents(
-      new URL(rig.conversation(session.id) + '/events', rig.base()),
-      headers,
-      undefined,
-      240_000,
-    );
+    const stream = await rig.events(session.id);
 
     assert.equal((await stream.read()).event.kind, 'snapshot');
 
@@ -76,7 +71,7 @@ test(
     // The events after the run ended can trail the server's state by a frame.
     const snapshot = await stream.converge(() => rig.snapshot(session.id), 60_000);
 
-    await stream.close();
+    stream.close();
 
     await t.test('the run calls a tool in the sandbox and finishes with what it read', () => {
       assert.equal(done.run.kind, 'completed', JSON.stringify(done.run));
@@ -107,7 +102,7 @@ test(
 
       assert.ok(partial >= 0, 'a live event carried part of the answer');
       assert.ok(partial < committed, 'before an assistant entry committed');
-      assert.ok(sameState(stream.held().snapshot, snapshot), 'the events rebuild the server snapshot');
+      assert.ok(sameState(stream.held(), snapshot), 'the events rebuild the server snapshot');
 
       // pi-ai marks the newest message for the prompt cache, so most prompt tokens may count as cache writes or reads.
       assert.ok(promptTokens(done) > promptTokens(before), 'prompt tokens grew');

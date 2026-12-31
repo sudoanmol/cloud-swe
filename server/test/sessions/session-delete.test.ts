@@ -9,6 +9,7 @@ import { SearchSessionsResponse } from '@cloud-swe/protocol/search';
 
 import { png, upload } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { conversationTopic } from '../support/live-client.ts';
 import { headers, refusal } from '../support/rig.ts';
 
 /** The session's folder of images, if it has one. */
@@ -27,7 +28,7 @@ function tables(rig: Rig, id: string): string[] {
     .flatMap(({ name }) => (sql.query(`SELECT 1 FROM "${name}" WHERE session_id = ?`).get(id) ? [name] : []));
 }
 
-/** Representative routes across a session's read, write, stream and attachment surfaces. */
+/** Representative routes across a session's read, write and attachment surfaces. */
 function sessionRoutes(id: string): Array<[method: string, path: string, body?: object]> {
   const conversation = `/v1/sessions/${id}/conversations/1`;
   const operationId = crypto.randomUUID();
@@ -35,7 +36,6 @@ function sessionRoutes(id: string): Array<[method: string, path: string, body?: 
   return [
     ['GET', `/v1/sessions/${id}`],
     ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
-    ['GET', `${conversation}/events`],
     ['GET', `/v1/sessions/${id}/attachments/${operationId}`],
   ];
 }
@@ -73,10 +73,21 @@ test('past its retention an archived session is gone: every route 404s, and its 
   assert.equal((await rig.sandbox(vanished.workspace.id, '', undefined, 'DELETE')).status, 200);
 
   const doomed = [running, paused, vanished];
+  const live = await rig.live();
+  live.follow(conversationTopic(running.id, '1'));
+  assert.equal((await live.read()).kind, 'conversation');
 
   for (const session of doomed) await rig.retire(session.id);
   await rig.archive(recent.id);
   await rig.services().sweep();
+  // Whoever follows it hears that it is gone, and so does whoever tries to.
+  const gone = { kind: 'ended', id: 1, code: 'session_not_found' };
+  let last = await live.read();
+  while (last.kind === 'conversation') last = await live.read();
+  assert.deepEqual(last, gone);
+  live.follow(conversationTopic(running.id, '1'));
+  assert.deepEqual(await live.read(), gone);
+  live.close();
 
   for (const session of doomed) {
     for (const [method, path, body] of sessionRoutes(session.id)) {

@@ -136,7 +136,7 @@ test('a message with images reaches the model with their bytes, every client see
   assert.deepEqual(userOf((await rig.snapshot(session.id, fork)).history.entries), blocks);
 
   // Every later request, after a restart too, carries the same images, so the prompt cache keeps matching.
-  await stream.close();
+  stream.close();
   await rig.restart();
 
   const again = await rig.submit(session.id, { text: 'And this one again?', attachments: [ids[2] ?? ''] }, fork);

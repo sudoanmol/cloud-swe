@@ -15,7 +15,9 @@
     "./changes": "./src/changes.ts",
     "./mcp": "./src/mcp.ts",
     "./search": "./src/search.ts",
-    "./account": "./src/account.ts"
+    "./account": "./src/account.ts",
+    "./live": "./src/live.ts",
+    "./apply": "./src/apply.ts"
   },
   "scripts": {
     "typecheck": "bun check"

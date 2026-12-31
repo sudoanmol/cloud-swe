@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import { type Session, type SessionSummary } from '@cloud-swe/protocol';
 
+import { SessionStore, SUBAGENT } from '../../src/harness/session-store.ts';
+import { adopt } from '../../src/harness/threads.ts';
 import { Refusal } from '../../src/lib/errors.ts';
 import { cursorOf, listSessions, readCursor } from '../../src/sessions/list.ts';
-import { memoryDb } from '../support/fakes.ts';
+import { baseRepo, memoryDb } from '../support/fakes.ts';
 import { holdModel } from '../support/held-rig.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { generatedTitle, modelAnswer } from '../support/model-answer.ts';
@@ -51,6 +53,46 @@ test('each list is newest first, ties by ID, pages by position, and leaves out a
   const past = listSessions(db, 'activity', undefined, 1);
   assert.deepEqual(ids(past), []);
   assert.deepEqual(ids(listSessions(db, 'activity', past.next, 1)), [rowId(3)]);
+  db.close();
+});
+
+test('whoever shows the list hears of every write that changes a row, its base repository included', () => {
+  const db = memoryDb();
+  writeRow(db, 1);
+  writeRow(db, 2);
+  adopt(db, rowId(2), rowId(1), SUBAGENT);
+  const heard: string[] = [];
+  const stop = db.onListChange((id) => heard.push(id));
+  const store = new SessionStore(db, rowId(2));
+  const heardOf = (write: () => void) => {
+    write();
+
+    return heard.splice(0).toSorted();
+  };
+
+  // Both work in one sandbox, so both rows show its base.
+  assert.deepEqual(
+    heardOf(() => store.saveRepos(baseRepo('https://github.com/octo/hello', 'hello'))),
+    [rowId(1), rowId(2)],
+  );
+  assert.deepEqual(
+    heardOf(() => store.changeSession({ title: 'Renamed' })),
+    [rowId(2)],
+  );
+  assert.deepEqual(
+    heardOf(() => store.setAwake(true)),
+    [],
+    'no row shows it',
+  );
+  assert.deepEqual(
+    heardOf(() => store.deleteSession()),
+    [rowId(2)],
+  );
+  stop();
+  assert.deepEqual(
+    heardOf(() => new SessionStore(db, rowId(1)).changeSession({ title: 'Renamed' })),
+    [],
+  );
   db.close();
 });
 
@@ -178,7 +220,6 @@ const routes: Array<[method: string, path: string, body?: object]> = [
   ['POST', `${conversation}/messages`, { operationId, text: 'Hello' }],
   ['POST', `${conversation}/cancel`, { operationId, runId: operationId }],
   ['POST', `${conversation}/rewind`, { operationId, before: '1' }],
-  ['GET', `${conversation}/events`],
   ['GET', `${conversation}/history`],
   ['POST', `/v1/sessions/${id}/questions/${operationId}`, { decline: true }],
   ['POST', `/v1/sessions/${id}/secret-requests/${operationId}`, { decline: true }],

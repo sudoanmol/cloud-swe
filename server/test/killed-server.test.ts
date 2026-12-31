@@ -7,8 +7,8 @@ import test from 'node:test';
 import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 
 import { StateDb } from '../src/db/state.ts';
-import { readSnapshot } from './support/event-stream.ts';
-import { callApi, model, runEnded, waitFor } from './support/rig.ts';
+import { conversationTopic, readSnapshot } from './support/live-client.ts';
+import { callApi, headers, model, runEnded, waitFor } from './support/rig.ts';
 import { sandboxFile, sandboxLedger } from './support/sandbox-reader.ts';
 import { settings, signIn } from './support/server.ts';
 
@@ -84,7 +84,7 @@ for (const { killAt, title, repo, runs, output } of [
       assert.equal(settled.run.kind, 'completed');
       assert.equal(await sandboxFile(workspace.id, 'runs.txt'), runs);
       if (repo) assert.equal(await readFile(join(dataDir, 'clones.txt'), 'utf8'), 'x');
-      const snapshot = await readSnapshot(await callApi(running.base, `${path}/conversations/1/events`));
+      const snapshot = await readSnapshot(running.base, headers, conversationTopic(id, '1'));
       const entries = JSON.stringify(snapshot.history.entries);
       assert.match(entries, output);
       // Said of a call that was given up on. The read runs again instead.

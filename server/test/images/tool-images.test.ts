@@ -329,7 +329,7 @@ test('the images `read` returns become attachments: the model gets their bytes o
     await read(`/v1/sessions/${session.id}`);
     await read('/v1/sessions');
     payloads.push(JSON.stringify(stream.received.map(({ event }) => event)));
-    await stream.close();
+    stream.close();
   });
 
   const stored = await storedText(rig.dataDir);

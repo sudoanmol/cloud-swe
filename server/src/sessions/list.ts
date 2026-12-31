@@ -1,5 +1,6 @@
-import { SessionSummary } from '@cloud-swe/protocol';
+import { Cursor, SessionId, SessionSummary } from '@cloud-swe/protocol';
 import { repoName } from '@cloud-swe/protocol/git';
+import type { z } from 'zod';
 
 import type { StateDb } from '../db/state.ts';
 import { SessionStore, type StoredActivity, type StoredRepos, type StoredSession } from '../harness/session-store.ts';
@@ -29,8 +30,8 @@ const LISTS = {
   archived: { at: 'archived_at', where: 'archived_at IS NOT NULL' },
 } as const satisfies Record<SessionList, { at: string; where: string }>;
 
-export const cursorOf = (list: SessionList, position: Position | undefined): string | null =>
-  position ? btoa(`${list}:${position.at}:${position.id}`) : null;
+export const cursorOf = (list: SessionList, position: Position | undefined): z.output<typeof Cursor> | null =>
+  position ? Cursor.parse(btoa(`${list}:${position.at}:${position.id}`)) : null;
 
 const CURSOR = /^(activity|archived):(\d{4}-\d{2}-\d{2}T[0-9:.]+Z):([0-9a-f-]{36})$/;
 
@@ -54,6 +55,18 @@ export function pageOf<Row extends Position>(rows: readonly Row[], limit: number
   const page = rows.toSorted((a, b) => (isAfter(a, b) ? 1 : -1)).slice(0, limit);
 
   return { rows: page, next: rows.length > limit ? page.at(-1) : undefined };
+}
+
+/** What a client that holds a list is sent for the sessions that changed since. */
+export function listChanges(db: StateDb, ids: Iterable<string>) {
+  const changed: SessionSummary[] = [];
+  const removed: string[] = [];
+
+  for (const id of ids)
+    if (db.sql.query('SELECT 1 FROM sessions WHERE id = ?').get(id)) changed.push(...summary(db, id));
+    else removed.push(id);
+
+  return { changed, removed: SessionId.array().parse(removed) };
 }
 
 /** The session's row, or none when what is stored no longer reads, which must not take the whole list with it. */

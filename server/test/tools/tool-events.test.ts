@@ -3,8 +3,8 @@ import test from 'node:test';
 
 import type { Snapshot } from '@cloud-swe/protocol';
 
-import type { sessionEvents } from '../support/event-stream.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import type { ConversationStream } from '../support/live-client.ts';
 import type { Call } from '../support/rig.ts';
 
 const liveCall = ({ live }: Snapshot, id: string) => live.tools.find(({ toolCallId }) => toolCallId === id);
@@ -22,7 +22,7 @@ const saved = ({ history }: Pick<Snapshot, 'history'>, id: string) =>
 test('calls made side by side show their arguments and output as they run, end one by one, and are kept', async () => {
   // A 1 s stop limit, so the cancel below shows within its 3 s wait even if the kill path waits on the limit.
   await using rig = await lifecycleRig({ COMMAND_STOP_MS: '1000' });
-  const streams: Array<Awaited<ReturnType<typeof sessionEvents>>> = [];
+  const streams: ConversationStream[] = [];
 
   try {
     const session = await rig.create();
@@ -56,7 +56,7 @@ test('calls made side by side show their arguments and output as they run, end o
 
     assert.equal(liveCall(running, 'write'), undefined);
     assert.equal(liveCall(running, 'left')?.arguments?.command, 'printf left-start; sleep 2; printf left-end');
-    await initial.close();
+    initial.close();
 
     const reconnect = await connect();
     const replacement = await reconnect.next();
@@ -83,7 +83,7 @@ test('calls made side by side show their arguments and output as they run, end o
           entry.content.some((block) => block.kind === 'tool_call' && block.toolCallId === 'left'),
       ),
     );
-    await reconnect.close();
+    reconnect.close();
 
     const cancelStream = await connect();
     await cancelStream.next();
@@ -103,7 +103,7 @@ test('calls made side by side show their arguments and output as they run, end o
       return frame.session.run.kind === 'cancelled' && entry?.kind === 'tool' && entry.outcome.kind === 'interrupted';
     }, 3_000);
 
-    await cancelStream.close();
+    cancelStream.close();
     const before = await rig.history(session.id);
     await rig.restart();
     assert.deepEqual(await rig.history(session.id), before);
@@ -111,6 +111,6 @@ test('calls made side by side show their arguments and output as they run, end o
     assert.equal(snapshot.session.run.kind, 'cancelled');
     assert.equal(snapshot.live.toolsTruncated, false);
   } finally {
-    for (const stream of streams) await stream.close().catch(() => {});
+    for (const stream of streams) stream.close();
   }
 });

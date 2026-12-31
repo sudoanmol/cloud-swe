@@ -9,12 +9,13 @@ import {
   OperationReceipt,
   RewindReceipt,
   Session,
+  type Snapshot,
 } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
-import { readSnapshot, sessionEvents } from './event-stream.ts';
+import { conversationTopic, followConversation, liveSocket, readSnapshot } from './live-client.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { providerOf } from './providers.ts';
@@ -188,8 +189,11 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     sandbox,
     firstConversation,
     conversation,
-    events: (id: string, conversationId?: string) =>
-      sessionEvents(new URL(conversation(id, conversationId) + '/events', server.url('/')), headers),
+    /** Follows a conversation; the session's first unless another is named. A client that comes back passes what it held. */
+    events: (id: string, conversationId = firstConversation(id), held?: Snapshot) =>
+      followConversation(server.url('/'), headers, conversationTopic(id, conversationId, held), held),
+    /** A client's connection that follows nothing yet. */
+    live: () => liveSocket(server.url('/'), headers),
     /** Replaces the scripted model's answers until cleared. */
     setAnswer: (fn: Answer | undefined) => {
       answer = fn;
@@ -286,8 +290,8 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       return OperationReceipt.parse(await response.json());
     },
     settled: (id: string) => waitFor(() => session(id), runEnded),
-    snapshot: async (id: string, conversationId?: string) =>
-      readSnapshot(await api(conversation(id, conversationId) + '/events')),
+    snapshot: (id: string, conversationId = firstConversation(id)) =>
+      readSnapshot(server.url('/'), headers, conversationTopic(id, conversationId)),
     history: async (id: string, conversationId?: string) =>
       HistoryResponse.parse(await (await api(conversation(id, conversationId) + '/history?limit=100')).json()),
     /** Goes back in a conversation (the first unless another is named): `before` and every entry after it are cut. */

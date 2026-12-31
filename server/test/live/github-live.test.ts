@@ -7,7 +7,6 @@ import { z } from 'zod';
 
 import { appInstallations, mintInstallationToken } from '../../src/account/github.ts';
 import { branchSuffix } from '../../src/git/repos.ts';
-import { readSnapshot } from '../support/event-stream.ts';
 import { createSession, getSession, gitServer, send } from '../support/git-env.ts';
 import type { Answer } from '../support/lifecycle-rig.ts';
 import { toolResults } from '../support/provider-request.ts';
@@ -229,7 +228,7 @@ test(
       KEEPALIVE_INTERVAL_SECONDS: '20',
     });
 
-    const { api } = server;
+    const { api, snapshot } = server;
     let suffix: string | undefined;
 
     try {
@@ -243,8 +242,7 @@ test(
       const branch = `cloud-swe/live-model-${suffix}`;
       let seen = 0;
 
-      const entries = async () =>
-        (await readSnapshot(await api(`/v1/sessions/${session.id}/conversations/1/events`))).history.entries;
+      const entries = async () => (await snapshot(session.id)).history.entries;
 
       /** Waits for a run other than `before` to end, and returns the session and the tool calls that run made. */
       const outcome = async (before: string) => {
@@ -352,7 +350,7 @@ test(
         );
 
         await waitFor(
-          async () => (await readSnapshot(await api(`/v1/sessions/${session.id}/conversations/1/events`))).live.tools,
+          async () => (await snapshot(session.id)).live.tools,
           (tools) => tools.some((tool) => tool.name === 'bash' && tool.outcome.kind === 'running'),
           60_000,
         );

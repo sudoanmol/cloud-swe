@@ -1,6 +1,6 @@
-import type { createApp } from '../../src/app.ts';
+import type { api } from '../../src/app.ts';
 
-type App = Pick<ReturnType<typeof createApp>, 'routes' | 'fetch'>;
+type App = ReturnType<typeof api>;
 
 /** What a pattern's parameters are in this path, or undefined when it is another path. */
 function match(pattern: string, path: string): Record<string, string> | undefined {

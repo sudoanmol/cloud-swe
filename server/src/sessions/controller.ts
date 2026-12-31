@@ -49,7 +49,7 @@ import { releaseSession, type SessionCreation, sessionCreation } from '../sandbo
 import { answerQuestion, questions } from '../tools/questions.ts';
 import { admitCancellation, dismissWork, executeCancellation } from './cancellation.ts';
 import { setUpSession } from './create.ts';
-import { events } from './events.ts';
+import type { ConversationSource } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
 import { admitMessage, isShut, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
@@ -76,7 +76,7 @@ const CLOSE_WITHIN_MS = 10_000;
 export class SessionController {
   private readonly host: SessionHost;
   private readonly store: SessionHost['store'];
-  // Ends the open streams, and a wait for room.
+  // Ends what clients follow here, and a wait for room.
   private readonly closing = new AbortController();
 
   private readonly keepAlive: Job;
@@ -212,7 +212,7 @@ export class SessionController {
     });
   }
 
-  /** Something a client sees may have changed: the list row is brought up to date, and every stream looks again. */
+  /** Something a client sees may have changed: the list row is brought up to date, and whoever follows it looks again. */
   publish() {
     try {
       if (this.store.session()) saveActivity(this.host);
@@ -354,19 +354,17 @@ export class SessionController {
       conversationState(host, sessionProjection(host, workspace), conversation, window.read());
   }
 
-  /** The conversation's event stream, resumed after the entry `after` names when it can be. */
-  events(conversationId: string, after?: string): Promise<Result<Response>> {
-    return this.useConversation(conversationId, (conversation) => {
-      const source = {
+  /** What a client that follows the conversation is told from. */
+  follow(conversationId: string): Promise<Result<ConversationSource>> {
+    return this.useConversation(conversationId, (conversation) =>
+      success({
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
         waitsForRoom: () => this.host.workspaces.waitOf(this.store.place()?.workspaceId ?? '') !== undefined,
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
-      };
-
-      return success(events(source, after, this.host.env.SSE_HEARTBEAT_MS));
-    });
+      }),
+    );
   }
 
   rewind(conversationId: string, request: RewindRequest) {

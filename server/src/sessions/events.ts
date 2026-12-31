@@ -1,33 +1,33 @@
 import { EntryId, HISTORY_PAGE_LIMIT, type SessionEvent } from '@cloud-swe/protocol';
-import { Cause, Effect, Queue, Stream } from 'effect';
+import { Effect, type Latch, Queue } from 'effect';
 
 import { callKey, type Entry, isResult } from '../harness/entries.ts';
-import { logFault } from '../lib/errors.ts';
 import { rowId } from '../lib/ids.ts';
 import type { WorkspaceState } from '../sandboxes/provider.ts';
 import type { ConversationState } from './transcript.ts';
 
-// Streaming text stays live at roughly this rate; bursts of changes inside one window share a frame.
-const FRAME_WINDOW = '100 millis';
+// The first change after a quiet time is sent at once, and those that follow within this time share a frame. Streaming text
+// is live at this rate.
+const FRAME_GAP = '100 millis';
 
-// The states of a sandbox that change without a heartbeat to say so.
+// The states of a sandbox that a client is to see change at once.
 const CHANGING: ReadonlySet<WorkspaceState> = new Set(['starting', 'waiting', 'stopped', 'unreachable']);
 
-/** Where a stream reads from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
-export type EventSource = {
+/** Where a client that follows a conversation is told from. `read` asks nothing outside the session; `workspace` may ask the sandbox's provider. */
+export type ConversationSource = {
   read: (workspace: WorkspaceState) => ConversationState;
   workspace: () => Promise<WorkspaceState>;
   /** Whether something waits until the sandbox can start. */
   waitsForRoom: () => boolean;
   /** Calls the listener on every change, until the function it returns is called. */
   subscribe: (listener: () => void) => () => void;
-  /** Aborted when the session's work stops, which ends its streams. */
+  /** Aborted when the session's work stops, after which there is nothing to follow. */
   closed: AbortSignal;
 };
 
-/** What one connection has sent its client: all the state it keeps between frames. */
+/** What a client that follows a conversation has been sent: all that is kept between frames. */
 export type Sent = {
-  /** The newest committed entry the client holds, which the last SSE `id:` named. */
+  /** The newest committed entry the client holds. */
   newest: number | undefined;
   /** The oldest entry of the client's committed tail. A changed entry older than it is only in history pages. */
   floor: number;
@@ -36,8 +36,6 @@ export type Sent = {
   live: string;
   /** The remote outcomes the client's entries were projected with, by call. */
   remote: ReadonlyMap<string, string>;
-  /** A resumed connection's first frame, which starts with the session. */
-  resuming: boolean;
 };
 
 /**
@@ -65,12 +63,8 @@ function changedCalls(before: ReadonlyMap<string, string>, after: ReadonlyMap<st
   return new Set([...before.keys(), ...after.keys()].filter((call) => before.get(call) !== after.get(call)));
 }
 
-/** One SSE event. `newest` sets `id:`; null sets it empty, which tells an EventSource it holds no entry. */
-const encode = (event: SessionEvent, newest?: number | null) =>
-  `event: ${event.kind}\n${newest === undefined ? '' : `id: ${newest ?? ''}\n`}data: ${JSON.stringify(event)}\n\n`;
-
-/** A snapshot for a connection that holds nothing usable: the start without a cursor, and every reset. */
-function snapshot(state: ConversationState) {
+/** A snapshot for a client that holds nothing usable: the start without a cursor, and every reset. */
+function snapshot(state: ConversationState): { sent: Sent; events: SessionEvent[] } {
   const newest = state.entries.at(-1)?.id;
 
   const sent: Sent = {
@@ -79,29 +73,26 @@ function snapshot(state: ConversationState) {
     session: JSON.stringify(state.session),
     live: JSON.stringify(state.live),
     remote: state.remote,
-    resuming: false,
   };
 
-  return { sent, frame: encode({ kind: 'snapshot', snapshot: state.snapshot() }, newest ?? null) };
+  return { sent, events: [{ kind: 'snapshot', snapshot: state.snapshot() }] };
 }
 
-/** A resumed connection: the client holds everything up to `after`, and nothing this connection sent. */
+/** A client that comes back: it holds everything up to `after`, and nothing else is known of it. */
 export const resumed = (state: ConversationState, after: number): Sent => ({
   newest: after,
   floor: floorOf(state.entries, after),
   session: '',
   live: '',
   remote: new Map(),
-  resuming: true,
 });
 
 /**
- * The events that bring a client from `sent` to `state`, or a snapshot when they can't. They come as `entries`, `live`,
- * `session`, so a run never shows as ended before its last entry, except that a resume starts with `session`, as the
- * contract says. A heartbeat always sends the session. A committed tool entry follows its remote command's outcome, so one
- * whose outcome changed since `sent` is sent again with its ID; no other committed entry is sent twice.
+ * The events that bring a client from `sent` to `state`, or a snapshot when they can't. A committed tool entry follows its
+ * remote command's outcome, so one whose outcome changed since `sent` is sent again with its ID; no other committed entry
+ * is sent twice.
  */
-export function step(sent: Sent | undefined, state: ConversationState, heartbeat: boolean) {
+export function step(sent: Sent | undefined, state: ConversationState): { sent: Sent; events: SessionEvent[] } {
   const fresh = sent && missing(state.entries, sent.newest);
 
   if (!sent || !fresh) return snapshot(state);
@@ -114,95 +105,80 @@ export function step(sent: Sent | undefined, state: ConversationState, heartbeat
   );
 
   if (changed.length + fresh.length > HISTORY_PAGE_LIMIT) return snapshot(state);
-  const events: string[] = [];
+  const events: SessionEvent[] = [];
   const session = JSON.stringify(state.session);
   const live = JSON.stringify(state.live);
   const newest = fresh.at(-1)?.id ?? held;
 
-  const sessionEvent =
-    heartbeat || session !== sent.session ? [encode({ kind: 'session', session: state.session })] : [];
-
   if (changed.length + fresh.length > 0) {
     const after = held === undefined ? null : EntryId.parse(String(held));
 
-    events.push(encode({ kind: 'entries', after, entries: state.project([...changed, ...fresh]) }, newest));
+    events.push({ kind: 'entries', after, entries: state.project([...changed, ...fresh]) });
   }
 
-  if (live !== sent.live) events.push(encode({ kind: 'live', live: state.live }));
+  if (live !== sent.live) events.push({ kind: 'live', live: state.live });
+  if (session !== sent.session) events.push({ kind: 'session', session: state.session });
 
-  const frame = sent.resuming ? [...sessionEvent, ...events] : [...events, ...sessionEvent];
-
-  return { sent: { newest, floor, session, live, remote: state.remote, resuming: false }, frame: frame.join('') };
+  return { sent: { newest, floor, session, live, remote: state.remote }, events };
 }
 
-/** The stream starts with a snapshot, or resumes after the entry `after` names, then sends what each frame changed. */
-export function events(source: EventSource, after: string | undefined, heartbeatMs: number): Response {
-  const encoder = new TextEncoder();
-
-  // A sliding buffer of one keeps the newest signal.
-  const changes = Stream.callback<'change'>(
-    (queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const end = () => void Queue.endUnsafe(queue);
-          if (source.closed.aborted) end();
-          source.closed.addEventListener('abort', end);
-          const unsubscribe = source.subscribe(() => void Queue.offerUnsafe(queue, 'change'));
-
-          return () => {
-            unsubscribe();
-            source.closed.removeEventListener('abort', end);
-          };
-        }),
-        (release) => Effect.sync(release),
-      ),
-    { bufferSize: 1, strategy: 'sliding' },
-  );
-
-  // A heartbeat is a `session` event, and the only time the stream looks up the state of a sandbox it knows is there.
-  // The first tick is immediate, so the first frame is one.
-  const beats = Stream.tick(`${heartbeatMs} millis`).pipe(Stream.map(() => 'heartbeat' as const));
+/**
+ * Follows a conversation: each call returns what its client lacks by now. The first starts with a snapshot, or after the
+ * entry `after` names. The sandbox's state is asked for once in `checkMs`: what else changes is known here.
+ */
+export function conversationFrames(source: ConversationSource, after: string | undefined, checkMs: number) {
   let resume = after === undefined ? undefined : rowId(after);
   let sent: Sent | undefined;
   let workspace: WorkspaceState = 'unreachable';
+  let checkedAt = -Infinity;
 
-  // groupedWithin flushes after the first signal of a window, so it never starves under continuous streaming
-  // (unlike debounce), never drops the final signal, and never delays it past one window. Each frame reads the
-  // newest state and diffs it against what the connection sent, so a slow client gets the newest state, not a queue.
-  const stream = Stream.merge(changes, beats, { haltStrategy: 'left' }).pipe(
-    Stream.groupedWithin(Number.MAX_SAFE_INTEGER, FRAME_WINDOW),
-    Stream.mapEffect((signals) =>
-      Effect.promise(async () => {
-        const heartbeat = !sent || signals.includes('heartbeat');
+  return async (): Promise<SessionEvent[]> => {
+    // One that is starting, sleeps, waits for room or could not be made is looked up each time, so a client sees it ready
+    // at once. What the provider says of it is a cached answer.
+    if (Date.now() - checkedAt >= checkMs || CHANGING.has(workspace) || source.waitsForRoom()) {
+      workspace = await source.workspace();
+      checkedAt = Date.now();
+    }
 
-        // One that is starting, sleeps, waits for room or could not be made is looked up on every frame, so a client sees
-        // it ready without waiting for the heartbeat. What the provider says of it is a cached answer.
-        if (heartbeat || CHANGING.has(workspace) || source.waitsForRoom()) workspace = await source.workspace();
-        const state = source.read(workspace);
+    const state = source.read(workspace);
 
-        if (resume !== undefined) sent = resumed(state, resume);
-        resume = undefined;
-        const next = step(sent, state, heartbeat);
-        sent = next.sent;
+    if (resume !== undefined) sent = resumed(state, resume);
+    resume = undefined;
+    const next = step(sent, state);
+    sent = next.sent;
 
-        return encoder.encode(next.frame);
-      }),
-    ),
-    Stream.filter((frame) => frame.byteLength > 0),
-    Stream.tapCause((cause) =>
-      Effect.sync(() => {
-        if (!Cause.hasInterruptsOnly(cause)) logFault('Session event stream failed', Cause.squash(cause));
-      }),
-    ),
-    // Ended rather than failed: Bun prints a failed body's whole error. The client connects again either way.
-    Stream.catchCause(() => Stream.empty),
-  );
-
-  return new Response(Stream.toReadableStream(stream), {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-store',
-      'X-Accel-Buffering': 'no',
-    },
-  });
+    return next.events;
+  };
 }
+
+type Feed = {
+  /** Calls the listener on every change, until the function it returns is called. */
+  subscribe: (listener: () => void) => () => void;
+  /** Sends what the client lacks. It reads the newest state each time, so a slow client gets that and not a queue. */
+  send: () => Promise<void>;
+  /** Open while the connection takes more. */
+  ready: Latch.Latch;
+  /** Sends again after this long without a change. */
+  checkMs: number;
+};
+
+/** Sends once, then after every change, until it is interrupted. */
+export const runFeed = ({ subscribe, send, ready, checkMs }: Feed): Effect.Effect<never> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // It keeps one signal: a change while a frame is made, or between two, brings one more frame.
+      const changes = yield* Queue.sliding<'change'>(1);
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => subscribe(() => void Queue.offerUnsafe(changes, 'change'))),
+        (unsubscribe) => Effect.sync(unsubscribe),
+      );
+
+      for (;;) {
+        yield* ready.await;
+        yield* Effect.promise(send);
+        yield* Effect.sleep(FRAME_GAP);
+        yield* Effect.raceFirst(Queue.take(changes), Effect.sleep(checkMs));
+      }
+    }),
+  );

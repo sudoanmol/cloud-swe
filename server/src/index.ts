@@ -26,7 +26,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   logEvent('Server stopping', { version });
-  // Takes no new connection, then closes the sessions, which ends their event streams, then whatever is still open.
+  // Takes no new connection, then closes the live sockets and the sessions, then whatever is still open.
   void server.stop();
   await services.close();
   await stopTelemetry();

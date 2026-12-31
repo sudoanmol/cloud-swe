@@ -296,7 +296,7 @@ export const UpdateSessionRequest = z
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
 
-// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,rewind,events,history}.
+// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,rewind,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
 export const PageQuery = z.strictObject({
@@ -398,18 +398,13 @@ export const Snapshot = z.strictObject({
   live: LiveState,
 });
 
-// GET .../events?after=<entry ID>: resume after that committed entry. `Last-Event-ID` wins when both are sent.
-export const EventsQuery = z.strictObject({ after: EntryId.optional() });
-
-/**
- * GET /v1/sessions/:sessionId/conversations/:conversationId/events streams these as server-sent events: `event:` is
- * the kind and `data:` the JSON. What each means to a client, and how one resumes, is in README.md.
- */
+/** What happened to a conversation that a client follows (live.ts). `apply.ts` says how a client takes one in. */
 export const SessionEvent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('snapshot'), snapshot: Snapshot }),
   z.strictObject({ kind: z.literal('session'), session: Session }),
   z.strictObject({
     kind: z.literal('entries'),
+    // The newest entry the client holds, or null for none. When it holds another, it missed something.
     after: EntryId.nullable(),
     entries: z.array(Entry).min(1).max(HISTORY_PAGE_LIMIT),
   }),

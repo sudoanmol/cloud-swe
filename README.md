@@ -11,7 +11,7 @@ flowchart TD
     Sandbox["A sandbox per chat<br/>at Boat (cloud VM)"]
     GitHub["GitHub"]
 
-    Client -- "HTTPS and live stream, over Tailscale only" --> Server
+    Client -- "HTTPS and a live socket, over Tailscale only" --> Server
     Server --> Disk
     Server -- "model calls" --> Models
     Server -- "files and commands" --> Sandbox

@@ -129,7 +129,7 @@ export const questionTool = ({ store, transcript }: Pick<ToolHost, 'store' | 'tr
     },
   });
 
-// Previews can be 8000 characters per option and every SSE frame carries the questions, so only open ones keep them.
+// Previews can be 8000 characters per option and every session event carries the questions, so only open ones keep them.
 const withoutPreviews = (question: Question): Question => ({
   ...question,
   questions: question.questions.map((item) => ({

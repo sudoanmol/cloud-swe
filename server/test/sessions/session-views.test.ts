@@ -5,8 +5,8 @@ import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { call, model, printed, waitFor } from '../support/rig.ts';
 
-test('a stream that fails ends, logs the kind of error without its text, and a new one goes on', async () => {
-  await using rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '200' });
+test('a topic that fails ends, logs the kind of error without its text, and following it again goes on', async () => {
+  await using rig = await lifecycleRig({ LIVE_CHECK_MS: '200' });
 
   const { id } = await rig.create();
   const { sql } = rig.services().db;
@@ -17,18 +17,18 @@ test('a stream that fails ends, logs the kind of error without its text, and a n
     sql.exec('ALTER TABLE follow_ups RENAME TO misplaced');
     await assert.rejects(
       stream.until(() => false),
-      /SSE closed/,
+      /"ended","id":1,"code":"internal_error"/,
     );
-  }, /Session event stream failed/);
+  }, /Live topic failed/);
 
-  assert.match(output, /"event":"Session event stream failed","error":"SQLiteError"/);
+  assert.match(output, /"event":"Live topic failed","error":"SQLiteError"/);
   assert.doesNotMatch(output, /follow_ups/);
 
   sql.exec('ALTER TABLE misplaced RENAME TO follow_ups');
   const again = await rig.events(id);
   await rig.accepted(await rig.send(id, 'Hello'));
   await again.until(({ session }) => session.run.kind === 'completed');
-  await again.close();
+  again.close();
 });
 
 test('a snapshot shows at most 100 tool calls in progress, and says when there are more', async () => {
