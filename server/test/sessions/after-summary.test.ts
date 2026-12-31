@@ -5,7 +5,7 @@ import { ModelProvider } from '@cloud-swe/protocol';
 
 import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { breaksAt, FAKE_KEYS, LABS } from '../support/prompt-cache.ts';
+import { breaksAt, FAKE_KEYS, PAYERS, TOKENS } from '../support/prompt-cache.ts';
 import { isSubagents } from '../support/provider-request.ts';
 import { answering, type Asked, type Said } from '../support/providers.ts';
 import { call, type Call, waitFor } from '../support/rig.ts';
@@ -19,16 +19,19 @@ const instructions = (body: string) => [...body.matchAll(INSTRUCTIONS)].map(([, 
 for (const provider of ModelProvider.options)
   test(`after a summary the agent at ${provider} has the person's words, what still runs and AGENTS.md as it is now`, async () => {
     await using rig = await lifecycleRig(FAKE_KEYS);
+    await rig.services().credentials.signIn(TOKENS);
     const asked: Asked[] = [];
     const subagents: string[] = [];
     const gate = Promise.withResolvers<void>();
     let script: Call[] = [];
     let tokens: number | undefined;
     let summaries = 0;
+    const sessions = new Set<string | null>();
 
     const world = answering(async (request): Promise<Said> => {
       if (request.body.includes('structured context checkpoint summary')) {
         summaries++;
+        sessions.add(request.session);
 
         return { text: '## Goal\nDark mode.\n\n## Next Steps\n1. Test it.' };
       }
@@ -41,6 +44,7 @@ for (const provider of ModelProvider.options)
       }
 
       asked.push(request);
+      sessions.add(request.session);
       const calls = script;
       script = [];
 
@@ -49,7 +53,7 @@ for (const provider of ModelProvider.options)
 
     rig.setAnswer(world.answer);
     const { id } = await rig.create();
-    await rig.update(id, { title: 'Named', model: LABS[provider].model });
+    await rig.update(id, { title: 'Named', model: PAYERS[provider].model });
     const store = rig.store(id);
     store.saveRepos(baseRepo('https://github.com/octo/app', 'app'));
 
@@ -103,6 +107,8 @@ for (const provider of ModelProvider.options)
     assert.equal(later.length, 3);
     later.reduce((before, request) => (assert.equal(breaksAt(before, request), undefined), request), after);
     assert.deepEqual(world.refused, []);
+    // The answers and the summary are of one conversation to OpenCode, or its cache would miss them.
+    assert.deepEqual([...sessions], [provider.startsWith('opencode') ? id : null]);
 
     gate.resolve();
   });

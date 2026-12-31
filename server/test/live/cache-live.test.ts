@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ModelProvider } from '@cloud-swe/protocol';
-import type { Usage } from '@earendil-works/pi-ai';
+import type { Api, Model, Usage } from '@earendil-works/pi-ai';
 
 import { PROVIDERS } from '../../src/account/models.ts';
 import { RESERVE_TOKENS } from '../../src/harness/context.ts';
@@ -13,19 +13,18 @@ import { isResult } from '../../src/harness/entries.ts';
 import { readAgain } from '../../src/harness/runner.ts';
 import { transcriptOf } from '../support/fakes.ts';
 import { type Answer, lifecycleRig } from '../support/lifecycle-rig.ts';
-import { FAKE_KEYS, LABS } from '../support/prompt-cache.ts';
+import { CHEAPEST, keyOf, LIVE } from '../support/live.ts';
+import { FAKE_KEYS, takesEffort, TOKENS } from '../support/prompt-cache.ts';
 import { providers, type Said } from '../support/providers.ts';
 import { call, runEnded, waitFor } from '../support/rig.ts';
 import { realFetch } from '../support/server.ts';
 
-const { ANTHROPIC_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, OPENCODE_API_KEY } = process.env;
+function modelOf(provider: ModelProvider): Model<Api> {
+  const model: Model<Api> | undefined = PROVIDERS[provider].getModels().find(({ id }) => id === CHEAPEST[provider]);
+  assert.ok(model);
 
-// The cheapest model of each provider that a session can run on.
-const MODELS: Record<ModelProvider, string> = {
-  anthropic: 'claude-haiku-5-5',
-  google: 'gemini-helium',
-  openai: 'gpt-6.2-sol',
-};
+  return model;
+}
 
 /** A request to the model, and what its provider counted. */
 type Sent = { step: string; isSummary: boolean; usage: Usage };
@@ -41,12 +40,12 @@ const LONG_WORDS = 'responsibilities characteristics recommendations administrat
 
 /** One chat, with its requests added to `sent` as they are answered. */
 async function chatAt(provider: ModelProvider, keys: Record<string, string>, answer: Answer, sent: Sent[]) {
-  const model = PROVIDERS[provider].getModels().find(({ id }) => id === MODELS[provider]);
-  assert.ok(model);
+  const model = modelOf(provider);
   const { contextWindow } = model;
   const choice = { provider, id: model.id };
 
   await using rig = await lifecycleRig(keys);
+  await rig.services().credentials.signIn(TOKENS);
   rig.setAnswer((body, request) => {
     // The window is made small only until the summary is asked for. pi-ai gives an answer the room that it thinks is left,
     // and takes these long words for five times what Gemini does: it left one token.
@@ -103,59 +102,31 @@ async function chatAt(provider: ModelProvider, keys: Record<string, string>, ans
 }
 
 /**
- * The requests whose provider read the one before again, though it should have had it in its cache. A summary at Claude or
- * GPT is also one when the first answer was none: it is asked for again over a text, and only the second is kept.
+ * The requests whose provider read the one before again, though it should have had it in its cache. A summary is also one
+ * when the first answer was none: it is asked for again over a text, and only the second is kept.
  */
 const lost = (provider: ModelProvider, sent: readonly Sent[]) =>
-  sent.filter(({ step, isSummary, usage }, at) => {
+  sent.filter(({ step, usage }, at) => {
     const before = sent[at - 1];
 
     // The chat begins with the summary from here on.
     if (!before || before.isSummary) return false;
-    // Gemini takes no other effort in the middle of a chat, and a summary has one of its own.
-    if (provider === 'google' && (isSummary || (step === EFFORT && before.step !== EFFORT))) return false;
+    if (!takesEffort({ provider, id: CHEAPEST[provider] }) && step === EFFORT && before.step !== EFFORT) return false;
 
-    return promptTokens(before.usage) - usage.cacheRead > readAgain(provider);
+    return promptTokens(before.usage) - usage.cacheRead > readAgain(modelOf(provider).api);
   });
 
-const passOn =
-  (more: Record<string, string> = {}, url?: string): Answer =>
-  (body, request) =>
-    realFetch(url ?? request.url, {
-      method: request.method,
-      headers: { ...Object.fromEntries(request.headers), ...more },
-      body,
-      signal: request.signal,
-    });
+const passOn: Answer = (body, request) =>
+  realFetch(request.url, { method: request.method, headers: request.headers, body, signal: request.signal });
 
-const keyOf = (provider: ModelProvider, key = '') => ({ [LABS[provider].setting]: key });
-
-// `bun run test` passes a key to the tests only when its flag is on.
-const LIVE = [
-  { name: 'Anthropic', provider: 'anthropic', key: ANTHROPIC_API_KEY, keys: keyOf('anthropic', ANTHROPIC_API_KEY) },
-  { name: 'Google', provider: 'google', key: GEMINI_API_KEY, keys: keyOf('google', GEMINI_API_KEY) },
-  { name: 'OpenAI', provider: 'openai', key: OPENAI_API_KEY, keys: keyOf('openai', OPENAI_API_KEY) },
-  {
-    // The server knows nothing of OpenCode: its requests to OpenAI are sent there instead.
-    name: 'OpenAI through OpenCode',
-    provider: 'openai',
-    key: OPENCODE_API_KEY,
-    keys: FAKE_KEYS,
-    answer: passOn(
-      { authorization: `Bearer ${OPENCODE_API_KEY}`, 'x-opencode-session': crypto.randomUUID() },
-      'https://opencode.ai/inference/openai/v1/responses',
-    ),
-  },
-] as const;
-
-for (const { name, provider, key, keys, ...more } of LIVE)
-  test(`${name} reads each request of a chat back from its cache`, { skip: !key, timeout: 600_000 }, async () => {
+for (const { provider, key } of LIVE)
+  test(`${provider} reads each request of a chat back from its cache`, { skip: !key, timeout: 600_000 }, async () => {
     const sent: Sent[] = [];
 
     try {
-      await chatAt(provider, keys, 'answer' in more ? more.answer : passOn(), sent);
+      await chatAt(provider, keyOf(provider, key), passOn, sent);
     } finally {
-      console.log(`${name}, ${MODELS[provider]}, tokens`);
+      console.log(`${provider}, ${CHEAPEST[provider]}, tokens`);
       console.table(
         sent.map(({ step, isSummary, usage }) => ({
           request: isSummary ? 'the summary itself' : step,
@@ -169,8 +140,9 @@ for (const { name, provider, key, keys, ...more } of LIVE)
     }
 
     assert.ok(
-      // No request is held against a summary, which is short at Gemini: it is asked for over a text.
-      sent.slice(1).every(({ isSummary, usage }) => isSummary || promptTokens(usage) > readAgain(provider)),
+      sent
+        .slice(1)
+        .every(({ isSummary, usage }) => isSummary || promptTokens(usage) > readAgain(modelOf(provider).api)),
       'the chat is too short to tell',
     );
     assert.deepEqual(

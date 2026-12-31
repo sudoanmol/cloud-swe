@@ -2,6 +2,7 @@ import { Database, SQLiteError } from 'bun:sqlite';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ChatGptSignIns } from './account/chatgpt.ts';
 import { Credentials } from './account/credentials.ts';
 import { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
@@ -13,7 +14,7 @@ import { Job } from './lib/job.ts';
 import { Mcp } from './mcp/index.ts';
 import { headersFrom } from './sandboxes/boat.ts';
 import { Workspaces } from './sandboxes/lifecycle.ts';
-import { chatOf } from './sandboxes/store.ts';
+import { chatOf, installationId } from './sandboxes/store.ts';
 import { sweepSandboxes } from './sandboxes/sweep.ts';
 import { sandboxUse } from './sessions/keep-alive.ts';
 import { Sessions } from './sessions/registry.ts';
@@ -60,6 +61,7 @@ export class Services {
   readonly env: Env;
   readonly db: StateDb;
   readonly credentials: Credentials;
+  readonly chatGpt: ChatGptSignIns;
   readonly mcp: Mcp;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
@@ -80,6 +82,7 @@ export class Services {
     }
 
     this.credentials = new Credentials(this.db, env);
+    this.chatGpt = new ChatGptSignIns(this.credentials, installationId(this.db));
 
     this.mcp = new Mcp(this.db, env);
 
@@ -136,7 +139,9 @@ export class Services {
 
     // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is
     // finished by the next, and a sandbox still being made by the next start.
-    await Promise.all([this.sessions.close(), this.mcp.close(), waitAtMost(10_000, provider)]);
+    await Promise.all([this.sessions.close(), this.mcp.close(), this.chatGpt.close(), waitAtMost(10_000, provider)]);
+    // pi-ai gives a renewal 15 seconds, also when the request that asked for it was stopped.
+    await waitAtMost(15_000, () => this.credentials.settled());
     this.db.close();
     this.lock.close();
   }

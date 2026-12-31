@@ -11,19 +11,11 @@ import { writeTitle } from '../../src/sessions/title.ts';
 import { fakeSession, noImages, storedSession, transcriptOf } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { CHEAPEST, keyOf, LIVE } from '../support/live.ts';
+import { paying } from '../support/prompt-cache.ts';
 import { headers } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 import { DOCKER, realFetch, settings } from '../support/server.ts';
-
-// The cheapest model of each provider that a session can run on.
-const PROVIDERS = [
-  { provider: 'anthropic', id: 'claude-haiku-5-5', setting: 'ANTHROPIC_API_KEY', host: 'api.anthropic.com' },
-  { provider: 'google', id: 'gemini-helium', setting: 'GEMINI_API_KEY', host: 'generativelanguage.googleapis.com' },
-  { provider: 'openai', id: 'gpt-6.2-sol', setting: 'OPENAI_API_KEY', host: 'api.openai.com' },
-] as const;
-
-// `bun run test` passes a provider's key to the tests only when its flag is on.
-const keyOf = (setting: (typeof PROVIDERS)[number]['setting']) => process.env[setting] ?? '';
 
 const REQUEST = [
   'hey so the session list in the iOS app sometimes shows the same chat twice after I pull to refresh,',
@@ -32,20 +24,21 @@ const REQUEST = [
   'that reproduces it, and do not open a PR yet.',
 ].join(' ');
 
-for (const { provider, id, setting, host } of PROVIDERS) {
-  const key = keyOf(setting);
-
+for (const { provider, key, host } of LIVE) {
   test(
     `${provider}: a session runs a tool, sees an image and is billed`,
     { skip: !key, timeout: 300_000 },
     async () => {
-      await using rig = await lifecycleRig({ [setting]: key });
+      await using rig = await lifecycleRig(keyOf(provider, key));
       rig.setIntercept((request, forward) => (request.host === host ? forward() : undefined));
       rig.setAnswer((body, request) =>
         realFetch(request.url, { method: request.method, headers: request.headers, body, signal: request.signal }),
       );
 
-      const created = await rig.api('/v1/sessions', { operationId: crypto.randomUUID(), model: { provider, id } });
+      const created = await rig.api('/v1/sessions', {
+        operationId: crypto.randomUUID(),
+        model: { provider, id: CHEAPEST[provider] },
+      });
       assert.equal(created.status, 201, await created.clone().text());
       const { session } = CreateSessionResponse.parse(await created.json());
       await rig.services().workspaces.idle();
@@ -103,7 +96,7 @@ for (const { provider, id, setting, host } of PROVIDERS) {
       attachments: [],
     });
 
-    const models = sessionModels({ modelKey: (asked) => (asked === provider ? key : undefined) }, noImages);
+    const models = sessionModels(paying([provider], key), noImages);
 
     await writeTitle({
       env: readEnv({ ...settings, ...DOCKER, DATA_DIR: 'unused' }),

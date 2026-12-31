@@ -8,7 +8,7 @@ import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { MODEL_IDS, ModelChoice, ModelProvider } from '@cloud-swe/protocol';
+import { MODEL_IDS, ModelChoice } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { SETTINGS } from '../server/src/env.ts';
@@ -56,6 +56,7 @@ const { values: flags, positionals } = parseArgs({
 
 const [command, ...names] = positionals;
 const PASS = new Date().toISOString().replace(/[:.]/g, '-');
+const LABS = ['anthropic', 'google', 'openai'] as const;
 const KEY = { anthropic: 'ANTHROPIC_API_KEY', google: 'GEMINI_API_KEY', openai: 'OPENAI_API_KEY' } as const;
 // The servers' data folders.
 const SCRATCH = join(STATE, 'scratch');
@@ -229,7 +230,7 @@ function runSettings() {
   const checked = RunFlags.safeParse(flags);
 
   if (!checked.success) throw new Error(z.prettifyError(checked.error));
-  const provider = ModelProvider.options.find((one) => MODEL_IDS[one].some((id) => id === flags.model));
+  const provider = LABS.find((one) => MODEL_IDS[one].some((id) => id === flags.model));
   const model = ModelChoice.safeParse({ provider, id: flags.model, effort: flags.effort });
 
   if (!provider || !model.success) throw new Error(`No model ${flags.model} with effort ${flags.effort ?? 'default'}`);

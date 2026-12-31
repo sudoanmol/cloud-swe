@@ -19,6 +19,8 @@ test('a client picks any listed model of its own provider, at an effort from low
     { provider: 'anthropic', id: 'claude-sonnet-5' },
     { provider: 'openai', id: 'claude-sonnet-5-6' },
     { provider: 'anthropic', id: 'gpt-6.2-sol' },
+    { provider: 'chatgpt', id: 'claude-sonnet-5-6' },
+    { provider: 'opencode-go', id: 'claude-opus-5-6' },
     { provider: 'mistral', id: 'claude-sonnet-5-6' },
     { provider: 'anthropic', id: 'claude-opus-5-6', effort: 'off' },
     { provider: 'google', id: 'gemini-helium', effort: 'minimal' },

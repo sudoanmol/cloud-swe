@@ -26,6 +26,10 @@ const samples: [string, RunFailureCode][] = [
   [`403 {"error":{"type":"permission_error","message":"${rawDetail}"}}`, 'auth'],
   ['400 Your credit balance is too low to access the Anthropic API', 'billing'],
   ['quota exceeded', 'billing'],
+  // The plans' own limits, which come with the status of one that passes in a moment.
+  [`429 {"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"${rawDetail}"}}`, 'billing'],
+  [`429 {"error":{"type":"GoUsageLimitError","message":"${rawDetail}"}}`, 'billing'],
+  [`429 {"error":{"code":"rate_limit_exceeded","message":"${rawDetail}"}}`, 'rate_limited'],
   [
     "This request was blocked under Anthropic's Usage Policy. To learn more, see the refusals and fallback docs.",
     'refused',

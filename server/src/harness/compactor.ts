@@ -9,8 +9,11 @@ import { type Entry, isRepeatable, toolCalls } from './entries.ts';
 // How much of a tool's result, and of each argument of its call, the summarizer reads as text.
 const PART_CHARS = 2000;
 
-/** The most a summary may take when it is asked for over the chat itself. Nothing else is asked for with this limit. */
-export const SUMMARY_TOKENS = 10_000;
+/**
+ * The most a summary may take when it is asked for over the chat itself: with little thinking, and with as much as the
+ * chat's own effort has, which counts towards it. Nothing else is asked for with these limits.
+ */
+export const SUMMARY_TOKENS = { low: 10_000, own: 32_000 };
 
 const SYSTEM_PROMPT = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.
 

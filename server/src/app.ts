@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { routePath } from 'hono/route';
 
+import { chatGptRoutes } from './account/chatgpt.ts';
 import { credentialRoutes } from './account/credentials.ts';
 import { accountRoutes } from './account/github-account.ts';
 import { modelRoutes } from './account/models.ts';
@@ -45,7 +46,8 @@ export function createApp(services: Services): Hono {
   attachmentRoutes(app, services);
   app.use('*', jsonLimit);
   accountRoutes(app, services);
-  credentialRoutes(app, services.credentials);
+  chatGptRoutes(app, services.chatGpt, services.credentials);
+  credentialRoutes(app, services.credentials, services.chatGpt);
   modelRoutes(app, services);
   environmentRoutes(app, services);
   mcpRoutes(app, services);

@@ -1,43 +1,103 @@
 import assert from 'node:assert/strict';
 
-import type { ModelProvider } from '@cloud-swe/protocol';
+import { ModelProvider } from '@cloud-swe/protocol';
+import type { OAuthCredential } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import type { Credentials } from '../../src/account/credentials.ts';
 import type { RunModel } from '../../src/harness/store.ts';
 import type { Asked } from './providers.ts';
 
-type Lab = { model: RunModel; other: string; keepsMs: number; setting: string; key: string };
+/** Whose models they are, whoever is paid for them: what a request looks like, and how its cache works. */
+export type Lab = 'anthropic' | 'google' | 'openai';
+
+export function labOf(model: string): Lab {
+  if (model.startsWith('claude-')) return 'anthropic';
+
+  return model.startsWith('gemini-') ? 'google' : 'openai';
+}
+
+type Payer = { model: RunModel; other: string; keepsMs: number; setting?: keyof typeof FAKE_KEYS };
 
 /**
- * For each lab, the model its tests run at, another one of its own, how long it keeps a prompt at least, and a key as the
- * server's settings have it.
+ * For each provider, the model its tests run at, another one of its own, how long it keeps a prompt at least, and the
+ * setting that holds its key, if it takes one.
  */
-export const LABS = {
+export const PAYERS: Record<ModelProvider, Payer> = {
   anthropic: {
     model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
     other: 'claude-haiku-5-5',
     keepsMs: 5 * 60_000,
     setting: 'ANTHROPIC_API_KEY',
-    key: 'fake-key',
   },
   google: {
     model: { provider: 'google', id: 'gemini-4-neon', effort: 'high' },
     other: 'gemini-helium',
     keepsMs: 5 * 60_000,
     setting: 'GEMINI_API_KEY',
-    key: 'fake-key',
   },
   openai: {
     model: { provider: 'openai', id: 'gpt-6.3-astra', effort: 'high' },
     other: 'gpt-6.2-sol',
     keepsMs: 30 * 60_000,
     setting: 'OPENAI_API_KEY',
-    // One that isn't like this counts as a ChatGPT sign-in, which can't change the effort in the middle.
-    key: 'sk-fake-key',
   },
-} satisfies Record<ModelProvider, Lab>;
+  chatgpt: {
+    model: { provider: 'chatgpt', id: 'gpt-6.3-astra', effort: 'high' },
+    other: 'gpt-6.2-sol',
+    keepsMs: 30 * 60_000,
+  },
+  opencode: {
+    model: { provider: 'opencode', id: 'gpt-6.3-astra', effort: 'high' },
+    other: 'claude-haiku-5-5',
+    keepsMs: 30 * 60_000,
+    setting: 'OPENCODE_API_KEY',
+  },
+  'opencode-go': {
+    model: { provider: 'opencode-go', id: 'claude-haiku-5-5', effort: 'high' },
+    // No chat can be started at it: it only stands for another model.
+    other: 'gpt-6-luna',
+    keepsMs: 5 * 60_000,
+    setting: 'OPENCODE_API_KEY',
+  },
+};
 
-export const FAKE_KEYS = Object.fromEntries(Object.values(LABS).map(({ setting, key }) => [setting, key]));
+/** Whether a model takes another effort in the middle of a chat. */
+export const takesEffort = ({ provider, id }: Pick<RunModel, 'provider' | 'id'>) =>
+  labOf(id) === 'anthropic' || provider === 'openai';
+
+/** A key for each provider that takes one, as the server's settings have it. */
+export const FAKE_KEYS = {
+  ANTHROPIC_API_KEY: 'fake-key',
+  GEMINI_API_KEY: 'fake-key',
+  // One that isn't like this counts as a sign-in with ChatGPT.
+  OPENAI_API_KEY: 'sk-fake-key',
+  OPENCODE_API_KEY: 'fake-key',
+};
+
+/** A sign-in with ChatGPT that needs no renewal. */
+export const TOKENS: OAuthCredential = {
+  type: 'oauth',
+  access: 'chatgpt-access-token',
+  refresh: 'chatgpt-refresh-token',
+  expires: Date.now() + 10 * 86_400_000,
+  clientId: 'issued-client-id',
+  scopes: ['chatgpt.tokens.use.direct'],
+};
+
+/** An account that can pay these providers, with a made-up key or the one given. */
+export const paying = (
+  providers: readonly ModelProvider[] = ModelProvider.options,
+  key?: string,
+): Pick<Credentials, 'modelCredential' | 'renew'> => ({
+  modelCredential(provider) {
+    if (!providers.includes(provider)) return undefined;
+    if (provider === 'chatgpt') return TOKENS;
+
+    return { type: 'api_key', key: key ?? (provider === 'openai' ? 'sk-fake-key' : 'fake-key') };
+  },
+  renew: () => Promise.reject(new Error('Nothing has to be renewed')),
+});
 
 const Block = z.looseObject({ cache_control: z.unknown().optional() });
 
@@ -57,7 +117,7 @@ const OpenAi = z.looseObject({ input: z.array(z.unknown()) });
 /** A block without the mark of where the cache ends, which moves on with the chat and is no part of what is cached. */
 const unmarked = ({ cache_control: _mark, ...block }: z.infer<typeof Block>) => block;
 
-const PIECES: Record<ModelProvider, (body: unknown) => unknown[]> = {
+const PIECES: Record<Lab, (body: unknown) => unknown[]> = {
   anthropic(body) {
     const { tools, system, messages, max_tokens: _most, ...settings } = Anthropic.parse(body);
     // Anthropic keeps what comes before the last mark. Behind it is only the effort of the answer that is asked for.
@@ -99,11 +159,11 @@ type ModelRequest = Pick<Asked, 'provider' | 'model' | 'body'>;
  * tools, the prompt, each message.
  */
 export const cacheable = ({ provider, model, body }: ModelRequest): string[] =>
-  [model, ...PIECES[provider](JSON.parse(body))].map((piece) => JSON.stringify(piece));
+  [`${provider} ${model}`, ...PIECES[labOf(model)](JSON.parse(body))].map((piece) => JSON.stringify(piece));
 
 /** Where a request stops being the one before it, or undefined when it begins with all of it. */
 export function breaksAt(before: ModelRequest, after: ModelRequest): string | undefined {
-  if (after.provider === 'anthropic')
+  if (labOf(after.model) === 'anthropic')
     assert.match(
       JSON.stringify(Anthropic.parse(JSON.parse(after.body)).messages),
       /"cache_control"/,

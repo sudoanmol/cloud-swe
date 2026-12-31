@@ -50,6 +50,8 @@ const Env = z.object({
   ANTHROPIC_API_KEY: optional,
   GEMINI_API_KEY: optional,
   OPENAI_API_KEY: optional,
+  // For OpenCode Console and its plan Go.
+  OPENCODE_API_KEY: optional,
   DOCKER_SANDBOX_URL: optional,
   DOCKER_SANDBOX_TOKEN: optional,
   // Boat's key, the saved snapshot that its sandboxes start from (scripts/boat-snapshot.ts), and how long one stays awake

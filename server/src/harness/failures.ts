@@ -6,7 +6,8 @@ const FAILURE_MESSAGES = {
   overloaded: 'Model provider is overloaded',
   context_overflow: 'Model prompt is too long',
   auth: 'Model provider rejected the credentials',
-  billing: 'Model provider billing or quota limit reached',
+  billing:
+    'The account or plan that pays for this model has reached its limit. Wait until it resets or add credit, or choose another model.',
   refused:
     'The model provider declined this request under its usage policy. If later messages are declined too, start a new session.',
   unfinished: 'The model stopped before it was done: its answers were empty or cut off',
@@ -18,12 +19,13 @@ export function failureMessage(code: RunFailureCode): string {
   return FAILURE_MESSAGES[code];
 }
 
-// A run in progress can move to a model of a provider without a key. pi-ai then makes no request, and says this.
+// A run in progress can move to a model of a provider without a key, or whose sign-in ended. pi-ai then makes no request, and says this.
 const NO_KEY = 'Provider is not configured';
 
 const NO_KEY_FAILURE = {
   code: 'auth',
-  message: "There is no key for this model's provider. Add one in Settings, or choose another model.",
+  message:
+    'Nothing pays for this model: its provider has no key or sign-in. Add it in Settings, or choose another model.',
 } as const;
 
 /** Reads a saved safe message back. Anything else, such as an orphaned compaction's reason, stays unknown and unshown. */

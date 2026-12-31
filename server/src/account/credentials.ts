@@ -6,6 +6,8 @@ import {
   ModelCredentialStatus,
   SetModelCredentialRequest,
 } from '@cloud-swe/protocol/credentials';
+import type { Credential, CredentialStore, OAuthCredential } from '@earendil-works/pi-ai';
+import { ModelsError } from '@earendil-works/pi-ai/utils/models-error';
 import { Cache, Effect, Exit } from 'effect';
 import type { Hono } from 'hono';
 import { z } from 'zod';
@@ -13,7 +15,8 @@ import { z } from 'zod';
 import { decode, encode, type StateDb } from '../db/state.ts';
 import { sandboxDiskKey } from '../db/vault.ts';
 import type { Env } from '../env.ts';
-import { parse, parseBody } from '../lib/errors.ts';
+import { oneAtATime } from '../lib/concurrency.ts';
+import { logCallFailed, parse, parseBody, refusal } from '../lib/errors.ts';
 import {
   appInstallations,
   GITHUB_TOKEN_MARGIN_MS,
@@ -22,8 +25,19 @@ import {
   type TokenRequest,
 } from './github.ts';
 
+/** A sign-in with ChatGPT, in pi-ai's words. */
+const Tokens = z.object({
+  access: z.string().min(1),
+  refresh: z.string().min(1),
+  /** When the access token has to be renewed, in milliseconds. */
+  expires: z.number(),
+  clientId: z.string().min(1),
+  scopes: z.array(z.string()),
+});
+
 export const StoredModelCredential = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('api_key'), key: SetModelCredentialRequest.shape.key }),
+  z.strictObject({ kind: z.literal('tokens'), ...Tokens.shape }),
   z.strictObject({ kind: z.literal('disabled') }),
 ]);
 
@@ -38,12 +52,41 @@ const ask = <T>(lookup: () => Promise<T>) => Effect.tryPromise({ try: lookup, ca
 const IDENTITY = 'github-identity';
 const modelKeyName = (provider: ModelProvider) => `model:${provider}`;
 
-// The settings that hold each provider's key until a client sets or deletes one.
+// The settings that hold each provider's key until a client sets or deletes one. Only a client signs in with ChatGPT.
 const FALLBACK = {
   anthropic: 'ANTHROPIC_API_KEY',
   google: 'GEMINI_API_KEY',
   openai: 'OPENAI_API_KEY',
-} as const satisfies Record<ModelProvider, keyof Env>;
+  opencode: 'OPENCODE_API_KEY',
+  'opencode-go': 'OPENCODE_API_KEY',
+} as const satisfies Record<Exclude<ModelProvider, 'chatgpt'>, keyof Env>;
+
+/** The HTTP status in pi-ai's error about OpenAI's sign-in, whose text may never be shown or logged. */
+export function tokenStatus(error: unknown): number | undefined {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  const status = /token request failed \((\d{3})\)/.exec(cause instanceof Error ? cause.message : '')?.[1];
+
+  return status ? Number(status) : undefined;
+}
+
+// OpenAI's directory of its sign-in addresses, which names the one that takes a token back.
+const OPENAI_ADDRESSES = 'https://auth.openai.com/.well-known/openid-configuration';
+const REVOKE_MS = 10_000;
+
+/** Has OpenAI forget a sign-in. It counts here no more either way. */
+async function revoke({ refresh, clientId }: z.infer<typeof Tokens>): Promise<void> {
+  const signal = AbortSignal.timeout(REVOKE_MS);
+
+  try {
+    const addresses = await (await fetch(OPENAI_ADDRESSES, { signal })).json();
+    const { revocation_endpoint: address } = z.object({ revocation_endpoint: z.url() }).parse(addresses);
+    const body = new URLSearchParams({ token: refresh, token_type_hint: 'refresh_token', client_id: clientId });
+    const { ok, status } = await fetch(address, { method: 'POST', body, signal });
+    if (!ok) logCallFailed('chatgpt', { reason: 'sign_out', status });
+  } catch {
+    logCallFailed('chatgpt', { reason: 'sign_out', status: 0 });
+  }
+}
 
 // The server's other keys that no text it passes on may hold.
 const PLATFORM_KEYS = [
@@ -57,7 +100,7 @@ const PLATFORM_KEYS = [
 
 type CredentialEnv = Pick<
   Env,
-  | (typeof FALLBACK)[ModelProvider]
+  | (typeof FALLBACK)[keyof typeof FALLBACK]
   | (typeof PLATFORM_KEYS)[number]
   | 'GITHUB_APP_CLIENT_ID'
   | 'OTEL_EXPORTER_OTLP_HEADERS'
@@ -79,6 +122,7 @@ export class Credentials {
   private readonly db: StateDb;
   private readonly env: CredentialEnv;
   private readonly diskKey: string;
+  private readonly inTurn = oneAtATime();
 
   constructor(db: StateDb, env: CredentialEnv) {
     this.db = db;
@@ -101,28 +145,92 @@ export class Credentials {
     );
   }
 
-  private model(provider: ModelProvider): { source: 'client' | 'server' | 'disabled' | 'none'; key?: string } {
+  private model(provider: ModelProvider): {
+    source: 'client' | 'server' | 'disabled' | 'none';
+    credential?: Credential;
+  } {
     const name = modelKeyName(provider);
     const sealed = this.db.value(name);
 
     if (sealed) {
       const saved = decode(StoredModelCredential, this.db.vault.open(name, sealed));
 
-      return saved.kind === 'api_key' ? { source: 'client', key: saved.key } : { source: 'disabled' };
+      if (saved.kind === 'disabled') return { source: 'disabled' };
+
+      return {
+        source: 'client',
+        credential:
+          saved.kind === 'api_key' ? { type: 'api_key', key: saved.key } : { ...Tokens.parse(saved), type: 'oauth' },
+      };
     }
 
-    const key = this.env[FALLBACK[provider]]?.trim();
+    const key = provider === 'chatgpt' ? undefined : this.env[FALLBACK[provider]]?.trim();
 
-    return key ? { source: 'server', key } : { source: 'none' };
+    return key ? { source: 'server', credential: { type: 'api_key', key } } : { source: 'none' };
   }
 
-  modelKey(provider: ModelProvider): string | undefined {
-    return this.model(provider).key;
+  /** What pays for a provider's models: its key, or the tokens of a sign-in, which may have to be renewed first. */
+  modelCredential(provider: ModelProvider): Credential | undefined {
+    return this.model(provider).credential;
+  }
+
+  /** Saves a sign-in with ChatGPT. */
+  signIn(tokens: OAuthCredential): Promise<void> {
+    return this.inTurn('chatgpt', async () => this.saveModel('chatgpt', { kind: 'tokens', ...Tokens.parse(tokens) }));
+  }
+
+  /** Forgets the sign-in with ChatGPT, here first and then at OpenAI. */
+  async signOut(): Promise<void> {
+    const tokens = await this.inTurn('chatgpt', async () => {
+      const { data } = Tokens.safeParse(this.modelCredential('chatgpt'));
+      this.saveModel('chatgpt', { kind: 'disabled' });
+
+      return data;
+    });
+
+    if (tokens) await revoke(tokens);
+  }
+
+  /**
+   * Renews the tokens of the sign-in with ChatGPT, for every chat at once: OpenAI takes each refresh token a single time.
+   * One that it no longer takes ends the sign-in, and the person has to do it again.
+   */
+  renew(change: Parameters<CredentialStore['modify']>[1]): Promise<Credential | undefined> {
+    return this.inTurn('chatgpt', async () => {
+      const before = this.modelCredential('chatgpt');
+
+      try {
+        const after = await change(before);
+        if (!after) return before;
+        this.saveModel('chatgpt', { kind: 'tokens', ...Tokens.parse(after) });
+
+        return after;
+      } catch (error) {
+        // A request that was stopped before it asked OpenAI.
+        if (!(error instanceof ModelsError)) throw error;
+        const status = tokenStatus(error);
+        logCallFailed('chatgpt', { reason: 'renewal', status });
+        if (status !== 400 && status !== 401) throw error;
+        this.saveModel('chatgpt', { kind: 'disabled' });
+
+        return undefined;
+      }
+    });
+  }
+
+  /** Once a renewal that goes on has saved its tokens: OpenAI no longer takes the ones before. */
+  settled(): Promise<void> {
+    return this.inTurn('chatgpt', async () => {});
   }
 
   /** Every key of the server and its providers, for taking them out of text (lib/redact.ts). */
   secrets(): string[] {
-    const models = ModelProvider.options.map((provider) => this.modelKey(provider));
+    const models = ModelProvider.options.flatMap((provider) => {
+      const credential = this.modelCredential(provider);
+
+      return credential?.type === 'oauth' ? [credential.access, credential.refresh] : [credential?.key];
+    });
+
     const tracing = headerValues(this.env.OTEL_EXPORTER_OTLP_HEADERS);
 
     return [...models, ...tracing, ...PLATFORM_KEYS.map((name) => this.env[name]), this.diskKey].filter(
@@ -193,12 +301,16 @@ export class Credentials {
   }
 }
 
-export function credentialRoutes(app: Hono, credentials: Credentials) {
+export function credentialRoutes(app: Hono, credentials: Credentials, chatGpt: { signOut: () => Promise<void> }) {
   app.on(['GET', 'PUT', 'DELETE'], '/v1/credentials/models/:provider', async (c) => {
     const { provider } = parse(ModelCredentialParams, c.req.param(), 'unsupported_provider');
     c.header('Cache-Control', 'no-store');
 
-    if (c.req.method === 'PUT')
+    if (provider === 'chatgpt') {
+      // It is signed in to (chatgpt.ts).
+      if (c.req.method === 'PUT') throw refusal('unsupported_provider');
+      if (c.req.method === 'DELETE') await chatGpt.signOut();
+    } else if (c.req.method === 'PUT')
       credentials.saveModel(provider, { kind: 'api_key', ...(await parseBody(c, SetModelCredentialRequest)) });
     // Remembered, so the key from the server's own settings doesn't come back in its place.
     else if (c.req.method === 'DELETE') credentials.saveModel(provider, { kind: 'disabled' });

@@ -8,7 +8,9 @@ import { closeTask, send, thread } from '../../src/harness/threads.ts';
 import { sessionCreation } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
+import { FAKE_KEYS, PAYERS } from '../support/prompt-cache.ts';
 import { isSubagents, toolResults } from '../support/provider-request.ts';
+import { answering } from '../support/providers.ts';
 import { call, model, messageFrom, runEnded, userMessage, waitFor } from '../support/rig.ts';
 import type { Settings } from '../support/server.ts';
 
@@ -318,6 +320,39 @@ test("a subagent has its parent's model and effort, unless the call names others
     /no key for google.* These can: claude-haiku-5-5, claude-sonnet-5-6, claude-opus-5-6, claude-fable-5-2\n/,
   );
   assert.match(answers[3] ?? '', /gpt-6\.2-sol/);
+});
+
+test('whoever pays for a chat also pays for its subagents, where they offer the model', async () => {
+  const world = answering(({ body }) => {
+    if (isSubagents(body)) return { text: 'Hello' };
+
+    return { text: 'Asked', calls: tasks.splice(0) };
+  });
+
+  const tasks = [
+    call('delegate_task', { title: 'Same', task: 'Say hello', isolation: 'shared' }),
+    call('delegate_task', { title: 'Offered', task: 'Say hello', isolation: 'shared', model: 'claude-haiku-5-5' }),
+  ];
+
+  await using rig = await lifecycleRig(FAKE_KEYS);
+  rig.setAnswer(world.answer);
+  const { id } = await rig.create();
+  await rig.update(id, { model: PAYERS.opencode.model });
+  await rig.accepted(await rig.submit(id, { text: 'Ask two subagents' }));
+  const { sessions } = await waitFor(
+    () => rig.list(),
+    (listed) => listed.sessions.length === 3,
+  );
+  const made = await Promise.all(sessions.filter((one) => one.id !== id).map((one) => rig.session(one.id)));
+  assert.deepEqual(
+    new Map(made.map((one) => [one.title, `${one.model.provider} ${one.model.id}`])),
+    new Map([
+      ['Same', 'opencode gpt-6.3-astra'],
+      ['Offered', 'opencode claude-haiku-5-5'],
+    ]),
+  );
+  await rig.settled(id);
+  assert.deepEqual(world.refused, []);
 });
 
 test('a subagent starts from the branch its chat was started on', async () => {
