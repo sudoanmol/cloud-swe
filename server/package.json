@@ -2,7 +2,7 @@
   "name": "server",
   "type": "module",
   "scripts": {
-    "dev": "bun --watch --env-file=../.env src/index.ts",
+    "dev": "PORT=8788 bun --watch --env-file=../.env src/index.ts",
     "typecheck": "bun check",
     "test": "bun test --parallel --timeout 120000 ./test",
     "random": "bun test --timeout 2000000000 ./test/random/random.ts"

@@ -130,6 +130,17 @@ test('an error without a place on the page is a message that can be put away', a
   await expect(message).toHaveCount(0);
 });
 
+test('what the browser only notes about its layout is not an error', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed.' }));
+    window.dispatchEvent(new ErrorEvent('error', { error: new Error('A real one') }));
+  });
+  await expect(page.getByText('A real one').first()).toBeVisible();
+  await expect(page.getByLabel('Dismiss')).toHaveCount(1);
+});
+
 test('a change made on one device reaches the others by itself', async ({ browser }) => {
   const devices = await Promise.all(
     [1, 2].map(async () => {

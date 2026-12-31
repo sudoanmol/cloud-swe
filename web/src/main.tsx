@@ -34,7 +34,10 @@ const wake = () => {
 
 document.addEventListener('visibilitychange', wake);
 window.addEventListener('online', wake);
-window.addEventListener('error', ({ error }) => showError(error));
+window.addEventListener('error', ({ error }) => {
+  // Without one it is only the browser's note that a layout took a second pass, which a toast can cause itself.
+  if (error) showError(error);
+});
 window.addEventListener('unhandledrejection', ({ reason }) => showError(reason));
 
 const router = createRouter({

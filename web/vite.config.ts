@@ -1,30 +1,14 @@
-import type { ClientRequest } from 'node:http';
-
 import babel from '@rolldown/plugin-babel';
 import stylex from '@stylexjs/unplugin';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
-import { defineConfig, type ProxyOptions } from 'vite';
+import { defineConfig } from 'vite';
 
 import { finishBuild } from './scripts/finish-build.ts';
 
-const PORT = 5173;
-const PAGE = `http://localhost:${PORT}`;
-const SERVER = 'http://localhost:8787';
-
-/** The local server takes changes only from its own address, so requests of this page get that one. */
-const toServer: ProxyOptions = {
-  target: SERVER,
-  ws: true,
-  configure(proxy) {
-    const readdress = (request: ClientRequest) => {
-      if (request.getHeader('Origin') === PAGE) request.setHeader('Origin', SERVER);
-    };
-
-    proxy.on('proxyReq', readdress);
-    proxy.on('proxyReqWs', readdress);
-  },
-};
+/** The address of the settings (`APP_URL`), so that GitHub's sign-in comes back to this page. The server is behind it. */
+const PORT = 8787;
+const SERVER = 'http://localhost:8788';
 
 export default defineConfig({
   plugins: [
@@ -36,7 +20,7 @@ export default defineConfig({
     babel({ presets: [reactCompilerPreset({ panicThreshold: 'all_errors' })] }),
     finishBuild(),
   ],
-  server: { port: PORT, strictPort: true, proxy: { '/v1': toServer } },
+  server: { port: PORT, strictPort: true, proxy: { '/v1': { target: SERVER, ws: true } } },
   build: {
     manifest: true,
     // The page's policy takes no `data:` font, which is what a small one would become.

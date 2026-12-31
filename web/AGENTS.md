@@ -19,7 +19,7 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 
 ## Commands
 
-From the root: `bun run dev` starts the server and this, at `http://localhost:5173`. GitHub sends you back to the server's own port after you sign in: both share the cookie, so go back to 5173. `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
+From the root: `bun run dev` starts the server and this, at `http://localhost:8787`, which is `APP_URL` too, so signing in comes back here. The server itself is behind it, on 8788. `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
 
 ## Fast is the feature (2026-12-30)
 
