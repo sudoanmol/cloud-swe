@@ -1,8 +1,8 @@
-import { ModelChoice, ModelProvider, OperationId, SessionId, SessionTitle, ThinkingEffort } from '@cloud-swe/protocol';
+import { ModelChoice, OperationId, SessionId, SessionTitle, ThinkingEffort } from '@cloud-swe/protocol';
 import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import { fitsModel, nearestEffort } from '../account/models.ts';
+import { effortsFor, fitsModel, MODELS_BY_PRICE, nearestEffort } from '../account/models.ts';
 import { runAbortable } from '../lib/concurrency.ts';
 import { renderMessage } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -59,17 +59,22 @@ function modelFor(
   asked: { model?: string; effort?: ThinkingEffort },
 ): RunModel {
   const own = host.transcript.requireConversation(host.store.requireSession().conversationId).model;
-  const choice = ModelProvider.options
-    .map((provider) => ModelChoice.safeParse({ provider, id: asked.model ?? own.id }).data)
-    .find((found) => found !== undefined);
+  const hasKey = ({ provider }: Pick<ModelChoice, 'provider'>) => host.credentials.modelStatus(provider).configured;
+  const listed = MODELS_BY_PRICE.find(({ id }) => id === (asked.model ?? own.id));
 
-  if (!choice) throw new Error(`There is no model ${asked.model}`);
+  if (!listed) throw new Error(`There is no model ${asked.model ?? own.id}`);
+  const choice = ModelChoice.parse({ provider: listed.provider, id: listed.id });
 
-  if (!host.credentials.modelStatus(choice.provider).configured)
-    throw new Error(`The user has no key for ${choice.provider}, so ${choice.id} can't run`);
+  if (!hasKey(choice)) {
+    const others = MODELS_BY_PRICE.filter(hasKey).map(({ id }) => id);
+
+    throw new Error(
+      `The user has no key for ${choice.provider}, so ${choice.id} can't run. These can: ${others.join(', ')}`,
+    );
+  }
 
   if (asked.effort && !fitsModel({ ...choice, effort: asked.effort }))
-    throw new Error(`${choice.id} doesn't take the effort ${asked.effort}`);
+    throw new Error(`${choice.id} takes no effort ${asked.effort}, only ${effortsFor(choice).join(', ')}`);
 
   return { ...choice, effort: asked.effort ?? nearestEffort(choice, own.effort) };
 }
@@ -128,8 +133,13 @@ Its report comes to you as a message, also after you ended your turn, so don't w
         .enum(['shared', 'sandbox', 'worktree'])
         .describe('`shared` for one that changes nothing, and as a rule `sandbox` for one that changes files'),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
-      model: z.string().optional().describe('Model ID, when the user asked for another than yours'),
-      effort: ThinkingEffort.optional(),
+      model: z
+        .enum(MODELS_BY_PRICE.map(({ id }) => id))
+        .optional()
+        .describe(
+          "Default yours. Listed from cheap to dear: take a cheaper one for simple work or another company's for a second opinion, and a dearer one only when the user asked for it",
+        ),
+      effort: ThinkingEffort.optional().describe('How hard it thinks. Default yours'),
     }),
     replay: 'safe',
     async execute({ title, task, isolation, wait, ...asked }, asking) {

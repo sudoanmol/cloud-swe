@@ -60,8 +60,8 @@
   Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
   for the report. While a chat is archived nothing is delivered to it, which is a delivery that comes late. A subagent's
   commits wait in line for P's sandbox, which is no step either. What the person wrote to a subagent outlives a stop by
-  its parent and starts a run of its own, which owes no report. Logging that a prompt cache was lost changes no step.
-  Polling for a report with Effect in orchestrator.ts changes no step.
+  its parent and starts a run of its own, which owes no report. Neither logging that a prompt cache was lost, nor the
+  model that a subagent runs at, nor polling for a report with Effect in orchestrator.ts changes a step.
 *)
 EXTENDS Naturals, Sequences, FiniteSets
 

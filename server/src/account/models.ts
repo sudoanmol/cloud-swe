@@ -87,9 +87,18 @@ function requireModel(provider: ModelProvider, id: string): Model<Api> {
 const effortsOf = (model: Model<Api>): ThinkingEffort[] =>
   ThinkingEffort.options.filter((effort) => getSupportedThinkingLevels(model).includes(effort));
 
+export const effortsFor = ({ provider, id }: ModelChoice) => effortsOf(requireModel(provider, id));
+
 /** Whether the chosen model takes the chosen effort; a choice that names none always fits. */
-export const fitsModel = ({ provider, id, effort }: ModelChoice): boolean =>
-  effort === undefined || effortsOf(requireModel(provider, id)).includes(effort);
+export const fitsModel = (choice: ModelChoice): boolean =>
+  choice.effort === undefined || effortsFor(choice).includes(choice.effort);
+
+/** Every model a session may use, the cheapest first. */
+export const MODELS_BY_PRICE = ModelProvider.options
+  .flatMap((provider) =>
+    MODEL_IDS[provider].map((id) => ({ provider, id, price: requireModel(provider, id).cost.output })),
+  )
+  .toSorted((one, other) => one.price - other.price);
 
 /** The effort a session keeps when it moves to a model: the same one, or the nearest the model takes. */
 export const nearestEffort = ({ provider, id }: ModelChoice, effort: ThinkingEffort): ThinkingEffort =>

@@ -278,6 +278,48 @@ test('a call that runs again finds its subagent, also when the model of its chat
   assert.equal((await rig.list()).sessions.length, 2);
 });
 
+test("a subagent has its parent's model and effort, unless the call names others that can run", async () => {
+  await using rig = await lifecycleRig();
+  let answers: string[] = [];
+
+  const delegate = (title: string, more: object = {}) =>
+    call('delegate_task', { title, task: 'Say hello', isolation: 'shared', ...more });
+
+  const calls = [
+    delegate('Same'),
+    delegate('Cheaper', { model: 'claude-haiku-5-5', effort: 'low' }),
+    delegate('No key', { model: 'gemini-4-neon' }),
+    delegate('No model', { model: 'gpt-2' }),
+  ];
+
+  rig.setAnswer((body) => {
+    if (isSubagents(body)) return modelAnswer(model.id);
+    if (toolResults(body).length > 0) answers = toolResults(body).map(({ output }) => output);
+
+    return modelAnswer(model.id, calls.splice(0));
+  });
+
+  const { id } = await rig.create();
+  await rig.update(id, { model: { ...model, effort: 'medium' } });
+  await rig.accepted(await rig.submit(id, { text: 'Ask some subagents' }));
+  await waitFor(() => answers.length > 0, Boolean);
+
+  const { sessions } = await rig.list();
+  const made = await Promise.all(sessions.filter((one) => one.id !== id).map((one) => rig.session(one.id)));
+  assert.deepEqual(
+    new Map(made.map((one) => [one.title, one.model])),
+    new Map([
+      ['Same', { ...model, effort: 'medium' }],
+      ['Cheaper', { provider: 'anthropic', id: 'claude-haiku-5-5', effort: 'low' }],
+    ]),
+  );
+  assert.match(
+    answers[2] ?? '',
+    /no key for google.* These can: claude-haiku-5-5, claude-sonnet-5-6, claude-opus-5-6, claude-fable-5-2\n/,
+  );
+  assert.match(answers[3] ?? '', /gpt-6\.2-sol/);
+});
+
 test('a subagent starts from the branch its chat was started on', async () => {
   await using rig = await delegating({ repo: { url: 'https://github.com/octo/hello', branch: 'next' } });
   assert.deepEqual(sessionCreation(rig.services().db, rig.child)?.request.repo, {
