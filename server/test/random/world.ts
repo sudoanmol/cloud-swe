@@ -445,7 +445,7 @@ export class World {
       // Its connection is cut as the server closes, whatever it was about to hear.
       if (this.#server !== server || (this.#isClosing && response.status === 500)) return;
       const { code } = (answer as { error?: { code: string } }).error ?? {};
-      // The app sends these again as they are (ios/CloudSWE/Networking/Retry.swift).
+      // A client sends these again as they are (protocol/README.md).
       const isUnconfirmed = code === 'cancel_unconfirmed' || code === 'sandbox_creation_unconfirmed';
       if (isUnconfirmed)
         this.time.after(2_000, () => this.#open.has(ask) && this.#server === server && this.#send(ask));

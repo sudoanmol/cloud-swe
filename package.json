@@ -3,8 +3,7 @@
   "private": true,
   "workspaces": [
     "server",
-    "protocol",
-    "ios/web"
+    "protocol"
   ],
   "type": "module",
   "scripts": {
@@ -12,7 +11,7 @@
     "test": "bun scripts/test.mjs",
     "random": "bun run --cwd server random",
     "test:inside": "bun test && bun run --cwd server test",
-    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck && bun check --project scripts",
+    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun check --project scripts",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
     "lint": "bun lint --type-aware && bun scripts/check-folders.mjs",

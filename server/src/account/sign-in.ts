@@ -1,13 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import { APP_REDIRECT_URI, AuthToken, ExchangeSignInCodeRequest, LoginQuery } from '@cloud-swe/protocol/credentials';
+import { AuthToken } from '@cloud-swe/protocol/credentials';
 import type { Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 
 import { decode } from '../db/state.ts';
 import type { Env } from '../env.ts';
-import { apiError, logEvent, parse, parseBody } from '../lib/errors.ts';
+import { apiError, logEvent } from '../lib/errors.ts';
 import { sameSecret } from '../lib/ids.ts';
 import type { Services } from '../services.ts';
 import { exchangeUserCode, GitHubError, githubProfile, gitIdentity } from './github.ts';
@@ -25,7 +25,7 @@ const SIGN_IN_SECONDS = 600;
 /**
  * The sign-in under way, sealed in a cookie of the browser that started it: GitHub's answer counts only in that
  * browser, and nothing is stored until it does. `__Host-` makes the browser keep it to this exact https host. A server
- * on http is on localhost (env.ts), where Safari and the app's sign-in sheet take neither the prefix nor `Secure`.
+ * on http is on localhost (env.ts), where Safari takes neither the prefix nor `Secure`.
  */
 const signInCookie = ({ APP_URL }: Env) =>
   APP_URL.startsWith('https:')
@@ -37,9 +37,8 @@ const SEALED_FOR = 'sign-in-cookie';
 
 const PendingSignIn = z.object({
   state: z.string(),
-  // The verifier for GitHub's own PKCE check, and the app's challenge when the app is signing in.
+  // For GitHub's PKCE check.
   verifier: z.string(),
-  appChallenge: z.string().optional(),
   expiresAt: z.number(),
 });
 
@@ -103,35 +102,9 @@ async function confirmedAccount({ env, credentials }: Services, code: string, ve
   return String(profile.id);
 }
 
-/** Stores a one-time code for the app and returns it. The session is made only when the app exchanges it. */
-function createCode({ db, env }: Services, githubId: string, codeChallenge: string): string {
-  const code = secret();
-  const now = Date.now();
-  db.sql.query('DELETE FROM sign_in_codes WHERE expires_at <= ?').run(now);
-  db.sql
-    .query('INSERT INTO sign_in_codes (code_hash, code_challenge, github_id, expires_at) VALUES (?, ?, ?, ?)')
-    .run(hash(code), codeChallenge, githubId, now + env.SIGN_IN_CODE_TTL_SECONDS * 1000);
-
-  return code;
-}
-
-/** Spends the code, whether or not the verifier is right, and returns the session token it was good for. */
-function exchangeCode(services: Services, code: string, verifier: string): string | undefined {
-  const row = services.db.sql
-    .query<{ code_challenge: string; github_id: string; expires_at: number }, [string]>(
-      'DELETE FROM sign_in_codes WHERE code_hash = ? RETURNING code_challenge, github_id, expires_at',
-    )
-    .get(hash(code));
-
-  if (!row || row.expires_at <= Date.now() || !sameSecret(hash(verifier), row.code_challenge)) return undefined;
-
-  return createSession(services, row.github_id);
-}
-
 /**
  * Open GET /v1/auth/login in a browser. GitHub then returns to the callback, which shows the token a client sends as
- * `Authorization: Bearer <token>`. The app adds a PKCE challenge to the login query (RFC 8252 and RFC 7636), gets a code
- * at APP_REDIRECT_URI instead, and trades it with its verifier at POST /v1/auth/exchange.
+ * `Authorization: Bearer <token>`.
  */
 export function authRoutes(app: Hono, services: Services) {
   const { env, db } = services;
@@ -143,15 +116,9 @@ export function authRoutes(app: Hono, services: Services) {
   });
 
   app.get(`${BASE_PATH}/login`, (c) => {
-    const query = parse(LoginQuery, c.req.query());
-    const appSignIn = 'redirect_uri' in query ? query : undefined;
-
-    if (appSignIn && appSignIn.redirect_uri !== APP_REDIRECT_URI) return apiError('invalid_redirect');
-
     const pending = {
       state: secret(),
       verifier: secret(),
-      appChallenge: appSignIn?.code_challenge,
       expiresAt: Date.now() + SIGN_IN_SECONDS * 1000,
     };
 
@@ -194,20 +161,7 @@ export function authRoutes(app: Hono, services: Services) {
 
     if (githubId === undefined) return apiError('unauthorized');
 
-    if (pending.appChallenge === undefined)
-      return c.json(AuthToken.parse({ token: createSession(services, githubId) }));
-    const code = createCode(services, githubId, pending.appChallenge);
-
-    return c.redirect(`${APP_REDIRECT_URI}?${new URLSearchParams({ code }).toString()}`);
-  });
-
-  // No bearer token yet: the code and verifier are the proof. Every failure is the same error, so none tells an
-  // attacker which part was wrong, and the code is spent on its first try either way.
-  app.post(`${BASE_PATH}/exchange`, async (c) => {
-    const { code, codeVerifier } = await parseBody(c, ExchangeSignInCodeRequest);
-    const token = exchangeCode(services, code, codeVerifier);
-
-    return token === undefined ? apiError('invalid_sign_in_code') : c.json(AuthToken.parse({ token }));
+    return c.json(AuthToken.parse({ token: createSession(services, githubId) }));
   });
 
   app.post(`${BASE_PATH}/sign-out`, (c) => {

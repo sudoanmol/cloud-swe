@@ -1,5 +1,3 @@
-// Older apps read these responses, so fields and variants are only added: "Tolerance and samples" in README.md.
-
 import { z } from 'zod';
 
 import { MessageAttachments } from './attachments.ts';
@@ -73,13 +71,10 @@ export const ApiErrorCode = z.enum([
   'attachment_dimensions_too_large',
   // Not one of ImageMediaType, or a model copy whose bytes aren't an image of its type.
   'attachment_type_unsupported',
-  // The app's sign-in code is unknown, used, expired, or its verifier doesn't match. One code, so none is told apart. Also
-  // when no sign-in with ChatGPT is under way.
+  // No sign-in with ChatGPT or an MCP server is under way, or not one that this answer belongs to.
   'invalid_sign_in_code',
   // OpenAI refused the sign-in with ChatGPT, or couldn't be asked, or the person declined.
   'chatgpt_sign_in_failed',
-  // The login route was given a redirect other than APP_REDIRECT_URI.
-  'invalid_redirect',
   // GET /v1/account before sign-in has stored the account's GitHub profile.
   'github_identity_missing',
   // GET /v1/repositories: GitHub failed or refused, so the list can't be read.

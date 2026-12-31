@@ -2,14 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
-import {
-  APP_REDIRECT_URI,
-  AuthToken,
-  ExchangeSignInCodeRequest,
-  LoginQuery,
-  ModelCredentialStatus,
-  SetModelCredentialRequest,
-} from '../src/credentials.ts';
+import { ModelCredentialStatus, SetModelCredentialRequest } from '../src/credentials.ts';
 import {
   ApiError,
   CancelRunRequest,
@@ -182,25 +175,6 @@ test('a user message says how it reached the agent, and one stored before that s
   assert.equal(Entry.safeParse({ ...message, sent: { operationId: sent.operationId } }).success, false);
   assert.equal(Entry.safeParse({ ...message, sent: { ...sent, mode: 'steer' } }).success, false, 'strict');
   assert.equal(Entry.safeParse({ ...message, sent: { ...sent, operationId: '' } }).success, false);
-});
-
-test('app sign-in takes an S256 challenge, and the exchange takes a one-time code with its verifier', () => {
-  const challenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
-  const query = { redirect_uri: APP_REDIRECT_URI, code_challenge: challenge, code_challenge_method: 'S256' };
-  assert.ok(LoginQuery.safeParse(query).success);
-  assert.ok(LoginQuery.safeParse({}).success, 'the browser flow for command-line use stays');
-  assert.equal(LoginQuery.safeParse({ ...query, code_challenge_method: 'plain' }).success, false);
-  assert.equal(LoginQuery.safeParse({ ...query, code_challenge: `${challenge}=` }).success, false);
-  assert.equal(LoginQuery.safeParse({ redirect_uri: APP_REDIRECT_URI }).success, false);
-
-  const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
-  assert.ok(ExchangeSignInCodeRequest.safeParse({ code: challenge, codeVerifier: verifier }).success);
-
-  for (const codeVerifier of [verifier.slice(1), 'x'.repeat(129), `${verifier}/`]) {
-    assert.equal(ExchangeSignInCodeRequest.safeParse({ code: challenge, codeVerifier }).success, false);
-  }
-
-  assert.equal(AuthToken.safeParse({ token: '' }).success, false);
 });
 
 test('pagination validates URL query strings and bounds', () => {

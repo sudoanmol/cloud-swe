@@ -11,7 +11,7 @@ export type Held = { snapshot: Snapshot | undefined; lastId: string | null };
 type Received = { event: SessionEvent; id: string | undefined; state: Snapshot };
 
 /**
- * The client's rules, which the Swift app follows too. Entries replace the entry with the same ID or are appended; `after`
+ * The client's rules, as protocol/README.md has them. Entries replace the entry with the same ID or are appended; `after`
  * must equal the last `id:` seen, or the client has missed entries.
  */
 function apply(state: Snapshot | undefined, event: SessionEvent, lastId: string | null): Snapshot {

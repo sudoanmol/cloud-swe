@@ -30,7 +30,7 @@ Every route except sign-in needs `Authorization: Bearer <token>`. JSON bodies ar
 - **A network secret's value** never comes back, nor its placeholder. Environment changes don't come over the stream: read `GET /v1/environments` again.
 - **An MCP server** is replaced whole by a `PUT`, key and sign-in included. Its key, path and arguments never come back. `POST /v1/mcp/servers/:name/test` connects to it, and may take 20 seconds. The answer `sign_in` holds a page to open in a browser, good for 10 minutes; test again afterwards.
 - **Signing in with ChatGPT** is up to the client. `POST /v1/credentials/models/chatgpt/sign-in` answers with a page to open and the `redirectUrl` that OpenAI sends the browser to afterwards, on the device that the browser runs on. The client answers that address itself, or has the person copy it from the browser, where nothing loads. It sends the whole address, with all that OpenAI added, to `POST …/sign-in/finish`, within 10 minutes. After any failure it starts again. `DELETE /v1/credentials/models/chatgpt` signs out, and a `PUT` is refused, because there is no key.
-- **Images** are two uploads under one ID: the copy the model sees, which a message needs, and optionally the original. The app makes both; the server never resizes. The newest 20 that no message names are kept.
+- **Images** are two uploads under one ID: the copy the model sees, which a message needs, and optionally the original. The client makes both; the server never resizes. The newest 20 that no message names are kept.
 - **`GET /v1/models`** lists the current models that the account has at each provider, as the provider says itself: the newest of each kind. It can take 5 seconds, and it changes with a key, so show the last answer and ask again when the person opens the picker. A model that is no longer listed still runs, so keep a choice of one.
 - **A model change** counts from the next model request, also during a run. Leaving `effort` out keeps it, or takes the nearest the new model has.
 - **A tool entry with outcome `uncertain`** may still change.
@@ -53,9 +53,3 @@ The same rules the server tests apply in `server/test/support/event-stream.ts`, 
 8. Reconnect with `Last-Event-ID: <lastId>`, or `?after=<lastId>` when opening fresh from a cached transcript. Expect `session`, then `entries` if any, then `live`; or a `snapshot`, when that entry is unknown to this conversation or more than 100 entries behind the newest.
 9. Older pages: page `history` from the snapshot's `nextCursor`. It stays right as entries are appended, because it points before the first held entry.
 10. After applying a `session` or `snapshot` event, compare `session.activeConversationId` with the stream's conversation. If they differ, the session was rewound: its `run` and `pending` now describe the new conversation. Close the stream and open the active conversation's, either without a cursor (a `snapshot` follows) or with `?after=<the newest held entry above the cut>` after dropping the held entries from the cut on, which continues without a snapshot.
-
-## Tolerance and samples
-
-An older app must read a newer server. Response fields and variants are only added: keep an unknown enum value as its raw string, and decode an unknown variant as unknown. Request enums are closed.
-
-`fixtures/` holds one JSON sample per response, event and variant, which the Swift tests decode. Those of routes the app doesn't use are in `fixtures/without-app/`, which they leave out. `test/fixtures.test.ts` fails when a sample is missing or differs, and `bun run --cwd protocol fixtures` rewrites them.

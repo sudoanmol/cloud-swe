@@ -2,7 +2,7 @@
 
 How to deploy the server to a machine of your own, back it up and bring it back. How it starts and stops: [`architecture.md`](../docs/architecture.md#starting-and-stopping).
 
-**You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. The phone joins the same network. Below, `my-server` stands for the machine's SSH name.
+**You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. Every device you use it from joins the same network. Below, `my-server` stands for the machine's SSH name.
 
 ## Deploy
 
@@ -20,7 +20,6 @@ The first run stops before starting anything, because the settings below don't e
 - **Address:** `https://<machine>.<tailnet>.ts.net:8787`, on the tailnet only. Funnel can't make this port public.
 - **Log:** `deploy/logs.sh my-server` shows the last hour, and more with its options.
 - **Stop, start:** `ssh my-server sudo systemctl stop cloud-swe`, then `start`
-- **The app:** put the address in `ios/.server-url`, which Git ignores, and run `ios/scripts/install-on-phone.sh`.
 
 ## Settings
 
@@ -105,7 +104,7 @@ A backup with a `sessions` folder beside its `state.db` has an older layout, whi
 
 With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key, environment and MCP server has to be entered again.
 
-## A lost phone
+## A lost device
 
 Remove it from the tailnet first, in Tailscale's admin console: without the tailnet its sign-in reaches nothing. Then sign every device out, as root on the server:
 

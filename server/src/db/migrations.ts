@@ -280,4 +280,7 @@ export const MIGRATIONS = [
     PRIMARY KEY (session_id, id)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  DROP TABLE sign_in_codes;
+  `,
 ];

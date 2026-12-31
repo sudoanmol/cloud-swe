@@ -3,7 +3,7 @@
     "correctness": "error"
   },
   "plugins": ["oxc", "typescript", "unicorn", "node", "import", "promise"],
-  "ignorePatterns": ["ios/CloudSWE/CodeViewer/CodeViewer.bundle/**", ".agents/**", ".claude/**"],
+  "ignorePatterns": [".agents/**", ".claude/**"],
   "jsPlugins": ["./scripts/lint-lists.mjs"],
   "rules": {
     "eslint/complexity": [

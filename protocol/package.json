@@ -18,8 +18,7 @@
     "./account": "./src/account.ts"
   },
   "scripts": {
-    "typecheck": "bun check",
-    "fixtures": "UPDATE_FIXTURES=1 bun test ./test/fixtures.test.ts"
+    "typecheck": "bun check"
   },
   "dependencies": {
     "zod": "4.6.7"

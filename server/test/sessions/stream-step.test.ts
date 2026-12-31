@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { Entry, HISTORY_PAGE_LIMIT, LiveState, Session, SessionEvent, Snapshot } from '@cloud-swe/protocol';
@@ -8,9 +7,32 @@ import { callKey, type Entry as StoredEntry } from '../../src/harness/entries.ts
 import { resumed, type Sent, step } from '../../src/sessions/events.ts';
 import type { ConversationState } from '../../src/sessions/transcript.ts';
 
-const session = Session.parse(
-  JSON.parse(readFileSync(new URL('../../../protocol/fixtures/Session.json', import.meta.url), 'utf8')),
-);
+const session = Session.parse({
+  id: '0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c',
+  title: 'Fix the login bug',
+  activeConversationId: '1',
+  model: { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'high' },
+  workspace: { id: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', state: 'running' },
+  environment: null,
+  run: { kind: 'idle' },
+  compacting: false,
+  pending: [],
+  repos: [],
+  questions: [],
+  secretRequests: [],
+  backgroundCommands: [],
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
+  archivedAt: null,
+  createdAt: '2026-11-16T09:30:00.000Z',
+  updatedAt: '2026-11-16T09:31:00.000Z',
+});
 
 const live = LiveState.parse({ message: null, tools: [], toolsTruncated: false });
 

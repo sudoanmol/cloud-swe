@@ -99,10 +99,6 @@ const API_ERRORS = {
   },
   invalid_sign_in_code: { status: 400, message: 'That sign-in expired or was already used. Sign in again.' },
   chatgpt_sign_in_failed: { status: 502, message: "ChatGPT didn't complete the sign-in. Start it again." },
-  invalid_redirect: {
-    status: 400,
-    message: "This sign-in can't return to your app. Update the app, then sign in again.",
-  },
   github_identity_missing: {
     status: 409,
     message: "The server doesn't have your GitHub profile yet. Sign out, then sign in again.",

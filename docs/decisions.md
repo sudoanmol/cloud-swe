@@ -10,8 +10,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Chats run on API keys or on a plan whose seller allows it, with a harness of our own** (2026-11-01, 2026-12-28). Anthropic's terms bar developers from storing or passing on subscription tokens, and code in a sandbox could read one. So no Claude credential goes near it, and the server alone holds what pays.
 - **No cap on a chat** (2026-10-30). No limit on tokens, turns or time, and no time limit of the server's ends a command. The server doesn't count sandboxes either (2026-12-25), because whoever runs them has a limit of its own on every start: our sandbox server its memory, and Boat the machines and starts of the plan. Agents among themselves stop after 100 steps without a person.
 - **A chat may have no repository, or several** (2026-10-29). The base repository is context, not the only checkout allowed.
-- **The iPhone app will be rewritten in Expo, and a web client comes too** (2026-12-24). Both share their types with the server, and agents can test the app on Android, which runs on Linux. So the protocol gets two TypeScript clients, and holds nothing that only Swift needs. It gets the care now: every new state, action and error has a schema, a sample and a line in its docs, also when no screen uses it.
-- **Until then the Swift app only gets what keeps it working** (2026-12-24). Polishing what is about to be rewritten is wasted, so the work goes into the server. It builds, reads the protocol and passes its tests, and a new state shows as the nearest one it has. What a change does is tested through the API.
+- **The one client is a web app that installs like an app** (2026-12-30). One code base serves the phone and the computer, needs no store and no build per device, and shares its types with the server. The iPhone app is gone, and so is the plan to rewrite it in Expo.
 - **No preview deployments** (2026-11-16). Pull requests run checks only, and `main` is the only long-lived branch (2026-11-28).
 
 ## Where it runs
@@ -65,7 +64,6 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Variables reach commands through a file, never through a command's text** (2026-11-03), which a provider may log and every program in the sandbox can read.
 - **Stored secrets are sealed with AES-256-GCM under `MASTER_KEY`** (2026-12-21). A copy of `state.db` holds no usable key. Losing the key means entering them again.
 - **Our own sign-in, about 200 lines** (2026-12-21). One provider and one allowed account leave little of a library in use.
-- **Known limit: the app's sign-in redirect is a private-use scheme** (2026-12-14). A malicious app on the owner's phone could claim it. An `https` redirect (Universal Links) would close it.
 
 ## Models
 
@@ -120,13 +118,8 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 
 ## The contract with the app
 
-- **The app tolerates a newer server** (2026-11-16): fields and variants are only added, an unknown one decodes as unknown, and every response is pinned by a JSON sample that the Swift tests decode. The Swift types are written by hand. Write a generator only if a mismatch reaches a phone twice.
 - **The live stream sends a snapshot once, then changes** (2026-11-16), and resumes from the last entry. The transcript is the log, so there is no other.
 - **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
-- **The app keeps its first screens' last answers on the phone** (2026-12-14), but never a variable's value, a key or a token. Signing out removes them.
-- **A finished turn folds in place** (2026-12-12), as T3 Code's feed does.
-- **The app says that the sandbox is starting in the chat's header only** (2026-12-23). The words arrive before the sandbox, so a line about it hung under them and looked out of place. Of four mocks this one was picked. A call that needs the sandbox reads "Waiting to run …" until it is ready. Rejected: saying it on the waiting call alone, as the turn's first step, or beside "Working for 3s".
-- **The code viewer's web page is made once and kept** (2026-12-14). A new one per file took 8 s the first time.
 
 ## The code
 

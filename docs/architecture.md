@@ -3,7 +3,7 @@
 What the parts are and the rules that hold them together. Why it is this way: [`decisions.md`](decisions.md). What clients rely on: [`protocol/README.md`](../protocol/README.md).
 
 ```text
-iPhone app, browser, scripts
+web app, scripts
       |  https, tailnet only (tailscale serve)
       v
 Bun process on 127.0.0.1:8787, run by systemd
