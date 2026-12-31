@@ -77,6 +77,9 @@ const GitHubInstallationToken = z.object({ token: z.string().min(1), expires_at:
  */
 export const GITHUB_TOKEN_MARGIN_MS = 15 * 60 * 1000;
 
+// The App's own page, which its installation page is under.
+const GitHubAppPage = z.object({ html_url: z.url() });
+
 type AppEnv = Pick<Env, 'GITHUB_APP_CLIENT_ID' | 'GITHUB_APP_PRIVATE_KEY'>;
 
 async function appJwt(env: AppEnv): Promise<string> {
@@ -89,6 +92,13 @@ async function appJwt(env: AppEnv): Promise<string> {
     .setIssuedAt(now - 60)
     .setExpirationTime(now + 540)
     .sign(await importPKCS8(env.GITHUB_APP_PRIVATE_KEY, 'RS256'));
+}
+
+/** Where a person installs the App on an account, or changes which repositories it reaches. */
+export async function installPage(env: AppEnv): Promise<string> {
+  const { html_url: page } = await ask(GitHubAppPage, await appJwt(env), '/app');
+
+  return `${page}/installations/new`;
 }
 
 /** What a token is asked for: an installation, and the only permissions the token gets, or all the App has there. */
@@ -159,6 +169,21 @@ export async function installationRepositories(token: string) {
   }
 
   return repositories;
+}
+
+const GitHubBranches = z.array(z.object({ name: z.string() }));
+
+/** The first `limit` branches of a repository (`owner/repo`), in GitHub's order. */
+export async function repositoryBranches(token: string, name: string, limit: number): Promise<string[]> {
+  const branches: string[] = [];
+
+  for (let page = 1; branches.length < limit; page++) {
+    const listed = await ask(GitHubBranches, token, `/repos/${name}/branches?per_page=100&page=${page}`);
+    branches.push(...listed.map((branch) => branch.name));
+    if (listed.length < 100) break;
+  }
+
+  return branches.slice(0, limit);
 }
 
 export const githubProfile = (userToken: string) => ask(GitHubUser, userToken, '/user');

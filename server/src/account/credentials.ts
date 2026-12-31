@@ -119,6 +119,7 @@ export class Credentials {
   // Both in memory only, so no GitHub token is written to disk; a restart just mints a new one. Callers that ask at the
   // same time share one lookup.
   private readonly installations: Effect.Effect<Awaited<ReturnType<typeof appInstallations>>, unknown>;
+  private readonly forgetInstallations: Effect.Effect<void>;
   private readonly tokens: Cache.Cache<TokenRequest, Awaited<ReturnType<typeof mintInstallationToken>>, unknown>;
   private readonly db: StateDb;
   private readonly env: CredentialEnv;
@@ -129,8 +130,8 @@ export class Credentials {
     this.db = db;
     this.env = env;
     this.diskKey = sandboxDiskKey(env.MASTER_KEY);
-    this.installations = Effect.runSync(
-      Effect.cachedWithTTL(
+    [this.installations, this.forgetInstallations] = Effect.runSync(
+      Effect.cachedInvalidateWithTTL(
         ask(() => appInstallations(env)),
         GITHUB_MEMORY_MS,
       ),
@@ -252,6 +253,15 @@ export class Credentials {
   saveModel(provider: ModelProvider, credential: z.infer<typeof StoredModelCredential>) {
     const name = modelKeyName(provider);
     this.db.setValue(name, this.db.vault.seal(name, encode(StoredModelCredential, credential)));
+  }
+
+  /** The accounts the App is installed on now, which every other lookup then knows too. */
+  installedOn(): Promise<string[]> {
+    return this.forgetInstallations.pipe(
+      Effect.andThen(this.installations),
+      Effect.map((byLogin) => [...byLogin.keys()]),
+      Effect.runPromise,
+    );
   }
 
   /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */

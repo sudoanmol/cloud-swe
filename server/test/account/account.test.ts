@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import test from 'node:test';
 
-import { Account, ListRepositoriesResponse } from '@cloud-swe/protocol/account';
+import { Account, GitHubApp, ListBranchesResponse, ListRepositoriesResponse } from '@cloud-swe/protocol/account';
 
 import { FakeGitHub } from '../support/github-fake.ts';
 import { callApi, printed, refusal } from '../support/rig.ts';
@@ -153,6 +153,54 @@ test('at most 1,000 repositories of an installation are listed, each once', asyn
       },
       moving,
     );
+  } finally {
+    await rm(fake.root, { recursive: true, force: true });
+  }
+});
+
+test('a repository lists its branches, without the names no chat can start from', async () => {
+  const fake = await FakeGitHub.create();
+
+  try {
+    await fake.repo('octo', 'app');
+    fake.branches = [...Array.from({ length: 100 }, (_, n) => `topic-${n}`), '-odd', 'main'];
+
+    await withGitHub(fake, async (base) => {
+      const branches = async (repo: string) =>
+        callApi(base, `/v1/repositories/branches?repo=${encodeURIComponent(repo)}`);
+      const listed = ListBranchesResponse.parse(await (await branches('https://github.com/octo/app')).json()).branches;
+      assert.equal(listed.length, 101);
+      assert.equal(listed.at(-1), 'main');
+      assert.equal(listed.includes('-odd'), false);
+
+      await printed(async () => {
+        const missing = await refusal(await branches('https://github.com/stranger/app'));
+        assert.deepEqual(missing, { status: 503, code: 'github_unavailable' });
+      });
+      assert.equal((await branches('https://gitlab.com/octo/app')).status, 400);
+    });
+  } finally {
+    await rm(fake.root, { recursive: true, force: true });
+  }
+});
+
+test('the App says where to install it, and an account it was just installed on is there at once', async () => {
+  const fake = await FakeGitHub.create();
+
+  try {
+    await fake.repo('octo', 'app');
+    fake.notInstalled.add('octo');
+
+    await withGitHub(fake, async (base) => {
+      const app = async () => GitHubApp.parse(await (await callApi(base, '/v1/github-app')).json());
+      const installUrl = 'https://github.com/apps/fake-app/installations/new';
+      assert.deepEqual(await app(), { installUrl, accounts: [] });
+
+      fake.notInstalled.delete('octo');
+      assert.deepEqual(await app(), { installUrl, accounts: ['octo'] });
+      const { repositories } = ListRepositoriesResponse.parse(await (await callApi(base, '/v1/repositories')).json());
+      assert.equal(repositories.length, 1);
+    });
   } finally {
     await rm(fake.root, { recursive: true, force: true });
   }

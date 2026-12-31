@@ -1,10 +1,18 @@
-import { Account, ListRepositoriesResponse, type Repository } from '@cloud-swe/protocol/account';
-import { canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git';
+import {
+  Account,
+  BRANCH_LIMIT,
+  GitHubApp,
+  ListBranchesQuery,
+  ListBranchesResponse,
+  ListRepositoriesResponse,
+  type Repository,
+} from '@cloud-swe/protocol/account';
+import { BranchName, canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git';
 
-import { apiError, logFault } from '../lib/errors.ts';
-import type { Routes } from '../lib/http.ts';
+import { apiError, logFault, parse, refusal } from '../lib/errors.ts';
+import { queryOf, type Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
-import { installationRepositories } from './github.ts';
+import { installationRepositories, installPage, repositoryBranches } from './github.ts';
 
 type Listed = Awaited<ReturnType<typeof installationRepositories>>[number];
 
@@ -33,6 +41,13 @@ function newestFirst(listed: Listed[]): Repository[] {
   );
 }
 
+/** What GitHub answers. When it doesn't, the request ends with that. */
+const fromGitHub = <T>(about: string, ask: () => Promise<T>): Promise<T> =>
+  ask().catch((error: unknown) => {
+    logFault(`${about} failed`, error);
+    throw refusal('github_unavailable');
+  });
+
 export const accountRoutes = ({ env, credentials }: Services): Routes => ({
   '/v1/account': {
     GET() {
@@ -57,18 +72,38 @@ export const accountRoutes = ({ env, credentials }: Services): Routes => ({
   '/v1/repositories': {
     // ponytail: every installation is read on each request; cache the list if it is ever opened often.
     async GET() {
-      let listed: Listed[];
-
-      try {
+      const listed = await fromGitHub('Repository list', async () => {
         const tokens = await credentials.everyInstallationToken();
-        listed = (await Promise.all(tokens.map((token) => installationRepositories(token)))).flat();
-      } catch (error) {
-        logFault('Repository list failed', error);
 
-        return apiError('github_unavailable');
-      }
+        return Promise.all(tokens.map((token) => installationRepositories(token)));
+      });
 
-      return Response.json(ListRepositoriesResponse.parse({ repositories: newestFirst(listed) }));
+      return Response.json(ListRepositoriesResponse.parse({ repositories: newestFirst(listed.flat()) }));
+    },
+  },
+  '/v1/repositories/branches': {
+    async GET(request) {
+      const name = repoName(parse(ListBranchesQuery, queryOf(request)).repo);
+
+      const branches = await fromGitHub('Branch list', async () => {
+        const access = await credentials.githubAccess(name.split('/')[0] ?? null, false);
+
+        return access ? repositoryBranches(access.token, name, BRANCH_LIMIT) : [];
+      });
+
+      // Git allows names that a chat can't start from.
+      const usable = branches.filter((branch) => BranchName.safeParse(branch).success);
+
+      return Response.json(ListBranchesResponse.parse({ branches: usable }));
+    },
+  },
+  '/v1/github-app': {
+    async GET() {
+      const [installUrl, accounts] = await fromGitHub('GitHub App lookup', () =>
+        Promise.all([installPage(env), credentials.installedOn()]),
+      );
+
+      return Response.json(GitHubApp.parse({ installUrl, accounts }));
     },
   },
 });
