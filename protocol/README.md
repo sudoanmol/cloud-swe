@@ -2,7 +2,7 @@
 
 The schemas in `src/` are the contract, and the server checks every answer against them. This file holds what a schema can't say. The routes start in `server/src/app.ts`, and each error's status and text are in `server/src/lib/errors.ts`.
 
-Every route except sign-in, and the socket, needs a session: a script sends `Authorization: Bearer <token>`, and a browser the cookie it got at `/v1/auth/login`. With the cookie, a request that isn't a `GET`, and the socket, must come from the server's own page (`Origin`), or the answer is 401. JSON bodies are strict and at most 128 KiB.
+Every route except sign-in, and the socket, needs a session: a script sends `Authorization: Bearer <token>`, and a browser the cookie it got at `/v1/auth/login`, from where it comes back to `/?sign-in=<outcome>` (`SignInOutcome`). With the cookie, a request that isn't a `GET`, and the socket, must come from the server's own page (`Origin`), or the answer is 401. JSON bodies are strict and at most 128 KiB.
 
 ## Admission and recovery rules
 

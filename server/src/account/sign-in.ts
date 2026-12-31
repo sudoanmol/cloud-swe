@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import { AuthToken } from '@cloud-swe/protocol/credentials';
+import { AuthToken, type SignInOutcome } from '@cloud-swe/protocol/credentials';
 import { z } from 'zod';
 
 import { decode } from '../db/state.ts';
@@ -60,7 +60,9 @@ type PendingSignIn = z.infer<typeof PendingSignIn>;
 
 // `show=token` is for a script: the browser then shows it a token, and isn't signed in itself.
 const LoginQuery = z.strictObject({ show: z.literal('token').optional() });
+// GitHub comes back with an error instead of a code when the person declines.
 const CallbackQuery = z.object({ code: z.string().min(1), state: z.string().min(1) });
+const DeclinedQuery = z.object({ error: z.literal('access_denied') });
 const secret = () => randomBytes(32).toString('base64url');
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
 
@@ -119,23 +121,30 @@ export function sessionOf(services: Services, request: Request): string | undefi
 export const requireSignIn = (services: Services) => (request: Request) =>
   sessionOf(services, request) ? undefined : apiError('unauthorized');
 
-/** The allowed account's ID once GitHub confirms it is the one signing in; undefined for anyone else or a spent code. */
-async function confirmedAccount({ env, credentials }: Services, code: string, verifier: string) {
+type Problem = Exclude<SignInOutcome, 'done'>;
+
+/** The ID of the account that is signing in, once GitHub confirms that it is the allowed one, or why there is none. */
+async function confirmedAccount(
+  { env, credentials }: Services,
+  code: string,
+  verifier: string,
+): Promise<{ githubId: string } | { problem: Problem }> {
   const userToken = await exchangeUserCode(env, { code, verifier, redirectUri: env.APP_URL + CALLBACK_PATH });
 
-  if (userToken === undefined) return undefined;
+  if (userToken === undefined) return { problem: 'expired' };
   // GitHub's token is used for this one read and never kept.
   const profile = await githubProfile(userToken);
 
-  if (String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return undefined;
+  if (String(profile.id) !== env.GITHUB_ALLOWED_USER_ID) return { problem: 'refused' };
   credentials.setGitHubIdentity(gitIdentity(profile));
 
-  return String(profile.id);
+  return { githubId: String(profile.id) };
 }
 
 /**
- * A browser opens GET /v1/auth/login. GitHub then returns it to the callback, which signs it in with a cookie and opens
- * the app. With `?show=token` the callback shows the token instead, which a script sends as `Authorization: Bearer`.
+ * The web app opens GET /v1/auth/login. GitHub then returns the browser to the callback, which signs it in with a cookie
+ * and goes back to the app with the outcome. With `?show=token` the callback answers with the token instead, which a
+ * script sends as `Authorization: Bearer`, or with an API error.
  */
 export function authRoutes(services: Services): Routes {
   const { env, db } = services;
@@ -168,26 +177,32 @@ export function authRoutes(services: Services): Routes {
         const pending = pendingSignIn(services, request.cookies.get(cookie.name));
         setCookie(request, cookie, '', 0);
 
-        // GitHub also returns here with an error instead of a code, when the person declines.
-        if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return apiError('unauthorized');
-        let githubId: string | undefined;
+        const end = (problem: Problem) => {
+          if (!pending?.show) return backToApp(problem);
+
+          return apiError(problem === 'unavailable' ? 'github_unavailable' : 'unauthorized');
+        };
+
+        if (DeclinedQuery.safeParse(queryOf(request)).success) return end('cancelled');
+        if (!query.success || !pending || !sameSecret(query.data.state, pending.state)) return end('expired');
+        let confirmed;
 
         try {
-          githubId = await confirmedAccount(services, query.data.code, pending.verifier);
+          confirmed = await confirmedAccount(services, query.data.code, pending.verifier);
         } catch (error) {
           if (!(error instanceof GitHubError)) throw error;
           logEvent('GitHub sign-in failed', { status: error.status }, 'warn');
 
-          return apiError('github_unavailable');
+          return end('unavailable');
         }
 
-        if (githubId === undefined) return apiError('unauthorized');
-        const token = createSession(services, githubId);
+        if ('problem' in confirmed) return end(confirmed.problem);
+        const token = createSession(services, confirmed.githubId);
 
         if (pending.show) return Response.json(AuthToken.parse({ token }));
         setCookie(request, sessionCookie(env), token, COOKIE_SECONDS);
 
-        return redirect('/');
+        return backToApp('done');
       },
     },
 
@@ -207,6 +222,7 @@ export function authRoutes(services: Services): Routes {
 }
 
 const redirect = (to: string) => new Response(null, { status: 302, headers: { Location: to } });
+const backToApp = (outcome: SignInOutcome) => redirect(`/?sign-in=${outcome}`);
 
 /** The sign-in this browser started, or undefined when there is none, it is too old, or its cookie was changed. */
 function pendingSignIn({ db }: Services, cookie: string | null) {

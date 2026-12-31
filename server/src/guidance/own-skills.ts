@@ -52,11 +52,14 @@ export class OwnSkills {
   }
 
   async #copy(name: string, sandbox: Sandbox, signal: AbortSignal): Promise<string> {
-    const tar = Bun.spawn(['tar', '-czf', '-', '-C', join(this.#folder, name), '.'], { stderr: 'ignore' });
+    const from = join(this.#folder, name);
+    const files: Record<string, Bun.BunFile> = {};
+    // A link becomes the file it leads to. `Bun.file` keeps what may be run.
+    for await (const path of new Bun.Glob('**/*').scan({ cwd: from, dot: true, followSymlinks: true }))
+      files[path] = Bun.file(join(from, path));
     // As text: a sandbox's file API takes nothing else.
-    const archive = Buffer.from(await new Response(tar.stdout).arrayBuffer()).toString('base64');
+    const archive = Buffer.from(await new Bun.Archive(files, { compress: 'gzip' }).bytes()).toString('base64');
 
-    if ((await tar.exited) !== 0) throw new Error(`The files of ${name} could not be read`);
     if (archive.length > MAX_FILE_BYTES) throw new Error(`The files of ${name} are too large for the sandbox`);
     const folder = platformPath(await sandbox.root(), posix.join('skills', name));
     const upload = `${folder}.tgz.b64`;

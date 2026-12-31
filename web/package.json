@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@babel/core": "8.1.9",
+    "@base-ui/react": "1.10.0",
     "@cloud-swe/protocol": "workspace:*",
     "@playwright/test": "1.66.1",
     "@rolldown/plugin-babel": "0.3.2",

@@ -23,5 +23,13 @@ export const ModelCredentialStatus = z.discriminatedUnion('source', [
 export const StartChatGptSignInResponse = z.strictObject({ url: z.url(), redirectUrl: z.url() });
 export const FinishChatGptSignInRequest = z.strictObject({ url: z.url().max(8192) });
 
-// What signing in in a browser ends on: the session token a client sends as `Authorization: Bearer <token>`.
+// What signing in for a script ends on: the session token it sends as `Authorization: Bearer <token>`.
 export const AuthToken = z.strictObject({ token: z.string().min(1) });
+
+/*
+ * What signing in for the web app ends on. The browser comes back to `/?sign-in=<outcome>`: `cancelled` on GitHub's page,
+ * `refused` for another account than the server's, `expired` when it took too long or began in another browser, and
+ * `unavailable` when GitHub didn't answer.
+ */
+export const SignInOutcome = z.enum(['done', 'cancelled', 'refused', 'expired', 'unavailable']);
+export type SignInOutcome = z.infer<typeof SignInOutcome>;

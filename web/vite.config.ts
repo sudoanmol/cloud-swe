@@ -39,6 +39,8 @@ export default defineConfig({
   server: { port: PORT, strictPort: true, proxy: { '/v1': toServer } },
   build: {
     manifest: true,
+    // The page's policy takes no `data:` font, which is what a small one would become.
+    assetsInlineLimit: 0,
     rolldownOptions: {
       input: { index: 'index.html', sw: 'worker/sw.ts' },
       // A browser knows a service worker by its address, so that one's name never changes.

@@ -1,18 +1,30 @@
 import './base.css';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { followSessions } from './live/sessions.ts';
+import { keepSignedIn } from './live/signed-in.ts';
 import { LiveSocket } from './live/socket.ts';
 import { NotFound } from './not-found.tsx';
 import { routeTree } from './routeTree.gen.ts';
+import { showError, showReachable } from './ui/toast.ts';
+import { Toasts } from './ui/toasts.tsx';
 import { keepUpdated } from './updates.ts';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: showError }),
+  mutationCache: new MutationCache({ onError: showError }),
+});
+
 // A deploy ends every connection, so a new one is when there may be a new build.
-const live = new LiveSocket(new URL('/v1/live', location.href).href.replace(/^http/, 'ws'), keepUpdated());
+const live = new LiveSocket(new URL('/v1/live', location.href).href.replace(/^http/, 'ws'), {
+  opened: keepUpdated(),
+  signedIn: keepSignedIn(queryClient),
+  reachable: showReachable,
+});
+
 // Before anything renders: every page shows it.
 followSessions(live, queryClient);
 
@@ -22,6 +34,8 @@ const wake = () => {
 
 document.addEventListener('visibilitychange', wake);
 window.addEventListener('online', wake);
+window.addEventListener('error', ({ error }) => showError(error));
+window.addEventListener('unhandledrejection', ({ reason }) => showError(reason));
 
 const router = createRouter({
   routeTree,
@@ -51,5 +65,6 @@ createRoot(root).render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>
+    <Toasts />
   </StrictMode>,
 );

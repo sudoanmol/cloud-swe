@@ -30,7 +30,7 @@ It is one person's server: one GitHub account can sign in, and every device sign
 3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
 4. **A way to pay for models:** an API key of Anthropic, Google, OpenAI or OpenCode, from the settings or a client, or a ChatGPT plan, which a client signs in to ([how](protocol/README.md)).
 
-Then open `<APP_URL>/v1/auth/login` on each device. It signs the browser in and opens the web app, which can be added to the home screen or the dock.
+Then open `<APP_URL>` on each device and sign in with GitHub. The web app can be added to the home screen or the dock.
 
 To call the API yourself, sign in at `<APP_URL>/v1/auth/login?show=token` in a browser and use the token it shows as `Authorization: Bearer <token>`.
 

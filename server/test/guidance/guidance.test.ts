@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -129,6 +129,7 @@ async function guidanceRig(files: Record<string, string>, own: Record<string, st
     void execFileSync('sh', ['-c', 'mkdir -p app && cd app && git init -q && git add -A'], { cwd: root });
 
   return {
+    skills: join(data, 'skills'),
     root,
     store,
     transcript,
@@ -374,15 +375,21 @@ test('a skill that is only text needs no sandbox, and its text is never cut like
 test('the other files of a skill are put in the sandbox, outside the repositories', async () => {
   await using rig = await guidanceRig(
     { 'app/.agents/skills/local/SKILL.md': skillFile('local', 'In the repository') },
-    { 'chart/SKILL.md': skillFile('chart', 'Draws'), 'chart/scripts/draw.sh': 'echo drawn' },
+    { 'chart/SKILL.md': skillFile('chart', 'Draws'), 'chart/scripts/draw.sh': '#!/bin/sh\necho drawn' },
   );
+  const script = join(rig.skills, 'chart/scripts/draw.sh');
+  await chmod(script, 0o755);
+  await symlink('draw.sh', join(dirname(script), 'again.sh'));
 
   // Again with an older copy there.
   for (let times = 0; times < 2; times++) {
     const { text } = await rig.skill('chart');
     const folder = /folder="([^"]+)"/.exec(text)?.[1] ?? '';
     assert.equal(folder, join(rig.root, '.cloud-swe/skills/chart'));
-    assert.equal(execFileSync('sh', [join(folder, 'scripts/draw.sh')], { encoding: 'utf8' }), 'drawn\n');
+
+    // As a program, so it may still be run.
+    for (const name of ['draw.sh', 'again.sh'])
+      assert.equal(execFileSync(join(folder, 'scripts', name), { encoding: 'utf8' }), 'drawn\n');
   }
 
   // Asked for before anyone looked at the repository.

@@ -1,10 +1,16 @@
 import { expect, type Page, test } from '@playwright/test';
 
-/** Signs in as a person does, but for GitHub's own page: the test brings back the answer that it would. */
-async function signIn(page: Page) {
+/** Starts a sign-in, and returns the address that GitHub sends the browser back to. */
+async function answer(page: Page) {
   const login = await page.request.get('/v1/auth/login', { maxRedirects: 0 });
   const state = new URL(login.headers().location ?? '').searchParams.get('state') ?? '';
-  await page.goto(`/v1/auth/callback/github?${new URLSearchParams({ code: 'yes', state }).toString()}`);
+
+  return `/v1/auth/callback/github?${new URLSearchParams({ code: 'yes', state }).toString()}`;
+}
+
+/** Signs in as a person does, but for GitHub's own page: the test brings back the answer that it would. */
+async function signIn(page: Page) {
+  await page.goto(await answer(page));
   await expect(page).toHaveURL('/');
 }
 
@@ -26,7 +32,7 @@ const change = (page: Page, method: 'POST' | 'PATCH', path: string, body: object
     { path, init: { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } },
   );
 
-test('the start page says cloud-swe, signed in or not', async ({ page }) => {
+test('who is not signed in finds the way in', async ({ page }) => {
   const problems: string[] = [];
   page.on('console', (message) => message.type() === 'error' && problems.push(message.text()));
   page.on('pageerror', (error) => problems.push(error.message));
@@ -35,6 +41,7 @@ test('the start page says cloud-swe, signed in or not', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeInViewport();
   await expect(page).toHaveTitle('cloud-swe');
   await closed;
+  await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeInViewport({ ratio: 1 });
   const { scrollWidth, scrollHeight, clientWidth, clientHeight } = await page.evaluate(() => {
     const { scrollWidth, scrollHeight, clientWidth, clientHeight } = document.documentElement;
 
@@ -42,6 +49,73 @@ test('the start page says cloud-swe, signed in or not', async ({ page }) => {
   });
   expect([scrollWidth, scrollHeight], 'nothing to scroll').toEqual([clientWidth, clientHeight]);
   expect(problems).toEqual([]);
+});
+
+test('the button signs in and leaves only the name, in the middle', async ({ page }) => {
+  // GitHub's page, as a page of ours that sends the browser straight back.
+  await page.route('**/v1/auth/login', async (route) => {
+    await route.fulfill({
+      contentType: 'text/html',
+      body: `<meta http-equiv="refresh" content="0;url=${await answer(page)}">`,
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+  await expect(page.getByText('Signing you in…')).toBeVisible();
+  await expect(page.locator('canvas')).toHaveCount(0);
+  await expect(page).toHaveURL('/');
+  const middle = await page.getByRole('heading', { name: 'cloud-swe' }).evaluate((heading) => {
+    const { x, y, width, height } = heading.getBoundingClientRect();
+
+    return [x + width / 2 - innerWidth / 2, y + height / 2 - innerHeight / 2].map(Math.round);
+  });
+  expect(middle.map(Math.abs)).toEqual([0, 0]);
+
+  // The next visit never shows the login, not even while it connects.
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('canvas')) Object.assign(window, { sawLogin: true });
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const frames = framesOf(page);
+  await page.reload();
+  await expect.poll(() => frames.length).toBeGreaterThan(0);
+  expect(await page.evaluate(() => 'sawLogin' in window)).toBe(false);
+
+  const { origin } = new URL(page.url());
+  await page.request.post('/v1/auth/sign-out', { headers: { Origin: origin } });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeVisible();
+});
+
+test('who comes back without being signed in is told why, and can try again', async ({ page }) => {
+  await page.goto('/v1/auth/callback/github?error=access_denied');
+  await expect(page.getByText('You cancelled on GitHub.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute('href', '/v1/auth/login');
+  await page.goto('/?sign-in=done');
+  await expect(page.getByText('Allow cookies for this page')).toBeVisible();
+});
+
+test('a server that is gone is a message, for as long as it is', async ({ page }) => {
+  let isUp = false;
+  await page.routeWebSocket('**/v1/live', async (socket) => (isUp ? void socket.connectToServer() : socket.close()));
+  await page.goto('/');
+  const message = page.getByText('Can’t reach your server');
+  await expect(message).toBeVisible({ timeout: 10_000 });
+  isUp = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(message).toHaveCount(0);
+});
+
+test('an error without a place on the page is a message that can be put away', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeVisible();
+  await page.evaluate(() => void Promise.reject(new Error('Nobody caught this')));
+  // There is a second one, for screen readers only.
+  const message = page.locator('p', { hasText: 'Nobody caught this' });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  await page.getByLabel('Dismiss').click();
+  await expect(message).toHaveCount(0);
 });
 
 test('a change made on one device reaches the others by itself', async ({ browser }) => {

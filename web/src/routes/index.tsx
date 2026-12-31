@@ -1,18 +1,38 @@
-import * as stylex from '@stylexjs/stylex';
+import type { SignInOutcome } from '@cloud-swe/protocol/credentials';
+import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 
+import { signedInQuery } from '../live/signed-in.ts';
+import { Login } from '../login/login.tsx';
+import { isOutcome } from '../login/outcome.ts';
 import { Centered } from '../ui/centered.tsx';
+import { Name } from '../ui/name.tsx';
 
-export const Route = createFileRoute('/')({ component: Home });
+type Search = { 'sign-in'?: SignInOutcome };
 
-const styles = stylex.create({
-  name: { fontSize: '1.5rem', fontWeight: 600, letterSpacing: '-0.02em' },
+export const Route = createFileRoute('/')({
+  validateSearch: ({ 'sign-in': outcome }): Search => (isOutcome(outcome) ? { 'sign-in': outcome } : {}),
+  component: Home,
 });
 
 function Home() {
+  const { data: isSignedIn } = useQuery(signedInQuery);
+  const { 'sign-in': outcome } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [isIn, setIn] = useState(isSignedIn === true);
+  // Signed out while the page was open.
+  if (isIn && isSignedIn === false) setIn(false);
+
+  useEffect(() => {
+    if (isSignedIn && outcome) void navigate({ search: {}, replace: true });
+  }, [isSignedIn, outcome, navigate]);
+
+  if (!isIn) return <Login isSignedIn={isSignedIn} outcome={outcome} onGone={() => setIn(true)} />;
+
   return (
     <Centered>
-      <h1 {...stylex.props(styles.name)}>cloud-swe</h1>
+      <Name />
     </Centered>
   );
 }

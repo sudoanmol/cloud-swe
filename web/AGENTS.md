@@ -9,16 +9,17 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 | `src/main.tsx`                   | The start: the live socket, the router's settings                                                              |
 | `src/routes/`                    | One file per page. `routeTree.gen.ts` is written from them by the build                                        |
 | `src/live/`                      | The one connection to the server (`socket.ts`), and a file per topic that puts what arrives in the query cache |
+| `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)              |
 | `src/ui/`                        | Parts that several pages use                                                                                   |
-| `src/tokens.stylex.ts`           | Colours and fonts, light and dark                                                                              |
-| `src/base.css`                   | The reset, and nothing else: the rest is StyleX                                                                |
+| `src/tokens.stylex.ts`           | Colours, light and dark, fonts, curves and the stepped corner                                                  |
+| `src/base.css`                   | The font and the reset, and nothing else: the rest is StyleX                                                   |
 | `src/updates.ts`, `worker/sw.ts` | The installed app: opening without a network, moving to a new build                                            |
 | `scripts/`                       | The end of the build (`finish-build.ts`) and its limits (`budget.ts`)                                          |
 | `test/`, `e2e/`                  | Unit tests on Bun; Playwright on the built app and a real server (`server/test/support/browser-server.ts`)     |
 
 ## Commands
 
-From the root: `bun run dev` starts the server and this, at `http://localhost:5173`. Sign in once at `http://localhost:8787/v1/auth/login`: both ports share the cookie. `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
+From the root: `bun run dev` starts the server and this, at `http://localhost:5173`. GitHub sends you back to the server's own port after you sign in: both share the cookie, so go back to 5173. `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
 
 ## Fast is the feature (2026-12-30)
 
@@ -33,11 +34,15 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:51
 - **Import only types from `@cloud-swe/protocol`,** and code only from its `apply.ts`. A schema brings zod into the first load.
 - **No inline script or style element, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`).
 - **The service worker keeps the app's own files only,** never an answer of the API.
+- **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
+- **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
 
 ## Lessons
 
 - React Compiler leaves out a component it can't take without a word. Here that fails the build (`panicThreshold`).
+- React Compiler can't take an `import()` inside a component: put it in a function outside.
+- Departure Mono (`font.pixel`) holds ASCII only, and is sharp only at multiples of 11 px.
 - In an app on the home screen `100dvh` is too short on a cold start. Use `var(--screen)`.
 - React shows what was behind `lazy` no sooner than 300 ms after its fallback, so load a part before it is shown.
 - Playwright's `route` doesn't see a request that a redirect made: a test that opens `/v1/auth/login` ends up at the real GitHub.

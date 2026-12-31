@@ -113,10 +113,6 @@ test('only the allowed GitHub account can sign in and reach the API', async () =
   // GitHub's answer counts only for the sign-in this browser started, and only while GitHub takes the code.
   assert.equal((await signIn(server, account, 'octo', { state: 'forged' })).status, 401);
   assert.equal((await signIn(server, account, 'spent')).status, 401);
-  const bare = await fetch(server.url('/v1/auth/callback/github?code=octo&state=x'));
-  assert.equal(bare.status, 401);
-  const declined = await fetch(server.url('/v1/auth/callback/github?error=access_denied'));
-  assert.equal(declined.status, 401);
 
   const before = account.seen.exchanges;
   const limited = await signIn(server, account, 'limited');
@@ -143,11 +139,32 @@ test('only the allowed GitHub account can sign in and reach the API', async () =
   assert.equal((await list(server, token)).status, 401);
 });
 
+test('a browser that could not sign in is back in the app, which is told why', async () => {
+  const account = github();
+  await using server = await testServer({}, account.answer);
+  const from = (code: string, state?: string) => signIn(server, account, code, { show: '', state });
+  const open = (query: string) => fetch(server.url(`/v1/auth/callback/github?${query}`), { redirect: 'manual' });
+
+  const outcomes = {
+    refused: [await from('intruder')],
+    expired: [await from('octo', 'forged'), await from('spent'), await open('code=octo&state=x'), await open('')],
+    unavailable: [await from('limited')],
+    cancelled: [await open('error=access_denied')],
+  };
+
+  for (const [outcome, answers] of Object.entries(outcomes)) {
+    for (const answer of answers) {
+      assert.deepEqual([answer.status, answer.headers.get('Location')], [302, `/?sign-in=${outcome}`]);
+      assert.equal(answer.headers.getSetCookie().join().includes('cloud-swe-session'), false);
+    }
+  }
+});
+
 test('a browser is signed in by a cookie, which counts only from our own page', async () => {
   const account = github();
   await using server = await testServer({}, account.answer);
   const back = await signIn(server, account, 'octo', { show: '' });
-  assert.deepEqual([back.status, back.headers.get('Location'), await back.text()], [302, '/', '']);
+  assert.deepEqual([back.status, back.headers.get('Location'), await back.text()], [302, '/?sign-in=done', '']);
   const set = back.headers.getSetCookie().find((cookie) => cookie.startsWith('__Host-cloud-swe-session='));
   assert.match(set ?? '', /^[^=]+=[\w-]{43}; Path=\/; Max-Age=34560000; Secure; HttpOnly; SameSite=Lax$/);
   const Cookie = set?.split(';')[0] ?? '';
