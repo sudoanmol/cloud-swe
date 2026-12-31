@@ -21,6 +21,8 @@ const { breaksAt, FAKE_KEYS, PAYERS } = await import('../support/prompt-cache.ts
 
 // A sign-in with ChatGPT takes OpenAI's own page, and has its own tests.
 const WITH_KEY = Object.values(PAYERS).flatMap(({ setting, ...payer }) => (setting ? [{ setting, ...payer }] : []));
+/** The runs with these numbers have each payer once. */
+export const ONE_OF_EACH_PAYER = [...WITH_KEY.keys()];
 
 type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
