@@ -10,6 +10,7 @@ import { popup } from './popup.ts';
 /** `ChoiceMenu`, once its button may be pressed. */
 export default function ChoicePopup({
   label,
+  isRow,
   shown,
   icon,
   options,
@@ -21,19 +22,23 @@ export default function ChoicePopup({
   style,
   isOpenFirst,
 }: ChoiceProps & { isOpenFirst: boolean }) {
+  const width = options.some(({ about }) => about) ? popup.wide : popup.narrow;
+
   return (
     <Menu.Root modal={false} defaultOpen={isOpenFirst}>
       <Menu.Trigger
         disabled={isDisabled}
         aria-label={`${label}: ${shown}`}
         title={label}
-        {...stylex.props(pickerLook.button, style)}
+        {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
       >
-        <Picked icon={icon}>{shown}</Picked>
+        <Picked label={label} icon={icon} isRow={isRow}>
+          {shown}
+        </Picked>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner align={align ?? 'start'} sideOffset={6} collisionPadding={10} {...stylex.props(popup.place)}>
-          <Menu.Popup {...stylex.props(popup.box, options.some(({ about }) => about) ? popup.wide : popup.narrow)}>
+          <Menu.Popup {...stylex.props(popup.box, isRow ? popup.asButton : width)}>
             <div {...stylex.props(popup.list)}>
               <Menu.RadioGroup value={value} onValueChange={(picked) => onPick(String(picked))}>
                 {options.map((option) => (

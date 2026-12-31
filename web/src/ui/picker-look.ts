@@ -35,4 +35,6 @@ export const pickerLook = stylex.create({
     transitionTimingFunction: ease.out,
     userSelect: 'none',
   },
+  // Over the look of a button: as wide as what it is in, with its label.
+  row: { gap: 10, width: '100%', height: 48, paddingInline: 10, color: color.ink, fontSize: 14 },
 });

@@ -33,6 +33,7 @@ export const popup = stylex.create({
   },
   narrow: { width: 220 },
   wide: { width: 288 },
+  asButton: { width: 'var(--anchor-width)' },
   list: { overflowY: 'auto', overscrollBehavior: 'contain', padding: 5, outline: 'none', scrollPaddingBlock: 5 },
   item: {
     display: 'flex',

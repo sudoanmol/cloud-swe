@@ -4,11 +4,11 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
-import { effortChoice, modelChoice, nearestEffort, pickModel, repoChoice } from '../composer/choices.ts';
+import { effortChoice, modelChoice, nearestEffort, pickModel } from '../composer/choices.ts';
 import { Composer } from '../composer/composer.tsx';
 import { NEW } from '../composer/draft.ts';
 import { EffortPicker, ModelPicker } from '../composer/model-pickers.tsx';
-import { BranchPicker, EnvironmentPicker, RepoPicker } from '../composer/place-pickers.tsx';
+import { Places } from '../composer/places.tsx';
 import { githubAppQuery, modelsQuery } from '../data/queries.ts';
 import { useRemembered } from '../data/remembered.ts';
 import { isReady, wasSetUp } from '../setup/setup-state.ts';
@@ -67,7 +67,6 @@ const styles = stylex.create({
     textAlign: 'center',
     textWrap: 'balance',
   },
-  gap: { flexGrow: 1 },
 });
 
 /** Whether everything a chat needs is there. When something is missing, it leads to the setup. */
@@ -89,7 +88,6 @@ function useReady() {
 function NewChat() {
   const [model, setModel] = useRemembered(modelChoice);
   const [effort, setEffort] = useRemembered(effortChoice);
-  const [repo] = useRemembered(repoChoice);
   const { data: providers } = useQuery(modelsQuery);
   const picked = pickModel(providers ?? [], model);
   const usable = picked ? nearestEffort(effort, picked.efforts) : effort;
@@ -105,14 +103,7 @@ function NewChat() {
           {picked && <EffortPicker value={usable} efforts={picked.efforts} onPick={setEffort} />}
         </>
       }
-      strip={
-        <>
-          <RepoPicker />
-          {repo && <BranchPicker repo={repo.url} branch={repo.branch} />}
-          <span {...stylex.props(styles.gap)} />
-          <EnvironmentPicker />
-        </>
-      }
+      strip={<Places />}
     />
   );
 }

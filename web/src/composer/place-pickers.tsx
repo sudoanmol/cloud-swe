@@ -1,27 +1,23 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookMarked, Box, GitBranch, Pencil, Plus } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
 
 import { branchesQuery, environmentsQuery, repositoriesQuery } from '../data/queries.ts';
-import { useRemembered } from '../data/remembered.ts';
 import { ChoiceMenu, Picker } from '../ui/picker.tsx';
 import { environmentChoice, repoChoice } from './choices.ts';
+import { useChosenEnvironment, useChosenRepo } from './chosen-places.ts';
+import { preloadEnvironmentForm } from './environment-form-loader.ts';
 
 const NONE = 'none';
-const loadForm = () => import('../environments/environment-form.tsx');
-const preloadForm = () => void loadForm();
-const EnvironmentForm = lazy(loadForm);
 
 /** Picks the repository that the agent works in. */
-export function RepoPicker() {
-  const [chosen, choose] = useRemembered(repoChoice);
+export function RepoPicker({ isRow }: { isRow?: boolean }) {
+  const chosen = useChosenRepo();
   const { data: repositories, isPending, error } = useQuery(repositoriesQuery);
-  const name =
-    repositories?.find(({ url }) => url === chosen?.url)?.name ?? chosen?.url.replace(/^https:\/\/[^/]+\//, '');
 
   return (
     <Picker
       label="Repository"
+      isRow={isRow}
       groups={[
         {
           value: '',
@@ -32,27 +28,27 @@ export function RepoPicker() {
         },
       ]}
       value={chosen?.url ?? NONE}
-      onPick={(url) => choose(url === NONE ? null : { url })}
+      onPick={(url) => repoChoice.write(url === NONE ? null : { url })}
       placeholder="Find a repository"
       nothing={error?.message ?? (isPending ? 'Loading repositories…' : 'No repository found.')}
       icon={<BookMarked size={14} aria-hidden />}
-      shown={name ?? 'No repository'}
+      shown={chosen?.name ?? 'No repository'}
     />
   );
 }
 
+type BranchProps = { repo: NonNullable<ReturnType<typeof useChosenRepo>>; isRow?: boolean };
+
 /** Picks the branch that the agent starts from. */
-export function BranchPicker({ repo, branch }: { repo: string; branch: string | undefined }) {
+export function BranchPicker({ repo: { url, usual, branch }, isRow }: BranchProps) {
   const client = useQueryClient();
-  const { data: repositories } = useQuery(repositoriesQuery);
-  const usual = repositories?.find(({ url }) => url === repo)?.defaultBranch;
-  const { data: branches, isPending, error } = useQuery(branchesQuery(repo));
-  const picked = branch ?? usual;
+  const { data: branches, isPending, error } = useQuery(branchesQuery(url));
   const others = (branches ?? []).filter((name) => name !== usual);
 
   return (
     <Picker
       label="Branch"
+      isRow={isRow}
       groups={[
         {
           value: '',
@@ -62,73 +58,56 @@ export function BranchPicker({ repo, branch }: { repo: string; branch: string | 
           ],
         },
       ]}
-      value={picked ?? null}
-      onPick={(name) => repoChoice.write({ url: repo, ...(name !== usual && { branch: name }) })}
-      onIntent={() => void client.prefetchQuery(branchesQuery(repo))}
+      value={branch ?? null}
+      onPick={(name) => repoChoice.write({ url, ...(name !== usual && { branch: name }) })}
+      onIntent={() => void client.prefetchQuery(branchesQuery(url))}
       placeholder="Find a branch"
       nothing={error?.message ?? (isPending ? 'Loading branches…' : 'No branch found.')}
       icon={<GitBranch size={14} aria-hidden />}
-      shown={picked ?? 'Branch'}
+      shown={branch ?? 'Branch'}
     />
   );
 }
 
-/** Picks the secrets that the agent works with, and opens the form that makes and changes them. */
-export function EnvironmentPicker() {
-  const [chosen, choose] = useRemembered(environmentChoice);
-  const { data } = useQuery(environmentsQuery);
-  const environments = data ?? [];
-  // What the form is about: an environment's name, or null for a new one.
-  const [form, setForm] = useState<{ name: string | null; isOpen: boolean }>();
-  const picked = environments.find(({ name }) => name === chosen);
+/** Asked for the form: about the environment with this name, or null for a new one. */
+export type OnForm = (name: string | null) => void;
 
-  const close = () => setForm((held) => held && { ...held, isOpen: false });
+/** Picks the secrets that the agent works with, and asks for the form that makes and changes them. */
+export function EnvironmentPicker({ onForm, isRow }: { onForm: OnForm; isRow?: boolean }) {
+  const picked = useChosenEnvironment();
+  const { data: environments } = useQuery(environmentsQuery);
 
   return (
-    <>
-      <ChoiceMenu
-        label="Environment"
-        align="end"
-        value={picked?.name ?? ''}
-        options={[
-          { value: '', label: 'No environment' },
-          ...environments.map(({ name }) => ({ value: name, label: name })),
-        ]}
-        onPick={(name) => choose(name || null)}
-        actions={[
-          ...(picked
-            ? [
-                {
-                  label: `Edit ${picked.name}`,
-                  icon: <Pencil size={14} aria-hidden />,
-                  onPick: () => setForm({ name: picked.name, isOpen: true }),
-                  onIntent: preloadForm,
-                },
-              ]
-            : []),
-          {
-            label: 'New environment',
-            icon: <Plus size={15} aria-hidden />,
-            onPick: () => setForm({ name: null, isOpen: true }),
-            onIntent: preloadForm,
-          },
-        ]}
-        icon={<Box size={14} aria-hidden />}
-        shown={picked?.name ?? 'No environment'}
-      />
-      {form && (
-        <Suspense>
-          <EnvironmentForm
-            // Starts anew for each environment, and each time it is opened.
-            key={`${form.name ?? ''} ${form.isOpen}`}
-            environment={environments.find(({ name }) => name === form.name)}
-            taken={environments.map(({ name }) => name)}
-            isOpen={form.isOpen}
-            onClose={close}
-            onSaved={choose}
-          />
-        </Suspense>
-      )}
-    </>
+    <ChoiceMenu
+      label="Environment"
+      isRow={isRow}
+      align="end"
+      value={picked ?? ''}
+      options={[
+        { value: '', label: 'No environment' },
+        ...(environments ?? []).map(({ name }) => ({ value: name, label: name })),
+      ]}
+      onPick={(name) => environmentChoice.write(name || null)}
+      actions={[
+        ...(picked
+          ? [
+              {
+                label: `Edit ${picked}`,
+                icon: <Pencil size={14} aria-hidden />,
+                onPick: () => onForm(picked),
+                onIntent: preloadEnvironmentForm,
+              },
+            ]
+          : []),
+        {
+          label: 'New environment',
+          icon: <Plus size={15} aria-hidden />,
+          onPick: () => onForm(null),
+          onIntent: preloadEnvironmentForm,
+        },
+      ]}
+      icon={<Box size={14} aria-hidden />}
+      shown={picked ?? 'No environment'}
+    />
   );
 }

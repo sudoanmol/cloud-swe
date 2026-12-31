@@ -11,6 +11,7 @@ import { popup } from './popup.ts';
 /** `Picker`, once its button may be pressed. */
 export default function PickerPopup({
   label,
+  isRow,
   shown,
   icon,
   groups,
@@ -44,9 +45,11 @@ export default function PickerPopup({
         title={label}
         onPointerEnter={onIntent}
         onFocus={onIntent}
-        {...stylex.props(pickerLook.button)}
+        {...stylex.props(pickerLook.button, isRow && pickerLook.row)}
       >
-        <Picked icon={icon}>{shown}</Picked>
+        <Picked label={label} icon={icon} isRow={isRow}>
+          {shown}
+        </Picked>
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner align="start" sideOffset={6} collisionPadding={10} {...stylex.props(popup.place)}>
@@ -55,7 +58,7 @@ export default function PickerPopup({
             aria-label={label}
             // On a phone the keyboard would cover the list, which is often short enough without it.
             initialFocus={(by) => (by === 'touch' ? popupBox.current : true)}
-            {...stylex.props(popup.box, popup.wide)}
+            {...stylex.props(popup.box, isRow ? popup.asButton : popup.wide)}
           >
             <Combobox.Input placeholder={placeholder} aria-label={placeholder} {...stylex.props(popup.search)} />
             <Combobox.Empty>

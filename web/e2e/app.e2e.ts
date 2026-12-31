@@ -240,13 +240,45 @@ test('a chat is found by what was said in it', async ({ page }) => {
   await expect(page.getByRole('option')).toContainText(`About ${mark} the needle`);
 });
 
-test('a pasted .env fills an environment, whose network secrets never come back', async ({ page }) => {
+test('on a phone, one line says where to work and opens all of it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'A computer has room for a button each.');
+  await signIn(page);
+  await page.goto('/new');
+  await page.getByRole('button', { name: 'Where to work: No repository' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Where to work' });
+  await expect(sheet.getByText('Branch')).toHaveCount(0);
+  await sheet.getByRole('combobox', { name: 'Repository: No repository' }).click();
+  await page.getByRole('option', { name: 'octo/payments-api' }).click();
+  await sheet.getByRole('combobox', { name: 'Branch: main' }).click();
+  await page.getByRole('option', { name: 'fix/webhooks' }).click();
+  await expect(sheet.getByRole('combobox', { name: 'Branch: fix/webhooks' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Where to work: payments-api, fix/webhooks' })).toBeVisible();
+
+  // The branch gives way to the repository's name.
+  await page.evaluate(() => {
+    const choice = { url: 'https://github.com/octo/a_repository_with_a_name', branch: 'feature/with-a-long-name-too' };
+    localStorage.setItem('repo', JSON.stringify(choice));
+  });
+
+  await page.reload();
+  const line = page.getByRole('button', { name: /^Where to work: a_repository_with_a_name/ });
+  const isCut = (text: string) => line.getByText(text).evaluate((name) => name.scrollWidth > name.clientWidth);
+  await expect(line).toBeVisible();
+  expect(await isCut('a_repository_with_a_name')).toBe(false);
+  expect(await isCut('feature/with-a-long-name-too')).toBe(true);
+});
+
+test('a pasted .env fills an environment, whose network secrets never come back', async ({ page, isMobile }) => {
   await signIn(page);
   await page.goto('/new');
   const name = `env-${crypto.randomUUID().slice(0, 8)}`;
+  // On a phone it is one of the rows behind one line.
+  if (isMobile) await page.getByRole('button', { name: /^Where to work:/ }).click();
   await page.getByRole('button', { name: /^Environment:/ }).click();
   await page.getByRole('menuitem', { name: 'New environment' }).click();
-  const form = page.getByRole('dialog');
+  const form = page.getByRole('dialog', { name: 'New environment' });
   await form.getByLabel('Name', { exact: true }).first().fill(name);
 
   await form
@@ -265,7 +297,8 @@ test('a pasted .env fills an environment, whose network secrets never come back'
   await expect(form.getByRole('button', { name: 'Kind of TOKEN: Network' })).toBeVisible();
   await form.getByRole('button', { name: 'Create environment' }).click();
   await expect(form).toHaveCount(0);
-  await expect(page.getByRole('button', { name: `Environment: ${name}` })).toBeVisible();
+  const picked = isMobile ? `Where to work: No repository, ${name}` : `Environment: ${name}`;
+  await expect(page.getByRole('button', { name: picked })).toBeVisible();
 
   const kept = await page.evaluate(async () => (await fetch('/v1/environments')).text());
   expect(kept).toContain('TOKEN');

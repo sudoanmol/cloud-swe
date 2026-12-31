@@ -21,6 +21,8 @@ export type PickerProps = {
   label: string;
   shown: string;
   icon?: ReactNode;
+  /** As wide as what it is in, with its label in place of the icon. */
+  isRow?: boolean;
   groups: readonly OptionGroup[];
   value: string | null;
   onPick: (value: string) => void;
@@ -39,6 +41,8 @@ export type ChoiceProps = {
   label: string;
   shown: string;
   icon?: ReactNode;
+  /** As wide as what it is in, with its label in place of the icon. */
+  isRow?: boolean;
   options: readonly Choice[];
   value: string;
   onPick: (value: string) => void;
@@ -48,9 +52,9 @@ export type ChoiceProps = {
   style?: stylex.StyleXStyles;
 };
 
-type EarlyProps = { label: string; shown: string; icon: ReactNode; style?: stylex.StyleXStyles; onPress: () => void };
+type EarlyProps = Pick<ChoiceProps, 'label' | 'shown' | 'icon' | 'isRow' | 'style'> & { onPress: () => void };
 
-function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
+function EarlyButton({ label, shown, icon, isRow, style, onPress }: EarlyProps) {
   return (
     <button
       type="button"
@@ -58,9 +62,11 @@ function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
       aria-haspopup="true"
       title={label}
       onClick={onPress}
-      {...stylex.props(pickerLook.button, style)}
+      {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
     >
-      <Picked icon={icon}>{shown}</Picked>
+      <Picked label={label} icon={icon} isRow={isRow}>
+        {shown}
+      </Picked>
     </button>
   );
 }
@@ -68,11 +74,11 @@ function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
 /** Picks one of many, with a field that narrows them down. For a few, there is `ChoiceMenu`. */
 export function Picker(props: PickerProps) {
   const [isPressed, setPressed] = useState(false);
-  const { label, shown, icon } = props;
+  const { label, shown, icon, isRow } = props;
   const press = () => setPressed(true);
 
   return (
-    <Suspense fallback={<EarlyButton label={label} shown={shown} icon={icon} onPress={press} />}>
+    <Suspense fallback={<EarlyButton label={label} shown={shown} icon={icon} isRow={isRow} onPress={press} />}>
       <PickerPopup {...props} isOpenFirst={isPressed} />
     </Suspense>
   );
@@ -81,11 +87,13 @@ export function Picker(props: PickerProps) {
 /** Picks one of a few. For many, there is `Picker`. */
 export function ChoiceMenu(props: ChoiceProps) {
   const [isPressed, setPressed] = useState(false);
-  const { label, shown, icon, style } = props;
+  const { label, shown, icon, isRow, style } = props;
   const press = () => setPressed(true);
 
   return (
-    <Suspense fallback={<EarlyButton label={label} shown={shown} icon={icon} style={style} onPress={press} />}>
+    <Suspense
+      fallback={<EarlyButton label={label} shown={shown} icon={icon} isRow={isRow} style={style} onPress={press} />}
+    >
       <ChoicePopup {...props} isOpenFirst={isPressed} />
     </Suspense>
   );
