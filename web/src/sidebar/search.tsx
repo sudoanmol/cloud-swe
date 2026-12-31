@@ -84,7 +84,7 @@ const styles = stylex.create({
   second: {
     display: 'flex',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     color: color.inkFaint,
     fontSize: 12,
     lineHeight: '17px',
@@ -163,9 +163,7 @@ export default function SearchDialog({ isOpen, onClose }: { isOpen: boolean; onC
             </div>
             {isAnswered && (
               <Autocomplete.Empty>
-                <div {...stylex.props(popup.nothing)}>
-                  {query === '' ? 'No chats yet.' : 'No chat has these words.'}
-                </div>
+                <div {...stylex.props(popup.nothing)}>{query === '' ? 'No chats yet.' : 'No chats found.'}</div>
               </Autocomplete.Empty>
             )}
             <Autocomplete.List {...stylex.props(popup.list)}>
@@ -176,9 +174,9 @@ export default function SearchDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <span {...stylex.props(popup.hint)}>{ago(session.updatedAt, now)}</span>
                   </span>
                   <span {...stylex.props(styles.second)}>
-                    {session.settledAt === null ? <StatusText chat={session} /> : 'Settled'}
-                    {session.baseRepo && <span>· {session.baseRepo.name}</span>}
-                    {match.field === 'preview' && <span {...stylex.props(popup.text)}>· {match.snippet}</span>}
+                    {session.settledAt === null ? <StatusText chat={session} /> : <span>Settled</span>}
+                    {session.baseRepo && <span>{session.baseRepo.name}</span>}
+                    {match.field === 'preview' && <span {...stylex.props(popup.text)}>{match.snippet}</span>}
                   </span>
                 </Autocomplete.Item>
               )}

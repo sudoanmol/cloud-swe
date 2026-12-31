@@ -3,13 +3,10 @@ import * as stylex from '@stylexjs/stylex';
 import { Check } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { font } from '../tokens.stylex.ts';
 import { Picked } from './picked.tsx';
 import { pickerLook } from './picker-look.ts';
 import type { Option, OptionGroup, PickerProps } from './picker.tsx';
 import { popup } from './popup.ts';
-
-const styles = stylex.create({ mono: { fontFamily: font.mono, fontSize: 12.5 } });
 
 /** `Picker`, once its button may be pressed. */
 export default function PickerPopup({
@@ -21,7 +18,6 @@ export default function PickerPopup({
   onPick,
   nothing,
   placeholder,
-  isMono,
   foot,
   onIntent,
   isOpenFirst,
@@ -48,7 +44,7 @@ export default function PickerPopup({
         title={label}
         onPointerEnter={onIntent}
         onFocus={onIntent}
-        {...stylex.props(pickerLook.button, isMono && pickerLook.mono)}
+        {...stylex.props(pickerLook.button)}
       >
         <Picked icon={icon}>{shown}</Picked>
       </Combobox.Trigger>
@@ -75,7 +71,7 @@ export default function PickerPopup({
                     {(option: Option) => (
                       <Combobox.Item key={option.value} value={option} {...stylex.props(popup.item)}>
                         {option.icon && <span {...stylex.props(popup.icon)}>{option.icon}</span>}
-                        <span {...stylex.props(popup.text, isMono && styles.mono)}>{option.label}</span>
+                        <span {...stylex.props(popup.text)}>{option.label}</span>
                         {option.hint && <span {...stylex.props(popup.hint)}>{option.hint}</span>}
                         <Combobox.ItemIndicator {...stylex.props(popup.icon)}>
                           <Check size={15} aria-hidden />

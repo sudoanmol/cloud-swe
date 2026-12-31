@@ -57,6 +57,8 @@ export const popup = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  words: { paddingBlock: 6, whiteSpace: 'normal' },
+  about: { display: 'block', color: color.inkMuted, fontSize: 12, fontWeight: 400, lineHeight: '16px' },
   hint: { flexShrink: 0, color: color.inkFaint, fontSize: 12, fontWeight: 400 },
   label: {
     paddingBlock: '9px 4px',

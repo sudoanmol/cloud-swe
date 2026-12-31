@@ -29,20 +29,20 @@ export default function DeleteDialog({ id, title, isOpen, onClose }: Props) {
 
   return (
     <Dialog
-      title="Delete this chat?"
+      title={`Delete “${title ?? 'New chat'}”?`}
       isOpen={isOpen}
       onClose={close}
       foot={
         <>
-          <Button onClick={close}>Keep it</Button>
+          <Button onClick={close}>Cancel</Button>
           <Button tone="danger" disabled={isPending} onClick={() => mutate()}>
-            Delete
+            Delete chat
           </Button>
         </>
       }
     >
       <p {...stylex.props(styles.words)}>
-        “{title ?? 'New chat'}” goes for good, with its messages, its sandbox and any work there that was not pushed.
+        This also deletes its messages, its sandbox and any work that wasn’t pushed.
       </p>
       {error && (
         <p role="alert" {...stylex.props(field.error, styles.error)}>

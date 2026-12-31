@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookMarked, Box, GitBranch, Lock, Pencil, Plus } from 'lucide-react';
+import { BookMarked, Box, GitBranch, Pencil, Plus } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 
 import { branchesQuery, environmentsQuery, repositoriesQuery } from '../data/queries.ts';
@@ -23,21 +23,18 @@ export function RepoPicker() {
     <Picker
       label="Repository"
       groups={[
-        { value: '', items: [{ value: NONE, label: 'No repository' }] },
         {
-          value: 'Newest first',
-          items: (repositories ?? []).map((repository) => ({
-            value: repository.url,
-            label: repository.name,
-            icon: repository.private ? <Lock size={14} aria-label="Private" /> : <BookMarked size={14} aria-hidden />,
-          })),
+          value: '',
+          items: [
+            { value: NONE, label: 'No repository' },
+            ...(repositories ?? []).map((repository) => ({ value: repository.url, label: repository.name })),
+          ],
         },
       ]}
       value={chosen?.url ?? NONE}
       onPick={(url) => choose(url === NONE ? null : { url })}
       placeholder="Find a repository"
-      nothing={error?.message ?? (isPending ? 'Asking GitHub…' : 'No repository found.')}
-      isMono
+      nothing={error?.message ?? (isPending ? 'Loading repositories…' : 'No repository found.')}
       icon={<BookMarked size={14} aria-hidden />}
       shown={name ?? 'No repository'}
     />
@@ -69,19 +66,12 @@ export function BranchPicker({ repo, branch }: { repo: string; branch: string | 
       onPick={(name) => repoChoice.write({ url: repo, ...(name !== usual && { branch: name }) })}
       onIntent={() => void client.prefetchQuery(branchesQuery(repo))}
       placeholder="Find a branch"
-      nothing={error?.message ?? (isPending ? 'Asking GitHub…' : 'No branch found.')}
-      isMono
+      nothing={error?.message ?? (isPending ? 'Loading branches…' : 'No branch found.')}
       icon={<GitBranch size={14} aria-hidden />}
       shown={picked ?? 'Branch'}
     />
   );
 }
-
-const countOf = (count: number) => {
-  if (count === 0) return 'empty';
-
-  return count === 1 ? '1 secret' : `${count} secrets`;
-};
 
 /** Picks the secrets that the agent works with, and opens the form that makes and changes them. */
 export function EnvironmentPicker() {
@@ -102,12 +92,7 @@ export function EnvironmentPicker() {
         value={picked?.name ?? ''}
         options={[
           { value: '', label: 'No environment' },
-          ...environments.map(({ name, variables, networkSecrets }) => ({
-            value: name,
-            label: name,
-            icon: <Box size={15} aria-hidden />,
-            hint: countOf(Object.keys(variables).length + Object.keys(networkSecrets).length),
-          })),
+          ...environments.map(({ name }) => ({ value: name, label: name })),
         ]}
         onPick={(name) => choose(name || null)}
         actions={[

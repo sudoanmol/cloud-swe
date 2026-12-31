@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 
-import { color, ease, font, radius, screen } from '../tokens.stylex.ts';
+import { color, ease, radius, screen } from '../tokens.stylex.ts';
 
 export const pickerLook = stylex.create({
   button: {
@@ -22,6 +22,7 @@ export const pickerLook = stylex.create({
       [screen.pointer]: { default: color.inkMuted, ':hover': color.ink, ':is([data-popup-open])': color.ink },
     },
     cursor: 'default',
+    opacity: { default: 1, ':disabled': 0.6 },
     fontSize: 13,
     fontWeight: 500,
     outlineColor: color.sky,
@@ -34,5 +35,4 @@ export const pickerLook = stylex.create({
     transitionTimingFunction: ease.out,
     userSelect: 'none',
   },
-  mono: { fontFamily: font.mono, fontSize: 12.5, fontWeight: 400 },
 });

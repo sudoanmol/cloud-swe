@@ -30,7 +30,7 @@ export const modelsQuery = queryOptions({
   staleTime: 5 * MINUTE,
 });
 
-export type KeySource = 'client' | 'server' | 'disabled' | 'none';
+type KeySource = 'client' | 'server' | 'disabled' | 'none';
 
 /** Where a provider's key is from, if it has one. */
 export const keyQuery = (provider: ModelProvider) =>

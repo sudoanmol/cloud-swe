@@ -2,15 +2,15 @@ import type { ModelProvider } from '@cloud-swe/protocol';
 
 import type { Brand } from '../ui/mark.tsx';
 
-type About = { name: string; brand: Brand; detail: string };
+type About = { name: string; brand: Brand };
 
 export const PROVIDERS = {
-  chatgpt: { name: 'ChatGPT', brand: 'openai', detail: 'GPT models on your ChatGPT plan, no key' },
-  'opencode-go': { name: 'OpenCode Go', brand: 'opencode', detail: 'Open models on a monthly plan' },
-  anthropic: { name: 'Anthropic', brand: 'claude', detail: 'Claude Opus, Sonnet and Haiku' },
-  openai: { name: 'OpenAI', brand: 'openai', detail: 'GPT models, paid by use' },
-  google: { name: 'Google', brand: 'gemini', detail: 'Gemini models' },
-  opencode: { name: 'OpenCode Console', brand: 'opencode', detail: 'Models from many makers, prepaid' },
+  chatgpt: { name: 'ChatGPT', brand: 'openai' },
+  'opencode-go': { name: 'OpenCode Go', brand: 'opencode' },
+  anthropic: { name: 'Anthropic', brand: 'claude' },
+  openai: { name: 'OpenAI', brand: 'openai' },
+  google: { name: 'Google', brand: 'gemini' },
+  opencode: { name: 'OpenCode Console', brand: 'opencode' },
 } satisfies Record<ModelProvider, About>;
 
 /** Whose model it is, by its ID, for one that OpenCode sells. */

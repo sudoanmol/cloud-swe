@@ -64,7 +64,7 @@ const styles = stylex.create({
     paddingBlock: '14px 10px',
     paddingInline: '20px 12px',
   },
-  title: { flexGrow: 1, fontSize: 16, fontWeight: 600, lineHeight: '24px' },
+  title: { flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: 16, fontWeight: 600, lineHeight: '24px' },
   body: {
     minHeight: 0,
     overflowY: 'auto',

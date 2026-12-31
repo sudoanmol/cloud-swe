@@ -174,7 +174,6 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   await expect(shelf(page, 'Working').getByText(`About ${mark} take long`)).toBeVisible();
   const quick = row(page, `${mark} be quick`);
   await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
-  await expect(quick).toContainText('Done');
   // The buttons of a row are for who has a pointer.
   if (isMobile) return;
 
@@ -194,11 +193,11 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   await expect(settled).toBeVisible();
   await quick.hover();
   await quick.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Keep it' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(settled).toBeVisible();
   await quick.hover();
   await quick.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete chat' }).click();
   await expect(settled).toHaveCount(0);
 });
 
@@ -261,8 +260,10 @@ test('a pasted .env fills an environment, whose network secrets never come back'
 
   await expect(form.getByLabel('Value of TOKEN')).toHaveValue('secret-one');
   await expect(form.getByLabel('Value of MODE')).toHaveValue('secret two');
-  await form.getByRole('group', { name: 'Kind of TOKEN' }).getByLabel('Network').check();
-  await form.getByRole('button', { name: 'Save' }).click();
+  await form.getByRole('button', { name: 'Kind of TOKEN: Normal' }).click();
+  await page.getByRole('menuitemradio', { name: /^Network/ }).click();
+  await expect(form.getByRole('button', { name: 'Kind of TOKEN: Network' })).toBeVisible();
+  await form.getByRole('button', { name: 'Create environment' }).click();
   await expect(form).toHaveCount(0);
   await expect(page.getByRole('button', { name: `Environment: ${name}` })).toBeVisible();
 

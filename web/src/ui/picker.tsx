@@ -11,6 +11,8 @@ const PickerPopup = lazy(() => import('./picker-popup.tsx'));
 const ChoicePopup = lazy(() => import('./choice-popup.tsx'));
 
 export type Option = { value: string; label: string; icon?: ReactNode; hint?: string };
+/** One of a few, with what it means when its name doesn't say. */
+type Choice = Option & { about?: string };
 /** Options under a heading. `value` is the heading. */
 export type OptionGroup = { value: string; items: readonly Option[] };
 
@@ -25,7 +27,6 @@ export type PickerProps = {
   /** Said when the list has nothing to pick, or nothing for the words. */
   nothing: string;
   placeholder: string;
-  isMono?: boolean;
   foot?: ReactNode;
   /** The pointer or the focus is on it, so it may open soon. */
   onIntent?: () => void;
@@ -38,15 +39,16 @@ export type ChoiceProps = {
   label: string;
   shown: string;
   icon?: ReactNode;
-  options: readonly Option[];
+  options: readonly Choice[];
   value: string;
   onPick: (value: string) => void;
   actions?: readonly MenuAction[];
   align?: 'start' | 'end';
+  isDisabled?: boolean;
   style?: stylex.StyleXStyles;
 };
 
-type EarlyProps = { label: string; shown: string; icon: ReactNode; style: stylex.StyleXStyles; onPress: () => void };
+type EarlyProps = { label: string; shown: string; icon: ReactNode; style?: stylex.StyleXStyles; onPress: () => void };
 
 function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
   return (
@@ -66,15 +68,11 @@ function EarlyButton({ label, shown, icon, style, onPress }: EarlyProps) {
 /** Picks one of many, with a field that narrows them down. For a few, there is `ChoiceMenu`. */
 export function Picker(props: PickerProps) {
   const [isPressed, setPressed] = useState(false);
-  const { label, shown, icon, isMono } = props;
+  const { label, shown, icon } = props;
   const press = () => setPressed(true);
 
   return (
-    <Suspense
-      fallback={
-        <EarlyButton label={label} shown={shown} icon={icon} style={isMono && pickerLook.mono} onPress={press} />
-      }
-    >
+    <Suspense fallback={<EarlyButton label={label} shown={shown} icon={icon} onPress={press} />}>
       <PickerPopup {...props} isOpenFirst={isPressed} />
     </Suspense>
   );

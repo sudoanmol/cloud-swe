@@ -6,9 +6,6 @@ import { color, radius, screen } from '../tokens.stylex.ts';
 import { ago, useNow } from '../ui/time.ts';
 import { statusOf } from './groups.ts';
 
-const STILL = '@media (prefers-reduced-motion: reduce)';
-const lit = stylex.keyframes({ '0%, 24%': { opacity: 1 }, '25%, 100%': { opacity: 0.25 } });
-
 const styles = stylex.create({
   row: { position: 'relative', borderRadius: radius.medium },
   text: {
@@ -41,7 +38,7 @@ const styles = stylex.create({
   second: {
     display: 'flex',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     minWidth: 0,
     color: color.inkFaint,
     fontSize: { default: 12, [screen.phone]: 13 },
@@ -54,18 +51,6 @@ const styles = stylex.create({
   danger: { color: color.danger },
   quiet: { color: color.inkMuted, fontWeight: 400 },
   repo: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' },
-  dot: { flexShrink: 0, width: 6, height: 6, backgroundColor: 'currentcolor' },
-  pixels: { display: 'grid', flexShrink: 0, gridTemplateColumns: '3px 3px', gap: 1, color: color.sky },
-  pixel: {
-    width: 3,
-    height: 3,
-    backgroundColor: 'currentcolor',
-    animationDuration: '1s',
-    animationIterationCount: 'infinite',
-    animationName: { default: lit, [STILL]: 'none' },
-    animationTimingFunction: 'steps(1)',
-  },
-  after: (seconds: number) => ({ animationDelay: `${seconds - 1}s` }),
   // Over the time, for who has a pointer or comes by keyboard.
   actions: {
     position: 'absolute',
@@ -79,36 +64,26 @@ const styles = stylex.create({
   covered: { opacity: { default: 1, [screen.pointer]: { default: 1, [stylex.when.ancestor(':hover')]: 0 } } },
 });
 
-/** Four pixels that light up in turn. */
-function Pixels() {
-  return (
-    <span aria-hidden {...stylex.props(styles.pixels)}>
-      {[0, 0.25, 0.75, 0.5].map((delay) => (
-        <span key={delay} {...stylex.props(styles.pixel, styles.after(delay))} />
-      ))}
-    </span>
-  );
-}
-
 /** What a chat is at, in a word or two. */
 export function StatusText({ chat }: { chat: Pick<SessionSummary, 'run' | 'openRequests'> }) {
   const { text, tone } = statusOf(chat);
 
-  return (
-    <>
-      {tone === 'working' && <Pixels />}
-      {tone === 'attention' && <span aria-hidden {...stylex.props(styles.dot, styles.attention)} />}
-      <span {...stylex.props(styles.status, styles[tone])}>{text}</span>
-    </>
-  );
+  return <span {...stylex.props(styles.status, styles[tone])}>{text}</span>;
 }
 
-type Props = { chat: SessionSummary; isUnder?: boolean; actions?: ReactNode };
+type Props = {
+  chat: SessionSummary;
+  isUnder?: boolean;
+  /** What the heading over the row says already. */
+  isSaid?: boolean;
+  actions?: ReactNode;
+};
 
 /** One chat of the sidebar: what it is, how it stands and where it works. */
-export function ChatRow({ chat, isUnder, actions }: Props) {
+export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
   const now = useNow();
   const isSettled = chat.settledAt !== null;
+  const hasStatus = !isSettled && !isSaid;
 
   return (
     <li {...stylex.props(styles.row, stylex.defaultMarker())}>
@@ -121,10 +96,9 @@ export function ChatRow({ chat, isUnder, actions }: Props) {
             {ago(chat.updatedAt, now)}
           </time>
         </span>
-        {!(isSettled && !chat.baseRepo) && (
+        {(hasStatus || chat.baseRepo) && (
           <span {...stylex.props(styles.second)}>
-            {!isSettled && <StatusText chat={chat} />}
-            {!isSettled && chat.baseRepo && <span aria-hidden>·</span>}
+            {hasStatus && <StatusText chat={chat} />}
             {chat.baseRepo && <span {...stylex.props(styles.repo)}>{chat.baseRepo.name}</span>}
           </span>
         )}

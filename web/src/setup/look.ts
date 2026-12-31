@@ -28,7 +28,7 @@ export const setup = stylex.create({
     borderTopStyle: 'solid',
     borderTopWidth: { default: 1, ':first-child': 0 },
   },
-  line: { display: 'flex', alignItems: 'center', gap: 14, minHeight: 62, paddingBlock: 12, paddingInline: '16px 12px' },
+  line: { display: 'flex', alignItems: 'center', gap: 14, minHeight: 56, paddingBlock: 12, paddingInline: '16px 12px' },
   mark: { display: 'flex', flexShrink: 0, justifyContent: 'center', width: 20, color: color.ink },
   about: { flexGrow: 1, minWidth: 0 },
   name: { fontSize: 14, fontWeight: 500, lineHeight: '20px' },
@@ -63,6 +63,5 @@ export const setup = stylex.create({
     marginTop: 20,
   },
   wide: { flexGrow: 1 },
-  after: { marginTop: 14, textAlign: 'center' },
   link: { color: { default: color.sky, ':hover': color.ink }, fontSize: 13, fontWeight: 500 },
 });

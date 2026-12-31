@@ -6,10 +6,11 @@ import { type ClipboardEvent, useId, useState } from 'react';
 
 import { api } from '../data/api.ts';
 import { environmentsQuery } from '../data/queries.ts';
-import { color, radius, screen } from '../tokens.stylex.ts';
+import { color, screen } from '../tokens.stylex.ts';
 import { Button, IconButton } from '../ui/button.tsx';
 import { Dialog } from '../ui/dialog.tsx';
 import { field } from '../ui/field.ts';
+import { ChoiceMenu } from '../ui/picker.tsx';
 import { parseEnvFile } from './env-file.ts';
 import {
   type Change,
@@ -27,19 +28,24 @@ import {
 const styles = stylex.create({
   part: { display: 'flex', flexDirection: 'column', gap: 7, marginBottom: 22 },
   name: { maxWidth: { default: 320, [screen.phone]: 'none' } },
-  head: { display: 'flex', alignItems: 'end', gap: 12, marginBottom: 10 },
-  words: { flexGrow: 1, minWidth: 0 },
-  rows: { display: 'flex', flexDirection: 'column', gap: { default: 8, [screen.phone]: 18 } },
+  head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  rows: { display: 'flex', flexDirection: 'column' },
   row: {
     display: 'grid',
     alignItems: 'start',
-    gap: 8,
+    columnGap: 4,
     gridTemplateAreas: {
       default: '"key value kind remove" "error error error error"',
-      [screen.phone]: '"key remove" "value value" "kind kind" "error error"',
+      [screen.phone]: '"key kind remove" "value value value" "error error error"',
     },
-    gridTemplateColumns: { default: 'minmax(0, 4fr) minmax(0, 5fr) auto auto', [screen.phone]: 'minmax(0, 1fr) auto' },
-    rowGap: { default: 0, [screen.phone]: 6 },
+    gridTemplateColumns: {
+      default: 'minmax(0, 4fr) minmax(0, 5fr) 104px auto',
+      [screen.phone]: 'minmax(0, 1fr) auto auto',
+    },
+    paddingBlock: 4,
+    borderTopColor: color.line,
+    borderTopStyle: 'solid',
+    borderTopWidth: 1,
   },
   key: { gridArea: 'key' },
   value: {
@@ -56,78 +62,21 @@ const styles = stylex.create({
   },
   hidden: { WebkitTextSecurity: 'disc' },
   remove: { gridArea: 'remove', height: { default: 38, [screen.phone]: 44 } },
-  error: { gridArea: 'error', paddingTop: { default: 6, [screen.phone]: 0 } },
-  kinds: {
-    display: 'flex',
-    gap: 2,
-    height: { default: 38, [screen.phone]: 44 },
-    padding: 3,
-    backgroundColor: color.active,
-    borderRadius: radius.medium,
-    gridArea: 'kind',
-  },
-  kind: {
-    position: 'relative',
-    display: 'flex',
-    alignItems: 'center',
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingInline: 10,
-    backgroundColor: { default: 'transparent', ':has(:checked)': color.raised },
-    borderRadius: 6,
-    boxShadow: { default: 'none', ':has(:checked)': `0 1px 2px ${color.shadow}` },
-    color: { default: color.inkMuted, ':has(:checked)': color.ink },
-    fontSize: 13,
-    fontWeight: 500,
-    outlineColor: color.sky,
-    outlineStyle: { default: 'none', ':has(:focus-visible)': 'solid' },
-    outlineWidth: 2,
-    userSelect: 'none',
-  },
-  radio: { position: 'absolute', inset: 0, appearance: 'none', outline: 'none' },
-  add: { alignSelf: 'start', marginTop: 10 },
-  legend: {
-    display: 'grid',
-    gap: '4px 12px',
-    gridTemplateColumns: 'auto minmax(0, 1fr)',
-    marginTop: 20,
-    paddingTop: 16,
-    borderTopColor: color.line,
-    borderTopStyle: 'solid',
-    borderTopWidth: 1,
-  },
-  term: { fontSize: 13, fontWeight: 500, lineHeight: '18px' },
-  meaning: { margin: 0 },
+  error: { gridArea: 'error', paddingBlock: 4, paddingInline: 12 },
+  kind: { gridArea: 'kind', height: { default: 38, [screen.phone]: 44 } },
+  add: { alignSelf: 'start', marginTop: 6 },
   delete: { marginRight: 'auto' },
 });
 
-const KINDS = { normal: 'Normal', network: 'Network' } satisfies Record<Kind, string>;
+const KINDS = [
+  { value: 'normal', label: 'Normal', about: 'The agent can read it.' },
+  {
+    value: 'network',
+    label: 'Network',
+    about: 'For API keys. It is added to requests outside the sandbox, so the agent never sees it.',
+  },
+] satisfies { value: Kind; label: string; about: string }[];
 const PATHS = { normal: 'variables', network: 'network-secrets' } satisfies Record<Kind, string>;
-
-function KindSwitch({ row, onPick }: { row: Row; onPick: (kind: Kind) => void }) {
-  const group = useId();
-
-  return (
-    <fieldset
-      aria-label={`Kind of ${row.key || 'this secret'}`}
-      disabled={isSealed(row)}
-      {...stylex.props(styles.kinds)}
-    >
-      {(['normal', 'network'] as const).map((kind) => (
-        <label key={kind} {...stylex.props(styles.kind)}>
-          <input
-            type="radio"
-            name={group}
-            checked={row.kind === kind}
-            onChange={() => onPick(kind)}
-            {...stylex.props(styles.radio)}
-          />
-          {KINDS[kind]}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
 
 type RowProps = {
   row: Row;
@@ -146,7 +95,7 @@ function SecretRow({ row, isShown, onChange, onPaste, onRemove }: RowProps) {
     <li {...stylex.props(styles.row)}>
       <input
         aria-label="Name"
-        placeholder="NAME"
+        placeholder="NAME or paste .env"
         autoCapitalize="off"
         autoComplete="off"
         spellCheck={false}
@@ -155,11 +104,11 @@ function SecretRow({ row, isShown, onChange, onPaste, onRemove }: RowProps) {
         onChange={({ target }) => onChange({ key: target.value })}
         onPaste={onPaste}
         {...problem}
-        {...stylex.props(field.box, field.mono, styles.key)}
+        {...stylex.props(field.box, field.quiet, field.mono, styles.key)}
       />
       <textarea
         aria-label={`Value of ${about}`}
-        placeholder={isSealed(row) ? 'Saved. Type to replace it' : 'Value'}
+        placeholder={isSealed(row) ? 'Saved, type to replace' : 'Value'}
         autoCapitalize="off"
         autoComplete="off"
         spellCheck={false}
@@ -168,9 +117,24 @@ function SecretRow({ row, isShown, onChange, onPaste, onRemove }: RowProps) {
         onChange={({ target }) => onChange({ value: target.value })}
         onPaste={onPaste}
         {...problem}
-        {...stylex.props(field.box, field.mono, styles.value, !isShown && row.value !== '' && styles.hidden)}
+        {...stylex.props(
+          field.box,
+          field.quiet,
+          field.mono,
+          styles.value,
+          !isShown && row.value !== '' && styles.hidden,
+        )}
       />
-      <KindSwitch row={row} onPick={(kind) => onChange({ kind })} />
+      <ChoiceMenu
+        label={`Kind of ${about}`}
+        align="end"
+        options={KINDS}
+        value={row.kind}
+        shown={row.kind === 'network' ? 'Network' : 'Normal'}
+        isDisabled={isSealed(row)}
+        onPick={(kind) => onChange({ kind: kind === 'network' ? 'network' : 'normal' })}
+        style={styles.kind}
+      />
       <IconButton label={`Remove ${about}`} onClick={onRemove} style={styles.remove}>
         <X size={16} aria-hidden />
       </IconButton>
@@ -218,6 +182,40 @@ async function saveRows(name: string, before: readonly Row[], rows: readonly Row
   return { rows: [...after.values()], before: [...held, ...after.values()], problem };
 }
 
+type FootProps = {
+  isNew: boolean;
+  isSaving: boolean;
+  isBusy: boolean;
+  onDelete: () => void;
+  onCancel: () => void;
+  onSave: () => void;
+};
+
+/** What can be done with the form. Deleting asks once more, in the same button. */
+function Foot({ isNew, isSaving, isBusy, onDelete, onCancel, onSave }: FootProps) {
+  const [isSure, setSure] = useState(false);
+  const saves = isNew ? 'Create environment' : 'Save changes';
+
+  return (
+    <>
+      {!isNew && (
+        <Button
+          tone={isSure ? 'danger' : 'ghost'}
+          disabled={isBusy}
+          onClick={() => (isSure ? onDelete() : setSure(true))}
+          style={styles.delete}
+        >
+          {isSure ? 'Delete environment and secrets' : 'Delete'}
+        </Button>
+      )}
+      <Button onClick={onCancel}>Cancel</Button>
+      <Button tone="solid" disabled={isBusy} onClick={onSave}>
+        {isSaving ? 'Saving…' : saves}
+      </Button>
+    </>
+  );
+}
+
 type Props = {
   /** Undefined for a new one. */
   environment: EnvironmentView | undefined;
@@ -240,7 +238,6 @@ export default function EnvironmentForm({ environment, taken, isOpen, onClose, o
   const [nameError, setNameError] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [isShown, setShown] = useState(false);
-  const [isDeleting, setDeleting] = useState(false);
 
   const change = (id: string, changed: Partial<Row>) =>
     setRows((held) => held.map((row) => (row.id === id ? { ...row, error: undefined, ...changed } : row)));
@@ -292,7 +289,6 @@ export default function EnvironmentForm({ environment, taken, isOpen, onClose, o
     if (result.isFine && !wrongName) save.mutate(result.rows);
   };
 
-  const isBusy = save.isPending || remove.isPending;
   const failure = problem ?? save.error?.message ?? remove.error?.message;
 
   return (
@@ -302,22 +298,14 @@ export default function EnvironmentForm({ environment, taken, isOpen, onClose, o
       isOpen={isOpen}
       onClose={onClose}
       foot={
-        <>
-          {environment && (
-            <Button
-              tone={isDeleting ? 'danger' : 'ghost'}
-              disabled={isBusy}
-              onClick={() => (isDeleting ? remove.mutate() : setDeleting(true))}
-              style={styles.delete}
-            >
-              {isDeleting ? 'Delete it with its secrets' : 'Delete'}
-            </Button>
-          )}
-          <Button onClick={onClose}>Cancel</Button>
-          <Button tone="solid" disabled={isBusy} onClick={submit}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </>
+        <Foot
+          isNew={!environment}
+          isSaving={save.isPending}
+          isBusy={save.isPending || remove.isPending}
+          onDelete={() => remove.mutate()}
+          onCancel={onClose}
+          onSave={submit}
+        />
       }
     >
       {!environment && (
@@ -344,10 +332,7 @@ export default function EnvironmentForm({ environment, taken, isOpen, onClose, o
         </div>
       )}
       <div {...stylex.props(styles.head)}>
-        <div {...stylex.props(styles.words)}>
-          <h3 {...stylex.props(field.label)}>Secrets</h3>
-          <p {...stylex.props(field.note)}>Paste a whole .env file into a name, and it fills the rows.</p>
-        </div>
+        <h3 {...stylex.props(field.label)}>Secrets</h3>
         <IconButton label={isShown ? 'Hide the values' : 'Show the values'} onClick={() => setShown(!isShown)}>
           {isShown ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
         </IconButton>
@@ -379,15 +364,6 @@ export default function EnvironmentForm({ environment, taken, isOpen, onClose, o
           {failure}
         </p>
       )}
-      <dl {...stylex.props(styles.legend)}>
-        <dt {...stylex.props(styles.term)}>Normal</dt>
-        <dd {...stylex.props(field.note, styles.meaning)}>An environment variable. The agent can read its value.</dd>
-        <dt {...stylex.props(styles.term)}>Network</dt>
-        <dd {...stylex.props(field.note, styles.meaning)}>
-          For an API key. The agent never sees it: it is added to requests outside the sandbox, and only for hosts that
-          you allow when the agent asks.
-        </dd>
-      </dl>
     </Dialog>
   );
 }

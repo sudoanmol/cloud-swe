@@ -7,7 +7,7 @@ import { type FormEvent, useState } from 'react';
 
 import { api } from '../data/api.ts';
 import { PROVIDERS } from '../data/providers.ts';
-import { keyQuery, type KeySource, modelsQuery } from '../data/queries.ts';
+import { keyQuery, modelsQuery } from '../data/queries.ts';
 import { color } from '../tokens.stylex.ts';
 import { Button } from '../ui/button.tsx';
 import { field } from '../ui/field.ts';
@@ -68,8 +68,8 @@ function KeyForm({ provider, onDone }: { provider: ModelProvider; onDone: () => 
           onChange={({ target }) => setKey(target.value)}
           {...stylex.props(field.box, field.mono)}
         />
-        <Button tone="solid" type="submit" disabled={isPending || !key.trim()} style={setup.beside}>
-          Save
+        <Button type="submit" disabled={isPending || !key.trim()} style={setup.beside}>
+          Save key
         </Button>
       </form>
       {error && (
@@ -77,9 +77,6 @@ function KeyForm({ provider, onDone }: { provider: ModelProvider; onDone: () => 
           {error.message}
         </p>
       )}
-      <p {...stylex.props(field.note)}>
-        Kept encrypted on your server. No page can read it back, and no sandbox ever gets it.
-      </p>
     </div>
   );
 }
@@ -114,8 +111,7 @@ function ChatGptForm({ signIn, onDone }: { signIn: SignIn; onDone: () => void })
           </a>
           .
         </li>
-        <li>It ends on a page that does not load. That is how it should be.</li>
-        <li>Copy that page’s address and paste it here, within 10 minutes.</li>
+        <li>The last page won’t load. Copy its address and paste it here within 10 minutes.</li>
       </ol>
       <form onSubmit={submit} {...stylex.props(setup.form)}>
         <input
@@ -128,8 +124,8 @@ function ChatGptForm({ signIn, onDone }: { signIn: SignIn; onDone: () => void })
           onChange={({ target }) => setAddress(target.value)}
           {...stylex.props(field.box, field.mono)}
         />
-        <Button tone="solid" type="submit" disabled={isPending || !address.trim()} style={setup.beside}>
-          Finish
+        <Button type="submit" disabled={isPending || !address.trim()} style={setup.beside}>
+          Finish sign-in
         </Button>
       </form>
       {error && (
@@ -141,14 +137,8 @@ function ChatGptForm({ signIn, onDone }: { signIn: SignIn; onDone: () => void })
   );
 }
 
-const saysOf = (source: KeySource, provider: ModelProvider) => {
-  if (source === 'server') return 'Already on the server';
-
-  return provider === 'chatgpt' ? 'Signed in' : 'Key added';
-};
-
 function ProviderRow({ provider }: { provider: ModelProvider }) {
-  const { name, brand, detail } = PROVIDERS[provider];
+  const { name, brand } = PROVIDERS[provider];
   const { data: source } = useQuery(keyQuery(provider));
   const [isOpen, setOpen] = useState(false);
   const changed = useChanged(provider);
@@ -180,14 +170,11 @@ function ProviderRow({ provider }: { provider: ModelProvider }) {
         <span {...stylex.props(setup.mark)}>
           <Mark brand={brand} size={20} />
         </span>
-        <div {...stylex.props(setup.about)}>
-          <p {...stylex.props(setup.name)}>{name}</p>
-          <p {...stylex.props(setup.detail)}>{detail}</p>
-        </div>
+        <p {...stylex.props(setup.about, setup.name)}>{name}</p>
         {hasKey && (
           <span {...stylex.props(setup.done)}>
             <Check size={15} aria-hidden />
-            {saysOf(source, provider)}
+            Connected
           </span>
         )}
         {source === 'client' && (
@@ -221,7 +208,7 @@ export function ModelStep({ onBack }: { onBack: () => void }) {
   return (
     <>
       <h1 {...stylex.props(setup.title)}>Connect a model</h1>
-      <p {...stylex.props(setup.subtitle)}>One is enough to start. You can change this later.</p>
+      <p {...stylex.props(setup.subtitle)}>One is enough to start.</p>
       {GROUPS.map((group) => (
         <section key={group.name} aria-label={group.name}>
           <h2 {...stylex.props(setup.group)}>{group.name}</h2>

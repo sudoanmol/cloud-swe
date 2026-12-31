@@ -165,7 +165,7 @@ function Shelf({
       <h2>
         <button type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} {...stylex.props(styles.label)}>
           {name}
-          {count !== undefined && <span {...stylex.props(styles.count)}>{count}</span>}
+          {!isOpen && count !== undefined && <span {...stylex.props(styles.count)}>{count}</span>}
           <ChevronRight size={13} aria-hidden {...stylex.props(styles.chevron, isOpen && styles.turned)} />
         </button>
       </h2>
@@ -174,7 +174,7 @@ function Shelf({
   );
 }
 
-function Families({ families }: { families: readonly Family[] }) {
+function Families({ families, isBusy }: { families: readonly Family[]; isBusy?: boolean }) {
   return (
     <ul {...stylex.props(styles.list)}>
       {families.flatMap(({ chat, subagents }) =>
@@ -183,6 +183,8 @@ function Families({ families }: { families: readonly Family[] }) {
             key={one.id}
             chat={one}
             isUnder={one !== chat}
+            // Done is what a chat under "Needs you" is, and working one under "Working", unless it says more.
+            isSaid={one.openRequests === 0 && (one.run.kind === 'completed' || (isBusy && one.run.kind === 'running'))}
             actions={isWorking(one) ? undefined : <SettleButton id={one.id} isSettled={false} />}
           />
         )),
@@ -312,16 +314,13 @@ export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; on
       <nav aria-label="Chats" {...stylex.props(styles.lists)}>
         {needsYou.length > 0 && (
           <section aria-label="Needs you">
-            <h2 {...stylex.props(styles.label)}>
-              Needs you
-              <span {...stylex.props(styles.count)}>{needsYou.length}</span>
-            </h2>
+            <h2 {...stylex.props(styles.label)}>Needs you</h2>
             <Families families={needsYou} />
           </section>
         )}
         {working.length > 0 && (
           <Shelf name="Working" count={working.length} open={workingOpen} isFirst>
-            <Families families={working} />
+            <Families families={working} isBusy />
           </Shelf>
         )}
         {done.length > 0 && (
