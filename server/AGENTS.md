@@ -77,7 +77,7 @@ Boat has no flag: its test must run beside the service that holds the tunnels, o
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 
-**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, and with `--opencode` or `--opencode-go` for an account there. It prints what each request read and cost. ChatGPT has no flag, because only a person signs in to it: run a chat on it and see that the server logs no `Prompt cache lost`. Google promises no cache, so run a failure at Gemini once more before you look for a bug.
+**Before a deploy that changes the harness, the prompts, the tools or pi-ai,** see that every provider still reads a chat from its cache: `bun --env-file=.env scripts/test.mjs --anthropic --google --openai server/test/live/cache-live.test.ts`, and with `--opencode` or `--opencode-go` for an account there. It prints what each request read and cost. ChatGPT has no flag, because only a person signs in to it: run a chat on it and see that the server logs no `Prompt cache lost`. Google promises no cache, so run a failure at Gemini once more before you look for a bug. It also adds about 420 tokens of its own to some requests, and the next one without them can miss: a request that was billed for that many more than Google's free `countTokens` finds in its body is such a one.
 
 ### Benchmark
 
