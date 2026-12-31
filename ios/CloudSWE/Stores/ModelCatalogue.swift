@@ -38,20 +38,13 @@ final class ModelCatalogue {
         return ThinkingEffort.allCases.filter { model?.efforts.contains($0.rawValue) == true }
     }
 
-    /// The choice as the server takes it: a model it no longer lists becomes the standard one or else the first of the
-    /// same provider, and an effort the model doesn't take becomes the strongest it does below that. Unchanged until the
-    /// server has answered, and while the provider lists nothing because it has no key: the app then asks for the key,
-    /// and never has somebody else pay instead.
+    /// The choice as the server takes it: an effort the model doesn't take becomes the strongest it does below that. A
+    /// model that isn't listed stays as it is. A newer one took its place, and the server still runs it, or its provider
+    /// has no key, which the app then asks for. Another model could cost many times as much, or have somebody else paid.
     func offered(_ choice: ModelChoice) -> ModelChoice {
-        guard answer.value != nil else { return choice }
-        var choice = choice
-        if model(choice.id, from: choice.provider.rawValue) == nil {
-            guard let models = groups.first(where: { $0.provider == choice.provider })?.models else { return .standard }
-            guard let first = models.first else { return choice }
-            choice.id = models.first { $0.id == ModelChoice.standard.id }?.id ?? first.id
-        }
         let taken = efforts(for: choice)
-        guard let effort = choice.effort, !taken.contains(effort) else { return choice }
+        guard !taken.isEmpty, let effort = choice.effort, !taken.contains(effort) else { return choice }
+        var choice = choice
         choice.effort = ThinkingEffort.allCases.prefix { $0 != effort }.last(where: taken.contains) ?? taken.first
         return choice
     }

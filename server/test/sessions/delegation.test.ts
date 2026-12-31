@@ -8,7 +8,7 @@ import { closeTask, send, thread } from '../../src/harness/threads.ts';
 import { sessionCreation } from '../../src/sandboxes/store.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, providerError } from '../support/model-answer.ts';
-import { FAKE_KEYS, PAYERS } from '../support/prompt-cache.ts';
+import { PAYERS } from '../support/prompt-cache.ts';
 import { isSubagents, toolResults } from '../support/provider-request.ts';
 import { answering } from '../support/providers.ts';
 import { call, model, messageFrom, runEnded, userMessage, waitFor } from '../support/rig.ts';
@@ -323,7 +323,7 @@ test("a subagent has its parent's model and effort, unless the call names others
   assert.match(answers[5] ?? '', /no model claude-haiku-5-5\./, 'refused before a sandbox is looked for');
 });
 
-test('an agent lists the models of one provider at a time, its own first, and a subagent runs at the one it names', async () => {
+test('an agent lists the models of all who are paid, from cheap to dear, and a subagent runs at the one it names', async () => {
   const listed: string[] = [];
 
   const world = answering(({ body, results }) => {
@@ -333,11 +333,8 @@ test('an agent lists the models of one provider at a time, its own first, and a 
     return { text: 'Asked', calls: steps.shift() ?? [] };
   });
 
-  const list = (args = {}) => call('tool_call', { tool: 'model_list', arguments: args });
-
   const steps = [
-    [list()],
-    [list({ provider: 'opencode-go' })],
+    [call('tool_call', { tool: 'model_list', arguments: {} })],
     [
       call('delegate_task', { title: 'Same', task: 'Say hello', isolation: 'shared' }),
       call('delegate_task', {
@@ -349,7 +346,7 @@ test('an agent lists the models of one provider at a time, its own first, and a 
     ],
   ];
 
-  await using rig = await lifecycleRig(FAKE_KEYS);
+  await using rig = await lifecycleRig({ OPENCODE_API_KEY: 'fake-key' });
   rig.setAnswer(world.answer);
   rig.setIntercept(({ host, path }) => {
     if (host !== 'opencode.ai') return undefined;
@@ -373,14 +370,22 @@ test('an agent lists the models of one provider at a time, its own first, and a 
     ]),
   );
   await rig.settled(id);
-  assert.match(
-    listed[0] ?? '',
-    /efforts:\nopencode\/deepseek-v4\.1-flash: .*, low high max\nopencode\/claude-haiku-5-5: .*\nopencode\/gpt-6\.3-astra: .*\nThe user also pays for these providers: anthropic, google, openai, opencode-go$/,
-  );
-  // Go doesn't have the model that the server can run only at the others.
-  assert.match(
-    listed[1] ?? '',
-    /efforts:\nopencode-go\/claude-haiku-5-5: .*\nopencode-go\/deepseek-v4\.1-flash: .*\nThe user/,
+  const lines = (listed[0] ?? '').split('\n');
+  assert.match(lines[0] ?? '', /^You run at opencode\/gpt-6\.3-astra\./);
+  assert.match(lines[2] ?? '', /^opencode\/deepseek-v4\.1-flash: 0\.12, 0\.48, low high max$/);
+  assert.deepEqual(
+    lines.slice(2).map((line) => line.split(':')[0]),
+    [
+      'opencode/deepseek-v4.1-flash',
+      'anthropic/claude-haiku-5-5',
+      'opencode/claude-haiku-5-5',
+      'opencode-go/claude-haiku-5-5',
+      'opencode-go/deepseek-v4.1-flash',
+      'anthropic/claude-sonnet-5-6',
+      'anthropic/claude-opus-5-6',
+      'anthropic/claude-fable-5-2',
+      'opencode/gpt-6.3-astra',
+    ],
   );
   assert.deepEqual(world.refused, []);
 });

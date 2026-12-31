@@ -238,24 +238,24 @@ export const modelTool = (host: Paying & Pick<ToolHost, 'modelLists'>) =>
   defineTool({
     name: 'model_list',
     description:
-      'List the models that a subagent can run at with `delegate_task`, from cheap to dear: those of the provider that pays for you, or of another one that the user pays for.',
-    parameters: z.object({ provider: ModelProvider.optional().describe('Leave out for your own') }),
+      'List the models that a subagent can run at with `delegate_task`, from cheap to dear, of every provider that the user pays for.',
+    parameters: z.object({}),
     replay: 'safe',
-    async execute({ provider = ownModel(host).provider }) {
-      needPayer(host, provider);
-      const others = ModelProvider.options.filter(
-        (one) => one !== provider && host.credentials.modelStatus(one).configured,
+    async execute() {
+      const own = ownModel(host);
+      const lists = ModelProvider.options.map(async (provider) =>
+        (await host.modelLists.of(provider)).map((model) => ({ ...model, provider })),
       );
-      const models = (await host.modelLists.of(provider)).toSorted((one, other) => one.cost.output - other.cost.output);
+      const models = (await Promise.all(lists)).flat().toSorted((one, other) => one.cost.output - other.cost.output);
 
       return text(
         [
+          `You run at ${own.provider}/${own.id}. What is before the slash says who is paid.`,
           'Name, dollars for a million tokens in and out, efforts:',
           ...models.map(
             (model) =>
-              `${provider}/${model.id}: ${model.cost.input}, ${model.cost.output}, ${effortsOf(model).join(' ')}`,
+              `${model.provider}/${model.id}: ${model.cost.input}, ${model.cost.output}, ${effortsOf(model).join(' ')}`,
           ),
-          ...(others.length > 0 ? [`The user also pays for these providers: ${others.join(', ')}`] : []),
         ].join('\n'),
       );
     },

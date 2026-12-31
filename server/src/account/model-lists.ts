@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { logCallFailed } from '../lib/errors.ts';
 import type { Services } from '../services.ts';
 import type { Credentials } from './credentials.ts';
+import { currentModels } from './current-models.ts';
 import { effortsOf, PROVIDERS } from './models.ts';
 
 /** How long a provider's list is kept, and how long it isn't asked again after it gave none. */
@@ -55,12 +56,11 @@ const LISTS: Record<ModelProvider, List> = {
   google: {
     url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',
     headers: (secret) => ({ 'x-goog-api-key': secret }),
-    // It gives no dates, and has its older models first. The previews, some of them for robots, come after all others.
+    // It gives no dates, and has its older models first.
     ids: (answer) =>
       Google.parse(answer)
         .models.map(({ name }) => name.replace(/^models\//, ''))
-        .toReversed()
-        .toSorted((one, other) => Number(one.includes('-preview')) - Number(other.includes('-preview'))),
+        .toReversed(),
   },
   openai: {
     url: 'https://api.openai.com/v1/models',
@@ -124,8 +124,8 @@ export class ModelLists {
   }
 
   /**
-   * The models that the account has at a provider and the server can run; none without a key or a sign-in. A provider that
-   * can't be asked now has the models it had before, or all that the server knows of there. That also goes for a sign-in
+   * The current models that the account has at a provider and the server can run; none without a key or a sign-in. A
+   * provider that can't be asked now has the models it had before, or all that the server knows of there. That also goes for a sign-in
    * whose token has ended, until a chat renews it.
    */
   async of(provider: ModelProvider): Promise<readonly Model<Api>[]> {
@@ -148,7 +148,7 @@ export class ModelLists {
       ),
     );
 
-    return ids.flatMap((id) => known.find((model) => model.id === id) ?? []);
+    return currentModels(ids.flatMap((id) => known.find((model) => model.id === id) ?? []));
   }
 }
 

@@ -122,13 +122,14 @@ struct NewChatModelTests {
         #expect(rig.created.first?.environment == nil)
     }
 
-    @Test func aStoredModelTheServerDroppedStartsOnTheProvidersFirstAtTheSameEffort() async throws {
+    @Test func aStoredModelThatIsNoLongerListedStillStartsTheChat() async throws {
         let rig = try NewChatRig()
         rig.defaults.set("claude-sonnet-5-5", forKey: "defaultModel")
         rig.defaults.set(ThinkingEffort.low.rawValue, forKey: "defaultEffort")
         await rig.model.catalogue.answer.refresh()
         try await rig.send()
-        #expect(rig.created.first?.model == Sample.opus(.low))
+        let stored = ModelChoice(provider: .anthropic, id: "claude-sonnet-5-5", effort: .low)
+        #expect(rig.created.first?.model == stored)
     }
 
     @Test func withoutAKnownStoredModelStartsOnOpusAtHigh() throws {

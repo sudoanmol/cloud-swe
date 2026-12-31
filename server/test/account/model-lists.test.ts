@@ -4,6 +4,7 @@ import test from 'node:test';
 import { ListModelsResponse, type ModelProvider } from '@cloud-swe/protocol';
 import { Clock, Effect } from 'effect';
 
+import { currentModels } from '../../src/account/current-models.ts';
 import { ModelLists } from '../../src/account/model-lists.ts';
 import { PROVIDERS } from '../../src/account/models.ts';
 import { FAKE_KEYS, paying, TOKENS } from '../support/prompt-cache.ts';
@@ -72,7 +73,7 @@ test("GET /v1/models has each provider's own list for the key it has, as far as 
     listed.map(({ provider, configured, models }) => [provider, configured, models.map(({ id }) => id)]),
     [
       ['anthropic', false, []],
-      ['google', true, ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-robotics-er-2-preview']],
+      ['google', true, ['gemini-4-neon']],
       ['openai', true, ['gpt-6.3-astra', 'gpt-6.2-sol']],
       ['chatgpt', false, []],
       ['opencode', true, ['deepseek-v4.1-flash', 'claude-haiku-5-5', 'kimi-k3']],
@@ -117,7 +118,7 @@ test('a provider that gives no list has the models it had, or else all that the 
     Effect.runPromise(Effect.provideService(work, Clock.Clock, clock)),
   );
   const ids = async (provider: ModelProvider) => (await lists.of(provider)).map(({ id }) => id);
-  const known = PROVIDERS.anthropic.getModels().map(({ id }) => id);
+  const known = currentModels(PROVIDERS.anthropic.getModels()).map(({ id }) => id);
   const own = ['claude-sonnet-5-6', 'claude-haiku-5-5'];
   let isDown = true;
   let asked = 0;
@@ -172,7 +173,7 @@ test('a plan keeps its list when its token was renewed and OpenAI gives none, an
     tokens = { ...TOKENS, access: 'renewed-token' };
     assert.equal(await count(), 1);
     tokens = { ...TOKENS, access: 'token-of-another', clientId: 'another-client' };
-    assert.equal(await count(), PROVIDERS.chatgpt.getModels().length);
+    assert.equal(await count(), currentModels(PROVIDERS.chatgpt.getModels()).length);
   } finally {
     globalThis.fetch = realFetch;
   }

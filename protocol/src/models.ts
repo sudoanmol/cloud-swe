@@ -36,7 +36,7 @@ const AvailableModel = z.strictObject({
 });
 
 // GET /v1/models: every provider in the picker's order. `configured` is whether its key is set, or the person is signed in
-// there. Its models are those that the provider itself lists for that account and the server can run, the newest first as
+// there. Its models are the current ones of those that the provider itself lists for that account and the server can run, the newest first as
 // far as the provider says. One that isn't configured has none.
 export const ListModelsResponse = z.strictObject({
   providers: z.array(

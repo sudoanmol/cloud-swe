@@ -35,21 +35,19 @@ struct ModelCatalogueTests {
         #expect(catalogue.name(ofModel: "large", from: "mistral") == "Large")
     }
 
-    @Test func aChoiceStaysWithItsProviderWhenTheKeyIsGone() async {
+    @Test func aModelThatIsNotListedStaysChosen() async {
         let catalogue = ModelCatalogue(service: account(.anthropic))
         await catalogue.answer.refresh()
-        #expect(catalogue.offered(Sample.carbon(.high)) == Sample.carbon(.high))
+        #expect(catalogue.offered(Sample.carbon(.high)) == Sample.carbon(.high), "its provider has no key")
+        let older = ModelChoice(provider: .anthropic, id: "claude-haiku-5", effort: .max)
+        #expect(catalogue.offered(older) == older, "a newer one took its place")
+        #expect(catalogue.efforts(for: older).isEmpty)
     }
 
     @Test func aChoiceBecomesOneTheServerTakes() async {
         let catalogue = ModelCatalogue(service: account(.anthropic, .google))
-        let dropped = ModelChoice(provider: .google, id: "gemini-3-pro", effort: .max)
-        #expect(catalogue.offered(dropped) == dropped)
+        #expect(catalogue.offered(Sample.carbon(.max)) == Sample.carbon(.max), "the server has not answered yet")
         await catalogue.answer.refresh()
-        #expect(catalogue.offered(dropped) == Sample.carbon(.high))
-        let replaced = ModelChoice(provider: .anthropic, id: "claude-sonnet-5-5", effort: .medium)
-        #expect(catalogue.offered(replaced) == Sample.opus(.medium))
-        #expect(catalogue.efforts(for: dropped).isEmpty)
         #expect(catalogue.offered(Sample.sonnet(.max)) == Sample.sonnet(.max))
         #expect(catalogue.offered(Sample.carbon()) == Sample.carbon())
         #expect(catalogue.offered(Sample.carbon(.low)) == Sample.carbon(.low))
