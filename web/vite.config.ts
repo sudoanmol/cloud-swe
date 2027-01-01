@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import type { IncomingHttpHeaders } from 'node:http';
+
 import babel from '@rolldown/plugin-babel';
 import stylex from '@stylexjs/unplugin';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
@@ -10,6 +13,9 @@ import { oneHighlighter } from './scripts/one-highlighter.ts';
 /** The address of the settings (`APP_URL`), so that GitHub's sign-in comes back to this page. The server is behind it. */
 const PORT = 8787;
 const SERVER = 'http://localhost:8788';
+const PAGE = new URL('dist/index.html', import.meta.url);
+
+const isPhone = (headers: IncomingHttpHeaders) => /iPhone|Android/.test(headers['user-agent'] ?? '');
 
 export default defineConfig({
   plugins: [
@@ -31,7 +37,12 @@ export default defineConfig({
     watch: { ignored: ['**/.playwright/**', '**/dist/**'] },
     // Read before they are asked for, so that the first visit to a page doesn't wait for them either.
     warmup: { clientFiles: ['src/**/*.tsx'] },
-    proxy: { '/v1': { target: SERVER, ws: true } },
+    proxy: {
+      '/v1': { target: SERVER, ws: true },
+      // A phone gets the last build, from the server. What is here are hundreds of files that it can't keep, which took
+      // 10 seconds over the tailnet each time it opened the app.
+      '/': { target: SERVER, bypass: ({ url, headers }) => (isPhone(headers) && existsSync(PAGE) ? undefined : url) },
+    },
   },
   build: {
     manifest: true,

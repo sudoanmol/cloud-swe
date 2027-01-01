@@ -27,7 +27,7 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 
 ## Commands
 
-From the root: `bun run dev` starts the server and this, at `http://localhost:8787`, which is `APP_URL` too, so signing in comes back here. The server itself is behind it, on 8788. To open it on a phone too, run `tailscale serve --bg --https=8787 http://localhost:8787`, make `https://<machine>.<tailnet>.ts.net:8787` the `APP_URL`, and add its callback to the GitHub App. That is then the address on every device: signing in and changes are refused at `localhost`. `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
+From the root: `bun run dev` starts the server and this, at `http://localhost:8787`, which is `APP_URL` too, so signing in comes back here. The server itself is behind it, on 8788. To open it on a phone too, run `tailscale serve --bg --https=8787 http://localhost:8787`, make `https://<machine>.<tailnet>.ts.net:8787` the `APP_URL`, and add its callback to the GitHub App. That is then the address on every device: signing in and changes are refused at `localhost`. A phone gets the last build there, once there is one, because the live version is hundreds of files that it loads anew each time, 22 MB in all. So after a change run `bun run --cwd web build` and start the server again (2026-12-31). `bun run e2e` builds and runs the browser tests (once per machine: `bun x --bun playwright install chromium webkit`, in `web/`). `bun run doctor` runs React Doctor.
 
 ## Fast is the feature (2026-12-30)
 
