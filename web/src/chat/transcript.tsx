@@ -1,5 +1,5 @@
 import type { Snapshot } from '@cloud-swe/protocol';
-import { MessageScroller } from '@shadcn/react/message-scroller';
+import { MessageScroller, useMessageScroller } from '@shadcn/react/message-scroller';
 import * as stylex from '@stylexjs/stylex';
 import { ArrowDown } from 'lucide-react';
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
@@ -10,9 +10,10 @@ import { Button } from '../ui/button.tsx';
 import { hasProblem, isAtSomething } from './doing.ts';
 import { ItemView } from './items.tsx';
 import { Now } from './now.tsx';
+import { isBusy } from './pending.ts';
 import { Problem } from './problem.tsx';
 import { spaceOver } from './space.ts';
-import { isBusy, type Item, itemsIn } from './turns.ts';
+import { type Item, itemsIn } from './turns.ts';
 
 const styles = stylex.create({
   root: {
@@ -113,6 +114,8 @@ function OlderButton({ older: { load, isPending } }: { older: Older }) {
 function endsTurn(items: readonly Item[], index: number, isOver: boolean) {
   const next = items[index + 1];
   if (items[index]?.kind !== 'text') return false;
+  // What waits to be read stands below words that still come in.
+  if (next?.kind === 'said' && next.steer === 'unread') return isOver;
 
   return next ? ['said', 'news', 'compaction'].includes(next.kind) : isOver;
 }
@@ -125,12 +128,39 @@ function letGo({ target, currentTarget }: PointerEvent) {
   if (target === currentTarget) currentTarget.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
 }
 
+/** Goes to a message that was just sent into the work, when it landed out of sight. */
+function Follow({ id }: { id: string | undefined }) {
+  const { scrollToEnd } = useMessageScroller();
+
+  useEffect(() => {
+    const item = id === undefined ? null : document.querySelector(`[data-message-id="${id}"]`);
+    const view = item?.closest('[role=region]');
+    if (!item || !view) return;
+    if (item.getBoundingClientRect().bottom > view.getBoundingClientRect().bottom) scrollToEnd({ behavior: 'auto' });
+  }, [id, scrollToEnd]);
+
+  return null;
+}
+
+/**
+ * The message that the scroller brings to the top: the newest. One sent into the work isn't, or what goes on above it
+ * would leave the page. Nor is the one that the chat opened with, once it stands: the scroller would go to it again
+ * whenever one row takes the place of another.
+ */
+function useAnchor(snapshot: Snapshot, items: readonly Item[]) {
+  const newest = items.findLast((item) => item.kind === 'said' && item.steer === undefined)?.key;
+  const [first] = useState({ snapshot, newest });
+
+  return snapshot !== first.snapshot && newest === first.newest ? undefined : newest;
+}
+
 type Props = { snapshot: Snapshot; outgoing: readonly Outgoing[]; older: Older | undefined };
 
 /** All that was said and done in a chat, and what goes on right now. */
 export default function Transcript({ snapshot, outgoing, older }: Props) {
   const { session } = snapshot;
   const items = itemsIn(snapshot, outgoing);
+  const anchor = useAnchor(snapshot, items);
   const isOver = !isBusy(session);
   const isAsking = [...session.questions, ...session.secretRequests].some(({ state }) => state === 'pending');
   // Work that goes on shows where it is, a question what led to it, and an answer from the message on that it is to.
@@ -138,6 +168,7 @@ export default function Transcript({ snapshot, outgoing, older }: Props) {
 
   return (
     <MessageScroller.Provider autoScroll defaultScrollPosition={position} scrollPreviousItemPeek={20}>
+      <Follow id={outgoing.findLast(({ mode }) => mode === 'steer')?.operationId} />
       <MessageScroller.Root {...stylex.props(styles.root)}>
         <MessageScroller.Viewport aria-label="Transcript" onPointerDown={letGo} {...stylex.props(styles.scroll)}>
           {older && <OlderButton older={older} />}
@@ -146,10 +177,15 @@ export default function Transcript({ snapshot, outgoing, older }: Props) {
               <MessageScroller.Item
                 key={item.key}
                 messageId={item.key}
-                scrollAnchor={item.kind === 'said'}
+                scrollAnchor={item.key === anchor}
                 {...stylex.props(styles.item, spaceOver(item, items[index - 1]))}
               >
-                <ItemView chat={session.id} item={item} isAnswer={endsTurn(items, index, isOver)} />
+                <ItemView
+                  chat={session.id}
+                  item={item}
+                  isLast={index === items.length - 1}
+                  isAnswer={endsTurn(items, index, isOver)}
+                />
               </MessageScroller.Item>
             ))}
             {isAtSomething(session) && (

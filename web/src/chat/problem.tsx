@@ -61,7 +61,7 @@ export function Problem({ session }: { session: Session }) {
     return (
       <button
         type="button"
-        onClick={() => void sendText(id, conversation, 'Go on.', 'steer')}
+        onClick={() => void sendText(id, conversation, 'Go on.', 'start')}
         {...stylex.props(styles.act)}
       >
         Try again

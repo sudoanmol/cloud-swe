@@ -63,6 +63,7 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  count: { flexShrink: 0, whiteSpace: 'nowrap' },
   bad: { flexShrink: 1, color: color.danger },
   chevron: {
     flexShrink: 0,
@@ -125,7 +126,7 @@ export function Fold({ label, failed, isStrong, isOpenFirst, children }: FoldPro
         {...stylex.props(styles.row, styles.opens, isStrong && styles.strong, isOpen && styles.open)}
       >
         <span {...stylex.props(styles.words)}>{label}</span>
-        {failed !== undefined && failed > 0 && <span {...stylex.props(styles.bad)}>{failed} failed</span>}
+        {failed !== undefined && failed > 0 && <span {...stylex.props(styles.bad, styles.count)}>{failed} failed</span>}
         <ChevronRight size={14} aria-hidden {...stylex.props(styles.chevron, isOpen && styles.turned)} />
       </button>
       {isOpen && children()}

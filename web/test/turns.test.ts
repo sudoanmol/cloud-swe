@@ -185,13 +185,26 @@ test('what was sent shows at once and once, and what waits for its turn is apart
   );
 
   // On its way, before and after the server says that it has it.
-  const out = (text: string, mode: 'steer' | 'followUp') => ({ operationId: `sent ${text}`, mode, text, files: [] });
+  const out = (text: string, mode: 'start' | 'steer' | 'followUp') => ({
+    operationId: `sent ${text}`,
+    mode,
+    text,
+    files: [],
+  });
   const outgoing = [out('now', 'steer'), out('also', 'steer'), out('later', 'followUp'), out('last', 'followUp')];
   assert.deepEqual(brief(itemsIn(snapshot, outgoing)), ['said go', 'said now', 'said also']);
   assert.deepEqual(
     queuedIn(snapshot, outgoing).map(({ text }) => text),
     ['later', 'last'],
   );
+
+  // Only what was sent into work that goes on waits to be read.
+  const steers = (items: readonly Item[]) => items.map((item) => (item.kind === 'said' ? item.steer : item.kind));
+  assert.deepEqual(steers(itemsIn(snapshot, outgoing)), [undefined, 'unread', 'unread']);
+  assert.deepEqual(steers(itemsIn(chat([], { pending: [message('go', 'steer')] }), [])), [undefined]);
+  assert.deepEqual(steers(itemsIn(chat([]), [out('go', 'start')])), [undefined]);
+  const read = { ...user('now'), sent: { operationId: 'sent now', steered: true } };
+  assert.deepEqual(steers(itemsIn(chat([user('go'), read], { run: 'running' }), [])), [undefined, 'read']);
 });
 
 test('work for a message that is not in the transcript yet leaves the turn before it folded', () => {

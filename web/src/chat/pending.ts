@@ -7,8 +7,17 @@ import type { Attachment } from '@cloud-swe/protocol/attachments';
 export type File = Attachment & { picture?: string | undefined };
 
 /** A message of the person's on its way to the server. */
-export type Outgoing = { operationId: string; mode: 'steer' | 'followUp'; text: string; files: readonly File[] };
+export type Outgoing = {
+  operationId: string;
+  mode: 'start' | 'steer' | 'followUp';
+  text: string;
+  files: readonly File[];
+};
 type Pending = Session['pending'][number];
+
+/** Whether the agent is at work on the chat's last turn right now. */
+export const isBusy = ({ run, compacting }: Pick<Session, 'run' | 'compacting'>) =>
+  compacting || run.kind === 'running' || run.kind === 'retrying' || run.kind === 'cancelling';
 
 export const isQueued = ({ mode, status, from }: Pending) =>
   mode === 'followUp' && status === 'queued' && from.kind === 'person';

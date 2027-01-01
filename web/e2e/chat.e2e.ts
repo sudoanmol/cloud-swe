@@ -25,7 +25,7 @@ test('a task becomes a chat, which can be followed, added to and stopped', async
   await expect(transcript(page).getByText('Working')).toBeVisible();
 
   await reply(page).fill('And then this');
-  await send(page).click();
+  await reply(page).press('ControlOrMeta+Enter');
   await expect(reply(page)).toHaveValue('');
   const queued = page.getByRole('list', { name: 'Waiting to be sent' });
   await expect(queued).toContainText('And then this');
@@ -42,6 +42,23 @@ test('a task becomes a chat, which can be followed, added to and stopped', async
   await expect(transcript(page).getByText('All done?')).toHaveCount(1);
   await page.reload();
   await expect(transcript(page).getByText('All done.')).toBeVisible();
+});
+
+test('a message sent into the work shows in the chat, and that it waits to be read', async ({ page, isMobile }) => {
+  await openChat(page, `${crypto.randomUUID().slice(0, 8)} take a while`);
+  await expect(transcript(page).getByText(/^This answer comes a word/)).toBeVisible();
+  await reply(page).fill('All done?');
+  if (isMobile) await send(page).click();
+  else await reply(page).press('Enter');
+  const waiting = transcript(page).getByText('Waiting to be read');
+  await expect(waiting).toBeVisible();
+  await expect(transcript(page).getByText('All done?')).toBeInViewport();
+  await expect(page.getByRole('list', { name: 'Waiting to be sent' })).toHaveCount(0);
+  await expect(transcript(page).getByText('All done.')).toBeVisible({ timeout: 10_000 });
+  await expect(waiting).toHaveCount(0);
+  // Reading it moves nothing out of sight.
+  await expect(transcript(page).getByText('All done.')).toBeInViewport();
+  await expect(transcript(page).getByText('All done?')).toHaveCount(1);
 });
 
 test('a question is answered in place of a message', async ({ page, isMobile }) => {
@@ -85,6 +102,21 @@ test('a chat opens from the list, and the list shows which one is open', async (
   if (isMobile) await page.getByRole('link', { name: 'All chats' }).click();
   else await expect(link).toHaveAttribute('aria-current', 'page');
   await expect(link).toBeVisible();
+});
+
+test('the changes take the place of the chat and give it back', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'A phone has room for one of them.');
+  await signIn(page);
+  await page.goto(`/chats/${await say(page, `${crypto.randomUUID().slice(0, 8)} be quick`)}?changes=beside`);
+  await expect(transcript(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Maximize' }).click();
+  await expect(transcript(page)).toBeHidden();
+  await expect(page.getByRole('link', { name: 'New chat' }).first()).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Minimize' }).click();
+  await expect(transcript(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Close the changes' }).click();
+  await expect(page.getByRole('region', { name: 'Changes' })).toHaveCount(0);
 });
 
 test.describe('without a service worker', () => {

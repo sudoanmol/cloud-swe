@@ -51,12 +51,12 @@ const QUESTION = {
 
 const PAGE = { title: 'Deliveries by attempt', html: '<h2>Nine in ten</h2><div style="height: 300px"></div>' };
 
-/** What the agent does depends on what the conversation has last: words to ask, to show a page or to take long, or none. */
+/** What the agent does depends on what the conversation has last: words to ask, to show a page, to take a while or to take long, or none. */
 function answerModel(body: string): Response {
   const titled = titledMessage(body);
   if (titled !== undefined) return titleAnswer(titled);
   const messages = JSON.stringify(JSON.parse(body).messages);
-  const cues = ['ask me', 'show me', 'take long', 'tool_result', 'All done', 'User has answered'];
+  const cues = ['ask me', 'show me', 'take a while', 'take long', 'tool_result', 'All done', 'User has answered'];
   const last = cues.map((cue) => ({ cue, at: messages.lastIndexOf(cue) })).sort((a, b) => b.at - a.at)[0];
   const cue = last && last.at >= 0 ? last.cue : undefined;
   const hasShown = messages.lastIndexOf('show_html') > messages.lastIndexOf('ask_user_question');
@@ -64,6 +64,7 @@ function answerModel(body: string): Response {
     return modelAnswer(model.id, [], { text: hasShown ? 'There it is.' : 'I asked, and wait for you.' });
   if (cue === 'ask me') return modelAnswer(model.id, [call('ask_user_question', QUESTION)], { text: 'One thing.' });
   if (cue === 'show me') return modelAnswer(model.id, [call('show_html', PAGE)]);
+  if (cue === 'take a while') return streamedAnswer(model.id, WORDS.split(/(?<= )/).slice(0, 60), 60);
   if (cue === 'take long') return streamedAnswer(model.id, WORDS.split(/(?<= )/), 60);
 
   return modelAnswer(model.id, [], { text: 'All done.' });

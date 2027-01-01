@@ -14,7 +14,8 @@ export type Setting = {
   model?: { provider: string; id: string; effort: ThinkingEffort };
 };
 
-type Mode = 'steer' | 'followUp';
+/** `start` when nothing goes on, `steer` into the work that does, `followUp` after it. */
+type Mode = 'start' | 'steer' | 'followUp';
 
 /** A message on its way to the server, which shows as if it were there. */
 export type Outgoing = Draft & { operationId: string; mode: Mode };
@@ -92,7 +93,7 @@ async function send(chat: string, conversation: string, draft: Draft, mode: Mode
     await surely(() =>
       api('POST', `/sessions/${chat}/conversations/${conversation}/messages`, {
         operationId,
-        mode,
+        mode: mode === 'start' ? 'steer' : mode,
         text,
         ...(attachments.length > 0 && { attachments }),
       }),
@@ -111,10 +112,6 @@ async function send(chat: string, conversation: string, draft: Draft, mode: Mode
     showError(error);
   }
 }
-
-/** How a message reaches a chat: while its agent works, after that work, and else right away. */
-export const modeFor = ({ kind }: Session['run']): Mode =>
-  kind === 'running' || kind === 'cancelling' || kind === 'retrying' ? 'followUp' : 'steer';
 
 /** Sends what a chat's draft holds. It shows at once, and comes back into the draft if the server doesn't take it. */
 export const sendDraft = (chat: string, conversation: string, mode: Mode) =>
@@ -136,7 +133,7 @@ export async function startChat(draft: Draft, setting: Setting) {
   // The chat has it from here on, also when sending it fails.
   writeDraft(session.id, draft);
   writeDraft(NEW, EMPTY);
-  void sendDraft(session.id, session.activeConversationId, 'steer');
+  void sendDraft(session.id, session.activeConversationId, 'start');
 
   return session.id;
 }

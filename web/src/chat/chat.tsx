@@ -25,15 +25,16 @@ const ChangesPanel = lazy(loadChanges);
 const styles = stylex.create({
   page: { display: 'flex', height: '100%' },
   chat: { display: 'flex', flexDirection: 'column', flexGrow: 1, flexBasis: 0, minWidth: 0, height: '100%' },
-  // A phone has room for one of them.
-  covered: { display: { default: 'flex', [screen.phone]: 'none' } },
+  covered: { display: { default: 'flex', [screen.narrow]: 'none' } },
+  hidden: { display: 'none' },
   changes: {
     flexShrink: 0,
-    width: { default: 'min(560px, 50%)', [screen.phone]: '100%' },
+    width: { default: 'min(560px, 50%)', [screen.narrow]: '100%' },
     borderLeftColor: color.line,
     borderLeftStyle: 'solid',
-    borderLeftWidth: { default: 1, [screen.phone]: 0 },
+    borderLeftWidth: { default: 1, [screen.narrow]: 0 },
   },
+  full: { width: '100%', borderLeftWidth: 0 },
   body: { display: 'flex', flexDirection: 'column', flexGrow: 1, minHeight: 0 },
   space: { flexGrow: 1 },
   foot: {
@@ -112,10 +113,17 @@ function Conversation({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-type Props = { live: LiveSocket; id: SessionId; isChangesOpen: boolean; onChanges: (isOpen: boolean) => void };
+/** How much room the changes have: beside the chat, or all of it. */
+export type Shown = 'beside' | 'full';
+type Props = {
+  live: LiveSocket;
+  id: SessionId;
+  changes: Shown | undefined;
+  onChanges: (next: Shown | undefined) => void;
+};
 
 /** One chat: what was said and done in it, and the next message. */
-export function Chat({ live, id, isChangesOpen, onChanges }: Props) {
+export function Chat({ live, id, changes, onChanges }: Props) {
   const { snapshot, isGone } = useConversation(live, id);
   // The list knows its name before the conversation is there.
   const { data: listed } = useQuery({
@@ -125,24 +133,30 @@ export function Chat({ live, id, isChangesOpen, onChanges }: Props) {
   if (isGone) return <NotFound />;
   const session = snapshot?.session;
   const known = session ?? listed;
-  const isBeside = isChangesOpen && session !== undefined;
+  const isOpen = changes !== undefined && session !== undefined;
+  const isFull = changes === 'full';
 
   return (
     <div {...stylex.props(styles.page)}>
-      <div {...stylex.props(styles.chat, isBeside && styles.covered)}>
+      <div {...stylex.props(styles.chat, isOpen && styles.covered, isOpen && isFull && styles.hidden)}>
         <Head
           title={known && (known.title ?? 'New chat')}
           session={session}
-          isChangesOpen={isChangesOpen}
-          onChanges={() => onChanges(true)}
+          isChangesOpen={changes !== undefined}
+          onChanges={() => onChanges('beside')}
           onChangesIntent={preloadChanges}
         />
         {snapshot && <Conversation snapshot={snapshot} />}
       </div>
-      {isBeside && (
-        <div {...stylex.props(styles.changes)}>
+      {isOpen && (
+        <div {...stylex.props(styles.changes, isFull && styles.full)}>
           <Suspense>
-            <ChangesPanel session={session} onClose={() => onChanges(false)} />
+            <ChangesPanel
+              session={session}
+              isFull={isFull}
+              onResize={() => onChanges(isFull ? 'beside' : 'full')}
+              onClose={() => onChanges(undefined)}
+            />
           </Suspense>
         </div>
       )}

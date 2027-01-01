@@ -1,9 +1,9 @@
 // The transcript as it is shown: what was said, with the work in between put together. Pure, so a test can hold it to
 // what docs/decisions.md says about folding.
 
-import type { Entry, LiveState, Session, Snapshot, ToolActivity } from '@cloud-swe/protocol';
+import type { Entry, LiveState, Snapshot, ToolActivity } from '@cloud-swe/protocol';
 
-import { type File, heldIn, isQueued, type Outgoing, readIn } from './pending.ts';
+import { type File, heldIn, isBusy, isQueued, type Outgoing, readIn } from './pending.ts';
 import { pageOf, viewOf } from './steps.ts';
 
 type Message = Extract<Entry, { kind: 'message' }>;
@@ -22,6 +22,8 @@ export type Said = {
   files: readonly File[];
   /** The chat whose agent said it, when it wasn't the person. */
   from: Extract<From, { kind: 'task' | 'message' }> | undefined;
+  /** Set when it was sent into work that went on, by whether the agent has read it. */
+  steer?: 'unread' | 'read';
 };
 
 export type Item =
@@ -45,14 +47,10 @@ const ASKS = new Set(['ask_user_question', 'request_network_secret']);
 
 const isShown = (tool: ToolActivity) => !(ASKS.has(tool.name) && !viewOf(tool).hasFailed);
 
-/** Whether the agent is at work on the chat's last turn right now. */
-export const isBusy = ({ run, compacting }: Pick<Session, 'run' | 'compacting'>) =>
-  compacting || run.kind === 'running' || run.kind === 'retrying' || run.kind === 'cancelling';
-
-function saidOf(key: string, from: From, text: string, files: readonly File[]): Item {
+function saidOf(key: string, from: From, text: string, files: readonly File[], steer?: Said['steer']): Item {
   switch (from.kind) {
     case 'person':
-      return { kind: 'said', key, text, files, from: undefined };
+      return { kind: 'said', key, text, files, from: undefined, ...(steer && { steer }) };
     case 'task':
     case 'message':
       return { kind: 'said', key, text, files, from };
@@ -186,7 +184,8 @@ function turnsOf(entries: readonly Entry[]): Turn[] {
 
     if (entry.kind === 'message' && entry.role === 'user') {
       const { from = { kind: 'person' }, sent, content } = entry;
-      const item = saidOf(sent?.operationId ?? id, from, textIn(content), filesIn(content));
+      const steer = sent?.steered ? 'read' : undefined;
+      const item = saidOf(sent?.operationId ?? id, from, textIn(content), filesIn(content), steer);
       const last = turns.at(-1);
       // Several that came together are one turn's.
       if (last && last.parts.length === 0) last.head.push(item);
@@ -218,14 +217,19 @@ function turnsOf(entries: readonly Entry[]): Turn[] {
 function unread(snapshot: Snapshot, outgoing: readonly Outgoing[]): Item[] {
   const read = readIn(snapshot);
   const held = heldIn(snapshot);
+  const isJoining = isBusy(snapshot.session);
 
   return [
     ...snapshot.session.pending
       .filter((message) => message.from.kind === 'person' && !isQueued(message) && !read.has(message.operationId))
-      .map(({ operationId, from, text, attachments }) => saidOf(operationId, from, text, attachments)),
+      .map(({ operationId, from, text, attachments, status }) =>
+        saidOf(operationId, from, text, attachments, isJoining && status === 'queued' ? 'unread' : undefined),
+      ),
     ...outgoing
-      .filter(({ operationId, mode }) => mode === 'steer' && !held.has(operationId))
-      .map(({ operationId, text, files }) => saidOf(operationId, { kind: 'person' }, text, files)),
+      .filter(({ operationId, mode }) => mode !== 'followUp' && !held.has(operationId))
+      .map(({ operationId, mode, text, files }) =>
+        saidOf(operationId, { kind: 'person' }, text, files, mode === 'steer' ? 'unread' : undefined),
+      ),
   ];
 }
 

@@ -61,6 +61,8 @@ export const radius = stylex.defineConsts({ small: '6px', medium: '8px', large: 
 /** For `@media`: one column with a page at a time, or the sidebar beside the page. */
 export const screen = stylex.defineConsts({
   phone: '@media (max-width: 799px)',
+  // No room for the changes beside the chat.
+  narrow: '@media (max-width: 1099px)',
   // Not for a finger, on which a hover stays behind after the tap.
   pointer: '@media (hover: hover) and (pointer: fine)',
 });

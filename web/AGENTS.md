@@ -51,7 +51,6 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **The chat's frame is in the first load, and its transcript, questions and changes are not** (`src/chat/parts.ts`): they bring the libraries for Markdown and diffs. The loader asks for the transcript's code together with the data.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
-
 - **Files upload as soon as they are attached,** in `src/composer/uploads.ts`, outside React: they go on when the page changes. A message may name only files whose `upload` is `ready`.
 
 ## Lessons
@@ -72,3 +71,4 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - The server holds the built app in memory: start it again after a build, also the one of the browser tests.
 - `Questionnaire` hides its first question until all have mounted, unless `defaultItem` names it. Focus set before that is lost.
 - In `MessageScroller`, what loads older messages stands outside `Content`: it knows that something came in above by the place of the first item.
+- The message scroller goes to every `scrollAnchor` that it hasn't been to as soon as one row takes the place of another, also to those that were there when the chat opened. So only the newest message is one (`useAnchor`, 2026-12-31).

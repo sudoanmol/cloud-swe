@@ -65,8 +65,8 @@ type Props = {
   isFocused?: boolean;
   /** One line high until there is more in it. */
   isLow?: boolean;
-  /** Sends the draft. Asked for only when it can be sent. */
-  onSend: () => void;
+  /** Sends the draft. Asked for only when it can be sent. `isLater`: after the work that goes on. */
+  onSend: (isLater: boolean) => void;
   /** Stops what the agent does. In place of sending while nothing is written. */
   onStop?: (() => void) | undefined;
   isSending?: boolean;
@@ -183,7 +183,7 @@ export function Composer(props: Props) {
     if (key !== 'Enter' || shiftKey || altKey || nativeEvent.isComposing) return;
     if (!hasKeyboard() && !metaKey && !ctrlKey) return;
     event.preventDefault();
-    if (isReady) onSend();
+    if (isReady) onSend(metaKey || ctrlKey);
   };
 
   // The button that was pressed goes, and the focus with it.
@@ -206,7 +206,7 @@ export function Composer(props: Props) {
       ref={form}
       onSubmit={(event) => {
         event.preventDefault();
-        if (isReady) onSend();
+        if (isReady) onSend(false);
         keepFocus();
       }}
       {...stylex.props(styles.box, isOver && styles.dropping)}

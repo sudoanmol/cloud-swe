@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { type ModelRef, nearestEffort } from '../composer/choices.ts';
 import { Composer } from '../composer/composer.tsx';
 import { EffortPicker, ModelPicker } from '../composer/model-pickers.tsx';
-import { modeFor, type Outgoing, sendDraft, stopRun } from '../composer/send.ts';
+import { type Outgoing, sendDraft, stopRun } from '../composer/send.ts';
 import { api } from '../data/api.ts';
 import { modelsQuery } from '../data/queries.ts';
 import { isWorking } from '../sidebar/groups.ts';
@@ -15,7 +15,7 @@ import { color } from '../tokens.stylex.ts';
 import { useIsPhone } from '../ui/phone.ts';
 import { baseOf } from './changes-query.ts';
 import { repoName } from './names.ts';
-import { queuedIn } from './pending.ts';
+import { isBusy, queuedIn } from './pending.ts';
 import { Queued } from './queued.tsx';
 
 const styles = stylex.create({
@@ -95,6 +95,11 @@ export function ChatBox({ snapshot, outgoing }: { snapshot: Snapshot; outgoing: 
   const runId = isWorking(session) && run.kind !== 'idle' && run.kind !== 'cancelling' ? run.runId : undefined;
   const hasPlace = !isPhone && (baseOf(session) !== undefined || session.environment !== null);
 
+  const onSend = (isLater: boolean) => {
+    const mode = isLater ? 'followUp' : 'steer';
+    void sendDraft(id, conversation, isBusy(session) ? mode : 'start');
+  };
+
   return (
     <div>
       {queued.length > 0 && <Queued session={session} messages={queued} />}
@@ -103,7 +108,7 @@ export function ChatBox({ snapshot, outgoing }: { snapshot: Snapshot; outgoing: 
         placeholder="Reply"
         isLow
         isFocused
-        onSend={() => void sendDraft(id, conversation, modeFor(run))}
+        onSend={onSend}
         onStop={runId ? () => stop({ chat: id, conversation, runId }) : undefined}
         tools={<ModelPickers session={session} />}
         strip={hasPlace ? <Places session={session} /> : undefined}

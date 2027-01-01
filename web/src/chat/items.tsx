@@ -61,11 +61,14 @@ function Steps({ chat, steps }: { chat: string; steps: readonly Step[] }) {
   );
 }
 
-/** One thing of the transcript. `isAnswer`: the last words of a turn that is over. */
-export function ItemView({ chat, item, isAnswer }: { chat: string; item: Item; isAnswer?: boolean }) {
+type Props = { chat: string; item: Item; isLast?: boolean; isAnswer?: boolean };
+
+/** One thing of the transcript. `isLast`: nothing is below it. `isAnswer`: the last words of a turn that is over. */
+export function ItemView({ chat, item, isLast, isAnswer }: Props) {
   switch (item.kind) {
     case 'said':
-      return <Said chat={chat} said={item} />;
+      // Once for all that wait.
+      return <Said chat={chat} said={item} isWaiting={isLast === true && item.steer === 'unread'} />;
     case 'news':
       return <News from={item.from} text={item.text} />;
     case 'compaction':

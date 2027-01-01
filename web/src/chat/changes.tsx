@@ -2,9 +2,11 @@ import type { Session } from '@cloud-swe/protocol';
 import type { Changes, FileChange } from '@cloud-swe/protocol/changes';
 import * as stylex from '@stylexjs/stylex';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react';
 import { useState } from 'react';
 
+import { useRemembered } from '../data/remembered.ts';
+import { sidebarOpen } from '../sidebar/choices.ts';
 import { color, font, screen } from '../tokens.stylex.ts';
 import { Button, IconButton } from '../ui/button.tsx';
 import { ChoiceMenu } from '../ui/picker.tsx';
@@ -23,9 +25,13 @@ const styles = stylex.create({
     paddingInline: { default: '8px 12px', [screen.phone]: 6 },
     paddingTop: { default: 0, [screen.phone]: 'env(safe-area-inset-top)' },
   },
+  // In the chat's place, beside the same buttons as its head.
+  apart: { paddingInlineStart: { default: 8, [screen.narrow]: { default: 128, [screen.phone]: 6 } } },
+  apartFull: { paddingInlineStart: { default: 128, [screen.phone]: 6 } },
   space: { flexGrow: 1 },
-  onPhone: { display: { default: 'none', [screen.phone]: 'inline-flex' } },
-  onDesk: { display: { default: 'inline-flex', [screen.phone]: 'none' } },
+  back: { display: { default: 'none', [screen.narrow]: 'inline-flex' } },
+  // Where there is room for both.
+  wide: { display: { default: 'inline-flex', [screen.narrow]: 'none' } },
   list: {
     flexGrow: 1,
     minHeight: 0,
@@ -149,8 +155,11 @@ function Files({ changes: { head, files, totals }, scope }: { changes: Changes; 
 
 const nameOf = (ref: string | null | undefined) => ref?.replace(/^origin\//, '') ?? 'the main branch';
 
-/** Everything that the agent changed, beside the chat or, on a phone, in its place. */
-export default function ChangesPanel({ session, onClose }: { session: Session; onClose: () => void }) {
+type Props = { session: Session; isFull: boolean; onResize: () => void; onClose: () => void };
+
+/** Everything that the agent changed, beside the chat or in its place. */
+export default function ChangesPanel({ session, isFull, onResize, onClose }: Props) {
+  const [isSidebarOpen] = useRemembered(sidebarOpen);
   const [scope, setScope] = useState<Scope>('branch');
   const { data, error, isFetching, refetch } = useQuery(changesQuery(session, scope, true));
   const { data: refs } = useQuery(refsQuery(session));
@@ -163,8 +172,8 @@ export default function ChangesPanel({ session, onClose }: { session: Session; o
 
   return (
     <section aria-label="Changes" {...stylex.props(styles.panel)}>
-      <header {...stylex.props(styles.head)}>
-        <IconButton label="Back to the chat" onClick={onClose} style={styles.onPhone}>
+      <header {...stylex.props(styles.head, !isSidebarOpen && (isFull ? styles.apartFull : styles.apart))}>
+        <IconButton label="Back to the chat" onClick={onClose} style={styles.back}>
           <ChevronLeft size={22} aria-hidden />
         </IconButton>
         <ChoiceMenu
@@ -176,7 +185,10 @@ export default function ChangesPanel({ session, onClose }: { session: Session; o
         />
         <span {...stylex.props(styles.space)} />
         {data && data.files.length > 0 && <Lines added={data.totals.added} removed={data.totals.removed} />}
-        <IconButton label="Close the changes" onClick={onClose} style={styles.onDesk}>
+        <IconButton label={isFull ? 'Minimize' : 'Maximize'} onClick={onResize} style={styles.wide}>
+          {isFull ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+        </IconButton>
+        <IconButton label="Close the changes" onClick={onClose} style={styles.wide}>
           <X size={17} aria-hidden />
         </IconButton>
       </header>

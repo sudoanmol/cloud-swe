@@ -66,6 +66,7 @@ const styles = stylex.create({
     objectFit: 'contain',
   },
   from: { color: color.inkFaint, fontSize: 12, lineHeight: '18px' },
+  waits: { color: color.inkMuted, fontSize: 12, lineHeight: '18px' },
   link: { color: { default: color.inkMuted, ':hover': color.ink }, fontWeight: 500 },
 });
 
@@ -87,8 +88,10 @@ function Bubble({ text }: { text: string }) {
   );
 }
 
+type Props = { chat: string; said: Message; isWaiting: boolean };
+
 /** What was said to the agent, and by whom when it was another agent. */
-export function Said({ chat, said: { text, files, from } }: { chat: string; said: Message }) {
+export function Said({ chat, said: { text, files, from }, isWaiting }: Props) {
   return (
     <div {...stylex.props(styles.column)}>
       {from && (
@@ -122,6 +125,7 @@ export function Said({ chat, said: { text, files, from } }: { chat: string; said
         </div>
       )}
       {text !== '' && <Bubble text={text} />}
+      {isWaiting && <p {...stylex.props(styles.waits)}>Waiting to be read</p>}
     </div>
   );
 }
