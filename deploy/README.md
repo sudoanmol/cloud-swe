@@ -42,7 +42,7 @@ The deploy then needs Go and [rustup](https://rustup.rs) on your machine, and do
 - It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. The backup has them. On a new machine there are new ones until you restore those, and a sandbox made before then can't use its network secrets.
 - It saves the snapshot that sandboxes start from, `BOAT_SNAPSHOT`, whenever something in it has changed, or its name or the key. That takes a start and about a minute. If it fails, the server and the tunnels stay as they were. To have it made again, for a newer image of Boat's, delete `/opt/cloud-swe/boat-snapshot` and deploy.
 
-Two servers on one account need a `BOAT_SNAPSHOT` each.
+Two servers on one account need a `BOAT_SNAPSHOT` each. A local server, on a Mac or Linux, can be one of them: [`scripts/dev-boat.sh`](../scripts/dev-boat.sh) runs the service and saves the snapshot.
 
 ## Your own skills
 

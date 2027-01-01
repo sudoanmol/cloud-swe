@@ -73,7 +73,7 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 | `--anthropic`, `--google`, `--openai`, `--opencode`, `--opencode-go` | That provider's models                                            | Cents       |
 | `--github --anthropic`                                               | Also a real model in a sandbox with real GitHub, secrets included | About $0.05 |
 
-Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
+Boat has no flag: its test must run beside the service that holds the tunnels: a deployed one, or `scripts/dev-boat.sh` with its `TUNNELS_SOCKET` and `BOAT_SNAPSHOT`. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/binary"
 	"errors"
 	"io"
 	"log"
@@ -19,8 +18,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // The firewall sends every connection a sandbox makes to port 443 here.
@@ -363,27 +360,6 @@ func peek(conn net.Conn) (string, net.Conn) {
 	}).Handshake()
 	_ = conn.SetReadDeadline(time.Time{})
 	return name, replayed{conn, io.MultiReader(&seen, conn)}
-}
-
-// originalTarget asks the kernel where a redirected connection was going.
-func originalTarget(conn *net.TCPConn) (netip.AddrPort, error) {
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return netip.AddrPort{}, err
-	}
-	var target netip.AddrPort
-	var failure error
-	err = raw.Control(func(fd uintptr) {
-		// The answer to SO_ORIGINAL_DST is a sockaddr_in, which fits in this struct.
-		address, err := unix.GetsockoptIPv6Mreq(int(fd), unix.IPPROTO_IP, unix.SO_ORIGINAL_DST)
-		if err != nil {
-			failure = err
-			return
-		}
-		b := address.Multiaddr
-		target = netip.AddrPortFrom(netip.AddrFrom4([4]byte(b[4:8])), binary.BigEndian.Uint16(b[2:4]))
-	})
-	return target, errors.Join(err, failure)
 }
 
 // The ranges of the firewall's `private` set (../deploy/firewall.nft), which the proxy's own connections don't pass.

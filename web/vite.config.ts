@@ -22,7 +22,13 @@ export default defineConfig({
     oneHighlighter(),
     finishBuild(),
   ],
-  server: { port: PORT, strictPort: true, proxy: { '/v1': { target: SERVER, ws: true } } },
+  server: {
+    port: PORT,
+    strictPort: true,
+    // `tailscale serve` shows it to a phone on the tailnet, under the machine's name there.
+    allowedHosts: ['.ts.net'],
+    proxy: { '/v1': { target: SERVER, ws: true } },
+  },
   build: {
     manifest: true,
     // The page's policy takes no `data:` font, which is what a small one would become.
