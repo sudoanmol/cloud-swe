@@ -54,6 +54,7 @@ async function pass(ms: number) {
   await settle();
 }
 
+// Other tests share the modules, and so the drafts.
 let chats = 0;
 let chat = '';
 const write = (text: string) => writeDraft(chat, { text, files: [] });
@@ -64,7 +65,7 @@ const say = (text: string) => {
 const run = () => ({ chat, conversation: 'c', runId: 'run' }) as unknown as Parameters<typeof stopRun>[0];
 
 beforeEach(() => {
-  chat = `chat-${++chats}`;
+  chat = `sending-${++chats}`;
   asked.length = 0;
   answer = taken;
 });
@@ -209,4 +210,27 @@ test('a chat whose start got no answer is asked for again under the same ID, als
 
   await start('Another');
   assert.notEqual(asked[5]?.body.operationId, asked[0]?.body.operationId);
+});
+
+test('what is written and attached while a chat starts goes along into it', async () => {
+  const startWith = async (meanwhile: string) => {
+    const id = `${chat} ${meanwhile}`;
+    answer = ({ path }) =>
+      path.endsWith('/sessions') ? Response.json({ session: { id, activeConversationId: 'c' } }) : taken();
+    writeDraft(NEW, { text: 'First words' });
+    const starting = startChat(readDraft(NEW), {});
+    writeDraft(NEW, { text: meanwhile });
+    await starting;
+    assert.deepEqual(readDraft(NEW), { text: '', files: [] });
+
+    return readDraft(id).text;
+  };
+  assert.equal(await startWith('First words'), '');
+  assert.equal(await startWith('First words and more'), 'and more');
+  assert.equal(await startWith('Other words'), 'Other words');
+  await settle();
+  assert.deepEqual(
+    asked.flatMap(({ body: { text } }) => text ?? []),
+    ['First words', 'First words', 'First words'],
+  );
 });

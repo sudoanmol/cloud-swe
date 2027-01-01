@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { api, ApiError } from '../data/api.ts';
 import { sendFile } from '../data/send-file.ts';
 import { stayWhile } from '../updates.ts';
-import { type Attached, pictureOf, readDraft, writeDraft, writeFile } from './draft.ts';
+import { type Attached, fileOf, pictureOf, readDraft, writeDraft, writeFile } from './draft.ts';
 import { asShown, isPhoto, plainName } from './file.ts';
 
 // Uploads start as soon as a file is attached and go on whatever page is shown, so they live outside React.
@@ -30,7 +30,6 @@ class Final extends Error {}
 class Missing extends Final {}
 
 type Job = {
-  chat: string;
   /** Has the file on the server, or finds it there. */
   attempt: (signal: AbortSignal) => Promise<Attachment>;
   /** Only this page has the file. */
@@ -64,7 +63,6 @@ function startWaiting() {
 }
 
 async function run(id: string, job: Job) {
-  const { chat } = job;
   const running = new AbortController();
   job.running = running;
   job.attempts += 1;
@@ -73,10 +71,10 @@ async function run(id: string, job: Job) {
     const stored = await job.attempt(running.signal);
     if (jobs.get(id) !== job) return;
     jobs.delete(id);
-    const shown = readDraft(chat).files.find((file) => file.id === id)?.picture;
+    const shown = fileOf(id)?.picture;
     const picture = pictureOf(stored);
     if (!picture) forget(shown);
-    writeFile(chat, id, { ...stored, picture: picture && (shown ?? picture), upload: { kind: 'ready' } });
+    writeFile(id, { ...stored, picture: picture && (shown ?? picture), upload: { kind: 'ready' } });
   } catch (error) {
     if (jobs.get(id) !== job) return;
     job.running = undefined;
@@ -86,12 +84,12 @@ async function run(id: string, job: Job) {
       const longest = RETRY_FIRST_MS * 2 ** (job.attempts - 1);
       // Spread out, so several files don't all come back at once.
       job.timer = setTimeout(() => again(job), longest * (0.5 + Math.random() / 2));
-      writeFile(chat, id, { upload: { kind: 'busy' } });
+      writeFile(id, { upload: { kind: 'busy' } });
     } else {
       if (canRetry || error instanceof Missing) job.isOver = true;
       else jobs.delete(id);
       const message = error instanceof Error ? error.message : 'It couldn’t be uploaded.';
-      writeFile(chat, id, { upload: { kind: 'failed', message, canRetry } });
+      writeFile(id, { upload: { kind: 'failed', message, canRetry } });
     }
   } finally {
     startWaiting();
@@ -109,7 +107,7 @@ function again(job: Job) {
 function restart(id: string, job: Job) {
   if (job.running) return;
   job.attempts = 0;
-  writeFile(job.chat, id, { upload: { kind: 'busy' } });
+  writeFile(id, { upload: { kind: 'busy' } });
   again(job);
 }
 
@@ -127,8 +125,8 @@ function wake() {
 window.addEventListener('online', wake);
 document.addEventListener('visibilitychange', wake);
 
-function start(id: string, { chat, attempt, isOnlyHere }: Pick<Job, 'chat' | 'attempt' | 'isOnlyHere'>) {
-  jobs.set(id, { chat, attempt, isOnlyHere, attempts: 0 });
+function start(id: string, { attempt, isOnlyHere }: Pick<Job, 'attempt' | 'isOnlyHere'>) {
+  jobs.set(id, { attempt, isOnlyHere, attempts: 0 });
   startWaiting();
 }
 
@@ -137,7 +135,7 @@ export function checkKept(chat: string) {
   for (const { id, upload } of readDraft(chat).files) {
     if (upload.kind !== 'busy' || jobs.has(id)) continue;
 
-    start(id, { chat, attempt: (signal) => look(id, signal), isOnlyHere: false });
+    start(id, { attempt: (signal) => look(id, signal), isOnlyHere: false });
   }
 }
 
@@ -184,7 +182,7 @@ export function attach(chat: string, files: readonly File[]): string[] {
 
   // Before anything is waited for, so they keep their order and their places.
   writeDraft(chat, { files: [...readDraft(chat).files, ...added.map(({ item }) => item)] });
-  for (const { file, item } of added) start(item.id, { chat, attempt: upload(chat, item, file), isOnlyHere: true });
+  for (const { file, item } of added) start(item.id, { attempt: upload(item, file), isOnlyHere: true });
 
   const names = (some: readonly File[]) => some.map(({ name }) => name).join(', ');
 
@@ -195,7 +193,7 @@ export function attach(chat: string, files: readonly File[]): string[] {
   ];
 }
 
-function upload(chat: string, { id, name }: Attached, file: File): Job['attempt'] {
+function upload({ id, name }: Attached, file: File): Job['attempt'] {
   let sent: { name: string; body: Blob } | undefined;
 
   return async (signal) => {
@@ -207,13 +205,13 @@ function upload(chat: string, { id, name }: Attached, file: File): Job['attempt'
 
     sent ??= { name, body: file };
     signal.throwIfAborted();
-    writeFile(chat, id, { upload: { kind: 'busy', percent: 0 } });
+    writeFile(id, { upload: { kind: 'busy', percent: 0 } });
 
     try {
       return await sendFile(id, sent.body, {
         name: sent.name,
         signal,
-        onPercent: (percent) => writeFile(chat, id, { upload: { kind: 'busy', percent } }),
+        onPercent: (percent) => writeFile(id, { upload: { kind: 'busy', percent } }),
       });
     } catch (error) {
       // A browser reads the file as it sends it, and doesn't say when that is what failed.

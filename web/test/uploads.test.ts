@@ -81,7 +81,7 @@ let chat = '';
 
 beforeEach(() => {
   jest.useFakeTimers();
-  chat = `chat-${++chats}`;
+  chat = `uploading-${++chats}`;
   FakeRequest.made = [];
   asked.length = 0;
   answer = () => new Response(null, { status: 204 });

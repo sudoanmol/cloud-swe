@@ -92,8 +92,14 @@ export function giveBack(chat: string, { text, files }: Draft) {
   });
 }
 
-/** Changes one file, if the draft still has it. */
-export const writeFile = (chat: string, id: string, change: Partial<Attached>) =>
-  writeDraft(chat, { files: readDraft(chat).files.map((file) => (file.id === id ? { ...file, ...change } : file)) });
+/** A file by its ID, in whichever draft has it by now: it goes along when a new chat starts. */
+export const fileOf = (id: string) => [...drafts.values()].flatMap(({ files }) => files).find((file) => file.id === id);
+
+/** Changes one file, if a draft still has it. */
+export function writeFile(id: string, change: Partial<Attached>) {
+  for (const [chat, { files }] of drafts)
+    if (files.some((file) => file.id === id))
+      writeDraft(chat, { files: files.map((file) => (file.id === id ? { ...file, ...change } : file)) });
+}
 
 export const useDraft = (chat: string) => useSyncExternalStore(subscribe, () => readDraft(chat));

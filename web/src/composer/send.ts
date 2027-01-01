@@ -169,6 +169,12 @@ const MOST_STARTS = 3;
 /** A start without an answer. The same one again has the same ID, so that it makes no second chat. */
 let started: { request: string; operationId: string } | undefined;
 
+/** What was written and attached after a draft was sent. All of the text when the sent part of it was changed too. */
+const sinceSent = (sent: Draft, now: Draft): Draft => ({
+  text: now.text.startsWith(sent.text) ? now.text.slice(sent.text.length).trimStart() : now.text,
+  files: now.files.filter(({ id }) => !sent.files.some((file) => file.id === id)),
+});
+
 /** Makes a chat from the draft of a new one, and sends it there. Returns where, as soon as the chat is there. */
 export async function startChat(draft: Draft, setting: Setting) {
   const request = JSON.stringify(setting);
@@ -179,6 +185,7 @@ export async function startChat(draft: Draft, setting: Setting) {
   });
   started = undefined;
   sendNew({ chat: session.id, conversation: session.activeConversationId }, draft, 'start');
+  writeDraft(session.id, sinceSent(draft, readDraft(NEW)));
   writeDraft(NEW, EMPTY);
 
   return session.id;
