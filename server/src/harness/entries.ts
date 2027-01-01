@@ -1,5 +1,5 @@
-import { AttachmentId, OperationId } from '@cloud-swe/protocol';
-import { ImageMediaType } from '@cloud-swe/protocol/attachments';
+import { OperationId } from '@cloud-swe/protocol';
+import { Attachment } from '@cloud-swe/protocol/attachments';
 import type {
   AssistantMessage,
   ImageContent,
@@ -11,6 +11,7 @@ import type {
 } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { attachedLines, saidOrNamed } from './attached.ts';
 import { asRead, Sender } from './said.ts';
 import { innerCall, through } from './tool-call.ts';
 
@@ -38,14 +39,10 @@ const Diagnostic = z.object({
 
 export type Diagnostic = z.infer<typeof Diagnostic>;
 
-export const StoredAttachment = z.object({ id: AttachmentId, mediaType: ImageMediaType });
-
-export type StoredAttachment = z.infer<typeof StoredAttachment>;
-
 // `operationId` is the one it was admitted with. `steered` is set when it joined a run that was going on.
 const UserContent = Sender.extend({
   text: z.string(),
-  attachments: z.array(StoredAttachment),
+  attachments: z.array(Attachment),
   operationId: OperationId,
   steered: z.boolean(),
 });
@@ -215,11 +212,14 @@ export const messageText = (content: AssistantMessage['content']): string =>
 export const isSilent = ({ content }: Pick<AssistantMessage, 'content'>): boolean =>
   content.every((block) => block.type === 'thinking' || (block.type === 'text' && block.text.trim() === ''));
 
-/** What a reader finds an entry by: the words of the person and the agents, on one line. A command's output is not. */
+/**
+ * What a reader finds an entry by: the words of the person and the agents, on one line, or the names of files that came
+ * without any. A command's output is not.
+ */
 export function spokenText(body: EntryBody): string | undefined {
   if (body.kind !== 'user' && body.kind !== 'assistant') return undefined;
   if (body.kind === 'user' && body.user.from.kind === 'command') return undefined;
-  const text = body.kind === 'user' ? body.user.text : messageText(body.message.content);
+  const text = body.kind === 'user' ? saidOrNamed(body.user) : messageText(body.message.content);
 
   return text.replace(/\s+/g, ' ').trim() || undefined;
 }
@@ -230,7 +230,7 @@ const userMessage = (content: string | (TextContent | ImageContent)[], createdAt
   timestamp: Date.parse(createdAt),
 });
 
-const imageContent = ({ id, mediaType }: StoredAttachment): ImageContent => ({
+const imageContent = ({ id, mediaType }: Attachment): ImageContent => ({
   type: 'image',
   data: imageRef(id),
   mimeType: mediaType,
@@ -288,15 +288,18 @@ const TOLD_OUTRO = 'The summary of all that happened:';
 
 const SUMMARY_OUTRO = `The messages it replaces are kept. When you need an exact detail from them, such as an error or a command, search for its words: ${through('thread_read', { search: '…' })}.`;
 
+/** What the person or another agent sent, as the agent reads it, without its pictures. */
+export const messageAsRead = (user: z.infer<typeof UserContent>): string =>
+  [asRead(user), attachedLines(user.attachments)].filter(Boolean).join('\n\n');
+
 /** An entry as the model reads it, or undefined for an answer that a stop cut off, or that a provider would refuse as empty. */
 export function modelMessage(entry: Entry): Message | undefined {
   switch (entry.kind) {
     case 'user': {
-      const { attachments } = entry.user;
-      const text = asRead(entry.user);
-      const content = [{ type: 'text' as const, text }, ...attachments.map(imageContent)];
+      const text = messageAsRead(entry.user);
+      const images = entry.user.attachments.filter(({ kind }) => kind === 'image').map(imageContent);
 
-      return userMessage(attachments.length > 0 ? content : text, entry.createdAt);
+      return userMessage(images.length > 0 ? [{ type: 'text', text }, ...images] : text, entry.createdAt);
     }
     case 'assistant':
       return entry.message.stopReason === 'aborted' || entry.message.stopReason === 'error' || isSilent(entry.message)

@@ -1,5 +1,4 @@
 import {
-  AttachmentId,
   MessageMode,
   OperationId,
   PENDING_INPUTS_LIMIT,
@@ -96,8 +95,6 @@ export type StoredActivity = z.infer<typeof StoredActivity>;
 
 export const NOTICE_LIMIT = 4000;
 
-const Attachments = z.array(AttachmentId).optional();
-
 export const CancelOperation = z.object({
   request: z.object({ operationId: OperationId, runId: RunId }),
   messageOperationIds: z.array(OperationId).min(1).max(PENDING_INPUTS_LIMIT),
@@ -109,9 +106,8 @@ export const CancelOperation = z.object({
     action: z.literal('cancel_run'),
     status: z.literal('accepted'),
     acceptedAt: Timestamp,
-    restoredMessages: z.array(
-      z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
-    ),
+    // Their attachments are on the messages themselves.
+    restoredMessages: z.array(z.object({ operationId: OperationId, mode: MessageMode, text: z.string() })),
   }),
   state: z.enum(['prepared', 'accepted']),
 });
@@ -343,9 +339,10 @@ export class SessionStore {
     return this.requireSession().worktree ? `~/${path}` : path;
   }
 
-  /** Queues a notice, unless one waits: it tells of a loss too, and the model has done nothing since. */
+  /** Queues a notice, beside any that waits. */
   addNotice(notice: string) {
-    if (this.column('pending_notice') === null) this.setColumn('pending_notice', notice);
+    const waiting = this.column('pending_notice') ?? '';
+    if (!waiting.includes(notice)) this.setColumn('pending_notice', waiting ? `${waiting}\n\n${notice}` : notice);
   }
 
   /** Takes the notice for the model's next request, set when the session's sandbox lost files or was replaced. */

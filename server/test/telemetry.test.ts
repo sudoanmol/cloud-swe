@@ -127,7 +127,7 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
 
     const { id } = await rig.create('dev');
     const image = crypto.randomUUID();
-    assert.ok((await upload(rig.base(), id, image, picture)).ok);
+    assert.ok((await upload(rig.base(), image, picture)).ok);
     // As JSON, which a trace holds as JSON again.
     const print = `echo '${JSON.stringify([MODEL_KEY, VARIABLE, NETWORK])}'; printf '${picture.toString('base64')}'`;
 

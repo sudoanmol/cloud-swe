@@ -290,4 +290,50 @@ export const MIGRATIONS = [
   ALTER TABLE sessions DROP COLUMN archived_at;
   ALTER TABLE sessions ADD COLUMN settled_at TEXT AS (record ->> 'settledAt');
   `,
+  `
+  -- Files the person attached that no message names yet (images/uploads.ts). They are of no chat. created_at is in
+  -- milliseconds.
+  CREATE TABLE uploads (
+    id TEXT PRIMARY KEY,
+    record TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) STRICT, WITHOUT ROWID;
+
+  DELETE FROM attachments WHERE unsent_order IS NOT NULL;
+  ALTER TABLE attachments DROP COLUMN unsent_order;
+  -- The workspace whose sandbox has the file, as far as is known (images/placing.ts).
+  ALTER TABLE attachments ADD COLUMN placed_in TEXT;
+
+  -- Images had no name, and a message kept only their type. What a tool returned is named by no message.
+  UPDATE attachments SET record = json_set(json_remove(record, '$.sent'), '$.name', (
+    SELECT 'image.' || replace(substr(
+      coalesce(attachments.record ->> '$.original.mediaType', attachments.record ->> '$.model.mediaType'), 7
+    ), 'jpeg', 'jpg') FROM (
+      SELECT value FROM entries, json_each(entries.content_json, '$.attachments')
+        WHERE entries.session_id = attachments.session_id AND entries.kind = 'user'
+      UNION ALL
+      SELECT value FROM inputs, json_each(inputs.attachments_json) WHERE inputs.session_id = attachments.session_id
+    ) AS sent WHERE sent.value ->> 'id' = attachments.id LIMIT 1
+  ));
+
+  UPDATE entries SET content_json = json_set(content_json, '$.attachments', json((
+    SELECT json_group_array(json_object(
+      'id', item.value ->> 'id', 'kind', 'image', 'name', file.record ->> 'name',
+      'mediaType', coalesce(file.record ->> '$.original.mediaType', file.record ->> '$.model.mediaType'),
+      'bytes', coalesce(file.record ->> '$.original.bytes', file.record ->> '$.model.bytes')
+    ) ORDER BY item.key)
+    FROM json_each(entries.content_json, '$.attachments') AS item
+    JOIN attachments AS file ON file.session_id = entries.session_id AND file.id = item.value ->> 'id'
+  ))) WHERE kind = 'user' AND json_array_length(content_json, '$.attachments') > 0;
+
+  UPDATE inputs SET attachments_json = (
+    SELECT json_group_array(json_object(
+      'id', item.value ->> 'id', 'kind', 'image', 'name', file.record ->> 'name',
+      'mediaType', coalesce(file.record ->> '$.original.mediaType', file.record ->> '$.model.mediaType'),
+      'bytes', coalesce(file.record ->> '$.original.bytes', file.record ->> '$.model.bytes')
+    ) ORDER BY item.key)
+    FROM json_each(inputs.attachments_json) AS item
+    JOIN attachments AS file ON file.session_id = inputs.session_id AND file.id = item.value ->> 'id'
+  ) WHERE json_array_length(attachments_json) > 0;
+  `,
 ];

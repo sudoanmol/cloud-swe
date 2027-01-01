@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, workspaceWithFiles } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
@@ -63,7 +63,7 @@ export const editTool = (host: ToolHost) =>
     changesFiles: true,
     async execute({ path: given, edits }, { signal }) {
       assertCommandsResolved(host);
-      const sandbox = await toolWorkspace(host, signal);
+      const sandbox = await workspaceWithFiles(host, signal);
 
       const start = await startOf(host, sandbox);
 

@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { type Entry, HistoryResponse, type Snapshot } from '@cloud-swe/protocol';
-import { ATTACHMENT_LIMITS } from '@cloud-swe/protocol/attachments';
+import { Attachment } from '@cloud-swe/protocol/attachments';
 import { z } from 'zod';
 
-import { UNSENT_UPLOAD_LIMIT } from '../../src/images/attachments.ts';
+import { attachedLines } from '../../src/harness/attached.ts';
 import { holdModel } from '../support/held-rig.ts';
-import { download, gif, jpeg, png, upload, webp } from '../support/images.ts';
+import { download, jpeg, realPng, upload, webp } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
-import { refusal, storedText } from '../support/rig.ts';
-
-const { modelEdge } = ATTACHMENT_LIMITS;
+import { refusal, storedText, userMessage } from '../support/rig.ts';
+import { sandboxRun } from '../support/sandbox-reader.ts';
 
 const SentImage = z.object({
   type: z.literal('image'),
@@ -32,198 +32,259 @@ const imageMessages = (body: string) =>
     return parsed.success && parsed.data.length > 1 ? [parsed.data] : [];
   });
 
-async function assertDownloads(rig: Rig, sessionId: string, id: string, bytes: Buffer, original = false) {
-  const response = await download(rig.base(), sessionId, id, original);
+type File = { bytes: Buffer<ArrayBuffer>; name: string; type: string };
 
-  assert.equal(response.status, 200, `download ${id}`);
-  assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes), `the bytes of ${id} come back unchanged`);
-}
+/** Attaches files, as a person does before they send the message. */
+const attach = (rig: Rig, files: readonly File[]) =>
+  Promise.all(
+    files.map(async ({ bytes, name, type }) => {
+      const response = await upload(rig.base(), crypto.randomUUID(), bytes, { name, type });
+      assert.equal(response.status, 201, name);
 
-test('a message with images reaches the model with their bytes, every client sees image blocks, and nothing else holds them', async () => {
+      return Attachment.parse(await response.json());
+    }),
+  );
+
+const idsOf = (attachments: readonly Attachment[]) => attachments.map(({ id }) => id);
+const text = (name: string, words: string): File => ({ bytes: Buffer.from(words), name, type: 'text/plain' });
+/** Where the agent is told a file is. */
+const pathOf = (attachment: Attachment) => /saved at (\S+)\]$/.exec(attachedLines([attachment]))?.[1] ?? '';
+/** What the model was sent in its newest request, as text. */
+const asked = (rig: Rig) => JSON.stringify(JSON.parse(rig.bodies.at(-1) ?? ''));
+
+const userOf = (entries: readonly Entry[]) => {
+  const user = entries.find((entry) => entry.kind === 'message' && entry.role === 'user');
+
+  return user?.kind === 'message' ? user.content : undefined;
+};
+
+test('a message with files reaches the model with its pictures and where the files are, every client sees them, and nothing else holds them', async () => {
   await using rig = await lifecycleRig();
-
   const session = await rig.create();
 
-  const images = [
-    { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(modelEdge, 1200, 16 * 1024) },
-    { id: crypto.randomUUID(), mediaType: 'image/jpeg', bytes: await jpeg(1200, modelEdge) },
-    { id: crypto.randomUUID(), mediaType: 'image/webp', bytes: await webp(2000, 2000) },
-    { id: crypto.randomUUID(), mediaType: 'image/gif', bytes: gif(800, 600, 16 * 1024) },
-    { id: crypto.randomUUID(), mediaType: 'image/png', bytes: png(64, 64, 16 * 1024) },
+  const files: File[] = [
+    { bytes: realPng(80, 60), name: 'shot.png', type: 'image/png' },
+    { bytes: await jpeg(300, 200), name: 'photo.jpg', type: 'image/jpeg' },
+    { bytes: realPng(64, 64), name: 'data.bin', type: 'application/x-thing' },
+    { bytes: await webp(200, 200), name: 'last.webp', type: 'image/webp' },
   ];
 
-  assert.equal(images.length, ATTACHMENT_LIMITS.perMessage);
-  const original = randomBytes(16 * 1024);
-  // A slice of each image's bytes, raw and as base64: no stored row may hold either, no response the base64.
-  const raw = images.map(({ bytes }) => bytes.subarray(4096, 4160).toString('latin1'));
-  const encoded = images.map(({ bytes }) => bytes.toString('base64').slice(8192, 8256));
-  const responses: string[] = [];
+  // No picture, whatever it is called.
+  files[2]?.bytes.write('nope');
+  const pictures = files.filter(({ type }) => type.startsWith('image/'));
+  // A slice of each file's bytes, raw and as base64: no stored row may hold either, no response the base64.
+  const raw = files.map(({ bytes }) => bytes.subarray(600, 664).toString('latin1'));
+  const encoded = files.map(({ bytes }) => bytes.toString('base64').slice(800, 864));
   const stream = await rig.events(session.id);
-
-  for (const { id, bytes, mediaType } of images) {
-    const response = await upload(rig.base(), session.id, id, bytes, mediaType);
-    assert.equal(response.status, 201);
-    responses.push(await response.text());
-  }
-
-  const storedOriginal = await upload(rig.base(), session.id, images[0]?.id ?? '', original, 'image/jpeg', true);
-  assert.equal(storedOriginal.status, 201);
+  const attachments = await attach(rig, files);
 
   const unknown = await rig.submit(session.id, { text: 'look', attachments: [crypto.randomUUID()] });
-
   assert.deepEqual(await refusal(unknown), { status: 404, code: 'attachment_not_found' });
 
-  const text = 'What is in these pictures?';
-  const ids = images.map(({ id }) => id);
-
-  const sent = await rig.submit(session.id, { text, attachments: ids });
-
-  responses.push(await sent.clone().text());
-  await rig.accepted(sent);
+  const words = 'What is in these?';
+  const message = { operationId: crypto.randomUUID(), text: words, attachments: idsOf(attachments) };
+  const receipt = await rig.accepted(await rig.submit(session.id, message));
+  // Its answer was lost, and the app sends it again, though its uploads are the chat's by now.
+  assert.deepEqual(await rig.accepted(await rig.submit(session.id, message)), receipt);
   await rig.settled(session.id);
 
-  // The model got the text, then the model copy of each image in order, never the original.
-  const sentImages = images.map(({ mediaType, bytes }) => ({
+  const sentImages = pictures.map(({ type, bytes }) => ({
     type: 'image',
-    source: { type: 'base64', media_type: mediaType, data: bytes.toString('base64') },
+    source: { type: 'base64', media_type: type, data: bytes.toString('base64') },
   }));
 
   const [first] = imageMessages(rig.bodies[0] ?? '');
   assert.ok(first, 'one message of the model request carries the images');
-  assert.equal(first[0].text, text);
+  assert.equal(first[0].text, `${words}\n\n${attachedLines(attachments)}`);
   assert.deepEqual(first.slice(1), sentImages);
 
   const blocks = [
-    { kind: 'text', text },
-    ...images.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })),
+    { kind: 'text', text: words },
+    ...attachments.map((attachment) => ({ kind: 'attachment', attachment })),
   ];
-
-  const userMessage = (entries: readonly Entry[]) =>
-    entries.find((entry) => entry.kind === 'message' && entry.role === 'user');
-
-  const withImages = (snapshot: Snapshot) => {
-    const user = userMessage(snapshot.history.entries);
-
-    return user?.kind === 'message' && user.content.length === blocks.length;
-  };
-
-  const streamed = await stream.until(withImages);
-
-  const userOf = (entries: readonly Entry[]) => {
-    const user = userMessage(entries);
-
-    return user?.kind === 'message' ? user.content : undefined;
-  };
-
+  const streamed = await stream.until(
+    (snapshot: Snapshot) => userOf(snapshot.history.entries)?.length === blocks.length,
+  );
   assert.deepEqual(userOf(streamed.history.entries), blocks);
-
   const snapshot = await rig.snapshot(session.id);
-  assert.deepEqual(userOf(snapshot.history.entries), blocks);
+  const historyText = await (await rig.api(rig.conversation(session.id) + '/history?limit=100')).text();
+  const { entries } = HistoryResponse.parse(JSON.parse(historyText));
+  assert.deepEqual(userOf(entries), blocks);
 
-  const historyResponse = await rig.api(rig.conversation(session.id) + '/history?limit=100');
-  const historyText = await historyResponse.text();
-  const history = HistoryResponse.parse(JSON.parse(historyText));
-  assert.deepEqual(userOf(history.entries), blocks);
+  for (const [index, { id }] of attachments.entries()) {
+    const response = await download(rig.base(), session.id, id, true);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(files[index]?.bytes ?? Buffer.alloc(0)));
+  }
 
-  for (const { id, bytes } of images) await assertDownloads(rig, session.id, id, bytes);
-  await assertDownloads(rig, session.id, ids[0] ?? '', original, true);
-
-  // Going back to just after the message keeps the same images, which download by the same IDs.
-  const user = history.entries.findIndex((entry) => entry === userMessage(history.entries));
-  const answer = history.entries[user + 1];
-  assert.ok(user >= 0 && answer);
+  // Going back to just after the message keeps the same files.
+  const answer = entries.find((entry) => entry.kind === 'message' && entry.role === 'assistant');
+  assert.ok(answer);
   const fork = (await rig.rewind(session.id, answer.id)).conversationId;
   assert.deepEqual(userOf((await rig.snapshot(session.id, fork)).history.entries), blocks);
 
   // Every later request, after a restart too, carries the same images, so the prompt cache keeps matching.
   stream.close();
   await rig.restart();
-
-  const again = await rig.submit(session.id, { text: 'And this one again?', attachments: [ids[2] ?? ''] }, fork);
-
-  responses.push(await again.clone().text());
-  await rig.accepted(again);
+  const last = attachments.slice(3);
+  await rig.accepted(await rig.submit(session.id, { text: 'And this one again?', attachments: idsOf(last) }, fork));
   await rig.settled(session.id);
   const [kept, repeated] = imageMessages(rig.bodies.at(-1) ?? '');
   assert.deepEqual(kept?.slice(1), sentImages);
-  assert.deepEqual(repeated?.slice(1), [sentImages[2]]);
+  assert.deepEqual(repeated?.slice(1), sentImages.slice(2));
 
-  responses.push(
+  const responses = [
     JSON.stringify(snapshot),
     historyText,
-    JSON.stringify(await rig.snapshot(session.id)),
-    await (await rig.api(rig.conversation(session.id) + '/history?limit=100')).text(),
     await (await rig.api(`/v1/sessions/${session.id}`)).text(),
     await (await rig.api('/v1/sessions')).text(),
     JSON.stringify(stream.received.map(({ event }) => event)),
-  );
+  ];
 
   const stored = await storedText(rig.dataDir);
   // The scan finds what the databases do hold, so its misses below mean something.
   assert.ok(stored.includes('And this one again?'), 'the scan finds the stored message');
 
-  for (const marker of encoded) {
-    assert.equal(
-      responses.some((body) => body.includes(marker)),
-      false,
-    );
-    assert.equal(stored.includes(marker), false, 'no database holds an image as base64');
-  }
-
-  for (const marker of raw) assert.equal(stored.includes(marker), false, 'no database holds image bytes');
+  for (const marker of [...encoded, ...raw])
+    for (const held of [stored, ...responses])
+      assert.equal(held.includes(marker), false, 'no row or answer holds bytes');
 });
 
-test('queued and cancelled messages keep their images, named images are never evicted, and unsent uploads are bounded', async () => {
+test('a message of files alone is named after them, and a stop gives its files back to send again', async () => {
   await using rig = await lifecycleRig();
   const { call } = holdModel(rig);
+  const { id } = await rig.create();
+  const [notes, shot] = await attach(rig, [
+    text('meeting notes.txt', 'Ship it'),
+    { bytes: realPng(9, 9), name: 'shot.png', type: 'image/png' },
+  ]);
+  assert.ok(notes && shot);
 
-  const session = await rig.create();
-  const images = [crypto.randomUUID(), crypto.randomUUID()];
-  const bytes = images.map(() => png(100, 100));
-
-  for (const [index, id] of images.entries()) {
-    assert.equal((await upload(rig.base(), session.id, id, bytes[index] ?? Buffer.alloc(0))).status, 201);
-  }
-
-  await rig.accepted(await rig.submit(session.id, { text: 'first' }));
+  await rig.accepted(await rig.submit(id, { text: '', attachments: [notes.id] }));
   const first = await call(0);
+  assert.match(first.body, /meeting-notes\.txt\]/);
+  assert.match((await rig.session(id)).title ?? '', /meeting notes\.txt/);
+  const found = await (await rig.api('/v1/sessions/search?query=meeting%20notes')).text();
+  assert.ok(found.includes(id), 'search finds it by the name of its file');
 
-  const queued = await rig.accepted(
-    await rig.submit(session.id, { text: 'later', mode: 'followUp', attachments: images }),
+  const message = { text: '', mode: 'followUp', attachments: [shot.id] };
+  const queued = await rig.accepted(await rig.submit(id, message));
+  const waiting = (await rig.session(id)).pending.find(({ operationId }) => operationId === queued.operationId);
+  assert.deepEqual(waiting?.attachments, [shot]);
+
+  const { restoredMessages } = await rig.cancelled(await rig.cancel(id, queued.runId));
+  assert.deepEqual(restoredMessages, [
+    { operationId: queued.operationId, mode: 'followUp', text: '', attachments: [shot] },
+  ]);
+  first.finish();
+  await rig.settled(id);
+
+  await rig.accepted(await rig.submit(id, { text: 'This one', attachments: [shot.id] }));
+  const second = await call(1);
+  assert.equal(imageMessages(second.body).length, 1);
+  second.finish();
+  await rig.settled(id);
+  assert.deepEqual(userOf((await rig.history(id)).entries), [{ kind: 'attachment', attachment: notes }]);
+});
+
+test('the agent finds the files where it is told, also in a sandbox made anew, and its own changes to them stay', async () => {
+  await using rig = await lifecycleRig();
+  const { id, workspace } = await rig.create();
+  const bytes = Buffer.from(Array.from({ length: 3_000_000 }, (_, at) => at % 251));
+  const [notes, data] = await attach(rig, [
+    text("Año 'one' $(x).txt", 'first words'),
+    { bytes, name: 'data.bin', type: 'application/octet-stream' },
+  ]);
+  assert.ok(notes && data);
+  const show = `cat ${pathOf(notes)}; sha256sum < ${pathOf(data)}`;
+  const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+  const placed = () => rig.requests('POST', /\/bytes$|\/file$/).filter(({ search }) => search.includes('uploads'));
+
+  await rig.accepted(await rig.submit(id, { text: 'Read them later', attachments: idsOf([notes, data]) }));
+  await rig.settled(id);
+  const listed = await sandboxRun(workspace.id, 'ls ~/.cloud-swe/uploads');
+  assert.notEqual(listed.code, 0, 'nothing is written before the agent uses its sandbox');
+
+  await rig.run(id, 'Now', rig.bash(show));
+  assert.match(rig.lastOutput(), /first words/);
+  assert.ok(rig.lastOutput().includes(hash));
+
+  // It slept, and may have gone back to an older save: what is there stays as it is, and what is gone comes back.
+  assert.equal((await sandboxRun(workspace.id, `printf changed > ${pathOf(notes)}; rm ${pathOf(data)}`)).code, 0);
+  assert.equal((await rig.sandbox(workspace.id, '/stop', '{}')).status, 200);
+  await rig.run(id, 'Again', rig.bash(show));
+  assert.match(rig.lastOutput(), /changed/);
+  assert.ok(rig.lastOutput().includes(hash));
+  const before = placed().length;
+  await rig.run(id, 'Once more', rig.bash(show));
+  assert.equal(placed().length, before, 'what is there is not written again');
+
+  await rig.expire(workspace.id);
+  await rig.run(id, 'In a new one', rig.bash(show));
+  assert.notEqual((await rig.session(id)).workspace.id, workspace.id);
+  assert.match(rig.lastOutput(), /first words/);
+  assert.ok(rig.lastOutput().includes(hash));
+});
+
+test('a file that cannot be put into the sandbox fails no tool call, the agent is told, and the next call brings it', async () => {
+  await using rig = await lifecycleRig();
+  const { id } = await rig.create();
+  const files = await attach(rig, [text('notes.txt', 'here now'), text('other.txt', 'here now')]);
+  // The server looks at them in the order of their IDs, so the one it lost comes before the one that fails.
+  const [gone, notes] = files.toSorted((one, other) => (one.id < other.id ? -1 : 1));
+  assert.ok(gone && notes);
+  let fails = true;
+  rig.setIntercept(({ method, path, search, body }) =>
+    fails && method !== 'GET' && /\/(file|bytes)$/.test(path) && (search + body).includes('uploads')
+      ? new Response('full', { status: 507 })
+      : undefined,
   );
 
-  const pending = (await rig.session(session.id)).pending;
-  assert.deepEqual(pending.find(({ operationId }) => operationId === queued.operationId)?.attachments, images);
+  await rig.accepted(await rig.submit(id, { text: 'Keep this', attachments: [gone.id, notes.id] }));
+  await rig.settled(id);
+  await rm(join(rig.dataDir, 'attachments', id, `${gone.id}.original`));
+  await rig.run(id, 'Look', rig.bash(`echo works; cat ${pathOf(notes)}`));
+  assert.match(rig.lastOutput(), /works/);
+  assert.doesNotMatch(rig.lastOutput(), /here now/);
+  const told = asked(rig).replaceAll('\\"', "'");
+  assert.ok(told.includes(`could not be put into the sandbox: '${notes.name}'`));
+  assert.ok(told.includes(`has lost this attached file: '${gone.name}'`));
 
-  // Cancelling the queued message hands its draft back with its images, which are still there to send again.
-  const cancelled = await rig.cancel(session.id, queued.runId);
+  fails = false;
+  await rig.run(id, 'Look again', rig.bash(`cat ${pathOf(notes)}`));
+  assert.match(rig.lastOutput(), /here now/);
+});
 
-  assert.deepEqual((await rig.cancelled(cancelled)).restoredMessages, [
-    { operationId: queued.operationId, mode: 'followUp', text: 'later', attachments: images },
-  ]);
-
+test('the file of a message that was taken back never reaches the sandbox', async () => {
+  await using rig = await lifecycleRig();
+  const { call } = holdModel(rig);
+  const { id } = await rig.create();
+  const [sent, taken] = await attach(rig, [text('sent.txt', 'sent'), text('taken-back.txt', 'taken back')]);
+  assert.ok(sent && taken);
+  const { runId } = await rig.accepted(await rig.submit(id, { text: 'One', attachments: [sent.id] }));
+  const first = await call(0);
+  await rig.accepted(await rig.submit(id, { text: 'Two', mode: 'followUp', attachments: [taken.id] }));
+  await rig.cancelled(await rig.cancel(id, runId));
   first.finish();
-  await rig.settled(session.id);
+  await rig.settled(id);
+  rig.setAnswer(undefined);
 
-  // Past the bound, each new upload removes the oldest unsent one with its files; named ones stay.
-  const later = Array.from({ length: UNSENT_UPLOAD_LIMIT + 1 }, () => crypto.randomUUID());
+  await rig.run(id, 'Look', rig.bash('ls -R ~/.cloud-swe/uploads'));
+  assert.match(rig.lastOutput(), /sent\.txt/);
+  assert.doesNotMatch(rig.lastOutput(), /taken-back/);
+});
 
-  for (const id of later) assert.equal((await upload(rig.base(), session.id, id, png(10, 10))).status, 201);
+test('the file of a message that the person went back to before never reaches the sandbox', async () => {
+  await using rig = await lifecycleRig();
+  const { id } = await rig.create();
+  const [cut, sent] = await attach(rig, [text('cut.txt', 'cut'), text('sent.txt', 'sent')]);
+  assert.ok(cut && sent);
+  await rig.accepted(await rig.submit(id, { text: 'One', attachments: [cut.id] }));
+  await rig.settled(id);
+  const { conversationId } = await rig.rewind(id, userMessage((await rig.history(id)).entries, 'One').id);
+  await rig.accepted(await rig.submit(id, { text: 'Two', attachments: [sent.id] }, conversationId));
+  await rig.settled(id);
 
-  const [oldest, newer] = later;
-  assert.equal((await download(rig.base(), session.id, oldest ?? '')).status, 404);
-  assert.equal((await download(rig.base(), session.id, newer ?? '')).status, 200);
-
-  for (const [index, id] of images.entries()) {
-    await assertDownloads(rig, session.id, id, bytes[index] ?? Buffer.alloc(0));
-  }
-
-  const resend = await rig.submit(session.id, { text: 'later', attachments: [oldest ?? ''] });
-
-  assert.deepEqual(await refusal(resend), { status: 404, code: 'attachment_not_found' });
-
-  // The cancelled draft's images send again as they are.
-  await rig.accepted(await rig.submit(session.id, { text: 'later', attachments: images }));
-  (await call(1)).finish();
-  await rig.settled(session.id);
+  await rig.run(id, 'Look', rig.bash('ls -R ~/.cloud-swe/uploads'), conversationId);
+  assert.match(rig.lastOutput(), /sent\.txt/);
+  assert.doesNotMatch(rig.lastOutput(), /cut\.txt/);
 });

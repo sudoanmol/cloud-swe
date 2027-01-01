@@ -30,6 +30,7 @@ import {
 import { Transcript } from '../harness/store.ts';
 import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced, worktreeOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
+import { placeAttachments } from '../images/placing.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { isShortage } from '../sandboxes/errors.ts';
@@ -181,7 +182,7 @@ const NO_ROOM = {
  * there certainly is none, and another error when nobody knows whether there is one now.
  */
 async function copyFor(
-  { workspaces }: Services,
+  { db, env, workspaces }: Services,
   above: SessionStore,
   { operationId, title, asking: { signal } }: NewTask,
 ): Promise<Copied> {
@@ -194,7 +195,10 @@ async function copyFor(
 
   const from = { sessionId: above.id, workspaceId: above.requireSession().workspace.id };
   // It must be awake to be copied.
-  const cloned = await clonesIn(await workspaces.binding(from.sessionId, from.workspaceId, signal), repos);
+  const sandbox = await workspaces.binding(from.sessionId, from.workspaceId, signal);
+  // The copy has them where the parent was told they are.
+  await placeAttachments({ db, env }, from.sessionId, sandbox, signal);
+  const cloned = await clonesIn(sandbox, repos);
   const path = cloned.find(({ url }) => url === baseUrl)?.path;
 
   if (path === undefined)

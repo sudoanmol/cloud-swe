@@ -49,12 +49,19 @@ test('the person is quoted word for word, a subagent its parent too, and nobody 
   assert.equal(keptWords(entries.slice(4), null, 1000), undefined);
 });
 
-test('a picture is only mentioned', () => {
+test('attached files are named with where they are, and pictures are only mentioned', () => {
   const entry = said(1, 'Like this');
   assert.ok(entry.kind === 'user');
-  const picture = { id: AttachmentId.parse(crypto.randomUUID()), mediaType: 'image/png' as const };
-  const told = keptWords([{ ...entry, user: { ...entry.user, attachments: [picture] } }], null, 1000);
-  assert.match(told ?? '', /Like this\n\[1 picture came with it, not shown here\]/);
+  const id = AttachmentId.parse('0b9a5c1e-7d2f-4e8a-9b3c-5d6e7f8a9b0c');
+  const file = { id, kind: 'file' as const, name: 'a b.pdf', mediaType: 'application/pdf', bytes: 2048 };
+  const picture = { id, kind: 'image' as const, name: 'shot.png', mediaType: 'image/png', bytes: 12 };
+  const told = (...attachments: (typeof file | typeof picture)[]) =>
+    keptWords([{ ...entry, user: { ...entry.user, attachments } }], null, 1000) ?? '';
+
+  const line =
+    '[Attached by the user: "a b.pdf" (application/pdf, 2.0KB), saved at ~/.cloud-swe/uploads/0b9a5c1e/a-b.pdf]';
+  assert.ok(told(file).endsWith(`Like this\n${line}\n</message>`), told(file));
+  assert.match(told(file, picture), /a-b\.pdf\]\n\[Attached[^]*shot\.png\]\n\[Its pictures are not shown here\]/);
 });
 
 test('a long message keeps its start and end, and says where the rest is', () => {

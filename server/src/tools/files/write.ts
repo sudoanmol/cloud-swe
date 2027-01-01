@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { UNRESOLVED } from '../../commands/state.ts';
 import { hasUnresolvedCommands } from '../../commands/unresolved.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, workspaceWithFiles } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { oneAtATime } from '../../lib/concurrency.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
@@ -31,7 +31,7 @@ export const writeTool = (host: ToolHost) =>
     changesFiles: true,
     async execute({ path, content }, { signal }) {
       assertCommandsResolved(host);
-      const sandbox = await toolWorkspace(host, signal);
+      const sandbox = await workspaceWithFiles(host, signal);
       const absolute = sandboxPath(await startOf(host, sandbox), path);
 
       return inFileTurn(sandbox.id, async () => {

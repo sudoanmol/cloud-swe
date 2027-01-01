@@ -10,6 +10,8 @@ import type { Env } from './env.ts';
 import { forgetEnvFile, wantedHeaders } from './environments/sync.ts';
 import { SessionStore } from './harness/session-store.ts';
 import { attachmentsRoot } from './images/attachments.ts';
+import { forgetPlaced, placingSettled } from './images/placing.ts';
+import { Uploads } from './images/uploads.ts';
 import { waitAtMost } from './lib/concurrency.ts';
 import { Job } from './lib/job.ts';
 import { Mcp } from './mcp/index.ts';
@@ -53,7 +55,7 @@ function openState({ DATA_DIR, MASTER_KEY }: Env): StateDb {
 
   if (!existsSync(path) && existsSync(attachments) && readdirSync(attachments).length > 0)
     throw new Error(
-      `${path} is missing, but ${attachments} holds chats' images. Restore it from the same backup as they are from.`,
+      `${path} is missing, but ${attachments} holds chats' files. Restore it from the same backup as they are from.`,
     );
 
   return new StateDb(path, MASTER_KEY);
@@ -66,6 +68,7 @@ export class Services {
   readonly chatGpt: ChatGptSignIns;
   readonly modelLists: ModelLists;
   readonly mcp: Mcp;
+  readonly uploads: Uploads;
   readonly workspaces: Workspaces;
   readonly sessions: Sessions;
   readonly live: LiveSockets;
@@ -90,6 +93,7 @@ export class Services {
     this.modelLists = new ModelLists(this.credentials);
 
     this.mcp = new Mcp(this.db, env);
+    this.uploads = new Uploads(this.db, env.DATA_DIR);
 
     this.workspaces = new Workspaces(
       this.db,
@@ -100,7 +104,10 @@ export class Services {
       },
       {
         use: (sessionId) => sandboxUse(this.db, sessionId),
-        starts: (sessionId) => forgetEnvFile(new SessionStore(this.db, sessionId)),
+        starts: (sessionId) => {
+          forgetEnvFile(new SessionStore(this.db, sessionId));
+          forgetPlaced(this.db, sessionId);
+        },
         goesBack: (sessionId, savedAt) => tellWentBack(this.db, sessionId, savedAt),
       },
     );
@@ -118,6 +125,7 @@ export class Services {
     this.sweeper = new Job({
       name: 'sweep',
       step: async () => {
+        this.uploads.sweep();
         await this.sweep();
 
         return true;
@@ -151,6 +159,8 @@ export class Services {
     // Together, so a wait on the sandboxes' provider can't use up the time the chats have to close. A sweep cut short is
     // finished by the next, and a sandbox still being made by the next start.
     await Promise.all([this.sessions.close(), this.mcp.close(), this.chatGpt.close(), waitAtMost(10_000, provider)]);
+    // A file on its way into a sandbox outlives the call that waited for it, and is noted once it is there.
+    await waitAtMost(10_000, placingSettled);
     // pi-ai gives a renewal 15 seconds, also when the request that asked for it was stopped.
     await waitAtMost(15_000, () => this.credentials.settled());
     this.db.close();

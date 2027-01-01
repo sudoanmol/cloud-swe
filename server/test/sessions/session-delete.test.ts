@@ -7,7 +7,7 @@ import { setTimeout } from 'node:timers/promises';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 import { SearchSessionsResponse } from '@cloud-swe/protocol/search';
 
-import { png, upload } from '../support/images.ts';
+import { download, realPng, upload } from '../support/images.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
 import { conversationTopic } from '../support/live-client.ts';
 import { modelAnswer } from '../support/model-answer.ts';
@@ -55,8 +55,9 @@ test('a deleted session is gone: every route 404s, and its rows, images and sand
   const kept = await rig.create();
 
   const attachmentId = crypto.randomUUID();
-  assert.equal((await upload(rig.base(), running.id, attachmentId, png(10, 10))).status, 201);
-  assert.equal((await upload(rig.base(), running.id, attachmentId, png(10, 10), 'image/png', true)).status, 201);
+  assert.equal((await upload(rig.base(), attachmentId, realPng(10, 10))).status, 201);
+  await rig.accepted(await rig.submit(running.id, { text: 'Look', attachments: [attachmentId] }));
+  await rig.settled(running.id);
   await rig.update(running.id, { title: 'Doomed title' });
 
   const found = async () =>
@@ -67,6 +68,7 @@ test('a deleted session is gone: every route 404s, and its rows, images and sand
   // Each is there while the session exists, so finding nothing after the deletion means something.
   assert.deepEqual(await found(), [running.id]);
   assert.equal((await images(rig, running.id)).length, 1);
+  assert.equal((await download(rig.base(), running.id, attachmentId)).status, 200);
   assert.ok(tables(rig, running.id).includes('conversations'));
 
   // One sandbox runs, one is paused, and one is already gone at the provider.
@@ -102,7 +104,6 @@ test('a deleted session is gone: every route 404s, and its rows, images and sand
       assert.deepEqual(await refusal(response), { status: 404, code: 'session_not_found' });
     }
 
-    assert.equal((await upload(rig.base(), session.id, crypto.randomUUID(), png(10, 10))).status, 404);
     assert.deepEqual(await images(rig, session.id), []);
     assert.deepEqual(tables(rig, session.id), ['creations'], 'only what answers a repeated create');
     assert.equal(await rig.boxState(session.workspace.id), 'deleted');

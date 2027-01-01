@@ -142,8 +142,9 @@ export class Sessions implements Threads {
     this.keyPush.watch();
   }
 
-  /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
+  /** Deletes the files of uploads and sessions that have no row: ones cut off while being created or deleted. */
   private removeLeftovers() {
+    this.deps.uploads.removeLeftovers();
     const root = attachmentsRoot(this.deps.env.DATA_DIR);
     mkdirSync(root, { recursive: true, mode: 0o700 });
 

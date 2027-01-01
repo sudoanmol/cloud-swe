@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { ATTACHMENT_LIMITS } from '../src/attachments.ts';
+import { ATTACHMENT_LIMITS, Attachment, UploadQuery } from '../src/attachments.ts';
 import { ModelCredentialStatus, SetModelCredentialRequest } from '../src/credentials.ts';
 import {
   ApiError,
@@ -26,6 +26,7 @@ import {
 
 const id = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 const now = '2026-10-29T12:00:00Z';
+const attachment = { id, kind: 'file', name: 'notes.pdf', mediaType: 'application/pdf', bytes: 12 };
 
 const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -129,7 +130,7 @@ test('cancellation targets a run, and a receipt means admission rather than comp
     acceptedAt: now,
   };
 
-  const restored = [{ operationId: id, mode: 'followUp', text: 'keep this draft', attachments: [id] }];
+  const restored = [{ operationId: id, mode: 'followUp', text: 'keep this draft', attachments: [attachment] }];
   assert.deepEqual(
     CancelRunResponse.parse({ ...receipt, action: 'cancel_run', restoredMessages: restored }).restoredMessages,
     restored,
@@ -145,17 +146,27 @@ test('unknown outcomes cannot masquerade as success', () => {
   assert.equal(RunState.safeParse({ kind: 'running' }).success, false);
 });
 
-test('conversation IDs are path-safe, and messages allow at most five distinct uploads with no inline image bytes', () => {
+test('conversation IDs are path-safe, and a message names distinct uploads, with text or without', () => {
   for (const bad of ['', 'a/b', '..', 'x'.repeat(65)]) assert.equal(ConversationId.safeParse(bad).success, false);
 
   const message = { operationId: id, text: 'see this' };
   const ids = Array.from({ length: ATTACHMENT_LIMITS.perMessage + 1 }, () => crypto.randomUUID());
   assert.ok(SubmitMessageRequest.safeParse({ ...message, attachments: ids.slice(1) }).success);
-  assert.equal(SubmitMessageRequest.safeParse({ ...message, attachments: ids }).success, false);
-  assert.equal(SubmitMessageRequest.safeParse({ ...message, attachments: [id, id] }).success, false);
-  assert.equal(SubmitMessageRequest.safeParse({ ...message, text: ' ', attachments: [id] }).success, false);
+  assert.ok(SubmitMessageRequest.safeParse({ ...message, text: '', attachments: [id] }).success);
 
-  assert.equal(ContentBlock.safeParse({ kind: 'image', data: 'AAAA', mediaType: 'image/png' }).success, false);
+  for (const refused of [{ attachments: ids }, { attachments: [id, id] }, { text: ' ' }, { text: '', attachments: [] }])
+    assert.equal(SubmitMessageRequest.safeParse({ ...message, ...refused }).success, false, JSON.stringify(refused));
+});
+
+test('an attachment carries what a client shows of it, never its bytes, and its name is no path', () => {
+  assert.ok(ContentBlock.safeParse({ kind: 'attachment', attachment }).success);
+  assert.equal(Attachment.safeParse({ ...attachment, data: 'AAAA' }).success, false);
+
+  for (const name of ['Bericht März.pdf', '.env', 'スクリーンショット.png'])
+    assert.ok(UploadQuery.safeParse({ name }).success, name);
+
+  for (const name of ['', '../a', 'a\\b', 'a\nb', 'x'.repeat(256)])
+    assert.equal(UploadQuery.safeParse({ name }).success, false, name);
 });
 
 test('a user message says how it reached the agent, and one stored before that still reads', () => {

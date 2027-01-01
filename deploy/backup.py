@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Copies the server's database while it runs, then sends the copy, the image files and the keys of the tunnels to the
+Copies the server's database while it runs, then sends the copy, the files of the chats and the keys of the tunnels to the
 encrypted restic repository.
 Standard library only, plus the restic command.
 """
@@ -44,9 +44,9 @@ def create_repository() -> None:
 STAGE.mkdir(exist_ok=True)
 copy(DATA / "state.db", STAGE / "state.db")
 create_repository()
-# A server that has just been set up has no images yet, and restic fails on a folder that isn't there.
-images = DATA / "attachments"
-folders = [STAGE, *([images] if images.is_dir() else [])]
+# A server that has just been set up has no files yet, and restic fails on a folder that isn't there.
+files = DATA / "attachments"
+folders = [STAGE, *([files] if files.is_dir() else [])]
 
 # Only a server with sandboxes at Boat has these (cloud-swe-backup-tunnels.conf).
 if keys := os.environ.get("CREDENTIALS_DIRECTORY"):

@@ -17,6 +17,7 @@ import type { ToolHost } from '../harness/tool-host.ts';
 import { Attachments } from '../images/attachments.ts';
 import { keepImages } from '../images/capture.ts';
 import { type Images, imagesLeftOut } from '../images/image-refs.ts';
+import { placeAttachments } from '../images/placing.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
@@ -84,6 +85,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     mcp,
     threads,
     reconciler,
+    placeAttachments: (owner, sandbox, signal) => placeAttachments(deps, owner, sandbox, signal),
     woken,
   };
   const guidance = new Guidance(tools);

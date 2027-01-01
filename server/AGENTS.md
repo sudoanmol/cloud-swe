@@ -18,7 +18,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `guidance/`     | `AGENTS.md` files and skills: what the agent is told as it goes              |
 | `git/`          | Cloning, a chat's repositories                                               |
 | `files/`        | The app's file and changes views                                             |
-| `images/`       | Uploads, tool images, what the model gets                                    |
+| `images/`       | Uploads of any file, tool images, what the model and the sandbox get         |
 | `prompts/`      | Text the model reads                                                         |
 | `mcp/`          | MCP servers: connections, sign-in, their tools' calls, the catalog           |
 | `tools/`        | Files, `bash`, questions, `web/`, and the list of all tools                  |
