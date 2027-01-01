@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<base target="_blank" />
+<style>
+  /* The app's own colours (web/src/tokens.stylex.ts). */
+  :root {
+    color-scheme: light dark;
+    --background: light-dark(#ffffff, #1a1a1d);
+    --surface: light-dark(#f7f7f8, #242428);
+    --line: light-dark(#e7e7ea, #303035);
+    --text: light-dark(#18181b, #f4f4f5);
+    --muted: light-dark(#5d5d66, #a6a6af);
+    --blue: light-dark(#2b6cc4, #9bb0e4);
+    --green: light-dark(#1d7a46, #6dcf97);
+    --orange: light-dark(#a35200, #f3b75c);
+    --red: light-dark(#c0332e, #f08a82);
+    --purple: light-dark(#7a4bc2, #c0a3f0);
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  html {
+    background: var(--background);
+    color: var(--text);
+    font:
+      14px/1.5 system-ui,
+      sans-serif;
+    overscroll-behavior: none;
+  }
+  body {
+    margin: 0;
+    padding: 16px;
+  }
+</style>
+<script>
+  // Says how high the page is, so its frame can be too, and keeps a link to a place in the page inside it.
+  addEventListener('DOMContentLoaded', () => {
+    const tell = () =>
+      parent.postMessage({ kind: 'height', height: Math.ceil(document.body.getBoundingClientRect().height) }, '*');
+    new ResizeObserver(tell).observe(document.body);
+    tell();
+  });
+  addEventListener(
+    'click',
+    ({ target }) => {
+      const link = target instanceof Element && target.closest('a[href^="#"]');
+      if (link) link.target = '_self';
+    },
+    true,
+  );
+</script>

@@ -10,7 +10,7 @@ export type Scripted =
   | { do: 'background'; ms: number; wake: boolean }
   | { do: 'delegate'; wait: boolean; turns: Turn[] }
   | { do: 'message'; turns: Turn[] }
-  | { do: 'cancel task' | 'stop command' | 'ask' };
+  | { do: 'cancel task' | 'stop command' | 'ask' | 'show' };
 
 /** One answer of a scripted model. `isFull` says that the chat has no room for another. */
 export type Turn = { calls: Scripted[]; ms: number; isFull: boolean };
@@ -58,6 +58,7 @@ const work = often<Scripted>(6, fc.record({ do: fc.constant('work'), ms: workMs,
 
 const ownCalls: Choice<Scripted>[] = [
   often(3, fc.constant({ do: 'ask' })),
+  often(1, fc.constant({ do: 'show' })),
   often(3, fc.record({ do: fc.constant('background'), ms: workMs, wake: fc.boolean() })),
   // Such as a dev server, which never ends.
   often(1, fc.constant({ do: 'background', ms: 100_000_000_000, wake: false })),

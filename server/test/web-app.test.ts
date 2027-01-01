@@ -22,7 +22,9 @@ test('the web app is served with its page at every address, and never in place o
       const page = get(path);
       assert.equal(await page?.text(), '<!doctype html>', path);
       assert.equal(page?.headers.get('Cache-Control'), 'no-cache');
-      assert.match(page?.headers.get('Content-Security-Policy') ?? '', /script-src 'self'/);
+      assert.match(page?.headers.get('Content-Security-Policy') ?? '', /script-src 'self' 'wasm-unsafe-eval';/);
+      // What an agent made is shown in a frame, and can't show the app in one.
+      assert.match(page?.headers.get('Content-Security-Policy') ?? '', /frame-src 'self';.*frame-ancestors 'none'/);
     }
 
     assert.equal(get('/manifest.webmanifest')?.headers.get('Content-Type'), 'application/manifest+json');

@@ -391,6 +391,8 @@ export class World {
         return last ? [call('bash_stop', { id: last.id })] : [];
       }
 
+      case 'show':
+        return [call('show_html', { title: 'A page', html: `<p>${++this.#number}</p>` })];
       case 'ask':
         return [
           call('ask_user_question', {
@@ -740,6 +742,16 @@ export class World {
   }
 
   /** A call never ends with anything but what its command did, unless its run was stopped. */
+  /** A page that the person is told of is there. */
+  #checkPages() {
+    const [lost] = this.#rows<{ chat: string }>(
+      `SELECT entries.session_id AS chat FROM entries WHERE kind = 'tool_result' AND content_json ->> '$.details.pageId' IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.session_id = entries.session_id
+           AND attachments.id = entries.content_json ->> '$.details.pageId')`,
+    );
+    if (lost) throw new Error(`a page shown in ${lost.chat} is not there`);
+  }
+
   #checkResults() {
     const rows = this.#rows<{ id: string; result: string }>(
       `SELECT commands.record ->> '$.record.identity.operationId' AS id, entries.content_json AS result
@@ -822,6 +834,7 @@ export class World {
     await this.#rests();
     this.#checkCommands();
     this.#checkCalls();
+    this.#checkPages();
     this.#checkResults();
     await this.#checkWaiting();
 
@@ -836,6 +849,7 @@ export class World {
     if (lost) throw new Error(`message ${lost.number} never reached the model`);
     this.#checkCommands();
     this.#checkCalls();
+    this.#checkPages();
     this.#checkBoxes();
     await this.#deleteAll();
   }

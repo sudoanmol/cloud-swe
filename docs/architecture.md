@@ -25,7 +25,7 @@ DATA_DIR: state.db, lock, attachments/, uploads/, skills/
 | Path under `DATA_DIR`                           | Holds                                                                                                                                                                   |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `state.db`                                      | Everything but files: chats, their transcripts and runs, and sealed keys, environments and MCP servers. The tables and what they are for: `server/src/db/migrations.ts` |
-| `attachments/<session>/<id>.model`, `.original` | The files of a chat: those the person sent, and the images its tools returned. `.model` is the copy of an image that the model sees                                     |
+| `attachments/<session>/<id>.model`, `.original` | The files of a chat: those the person sent, and the images and pages its tools made. `.model` is the copy of an image that the model sees                               |
 | `uploads/<id>.original`, `.model`               | Files that were attached and not sent yet, for 7 days and 2 GB at most. They aren't in the backup                                                                       |
 
 The sandbox owns the files, processes and Docker data of its chat. Which sandbox a chat has and its state are in `state.db`.

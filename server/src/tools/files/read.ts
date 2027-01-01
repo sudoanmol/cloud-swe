@@ -53,6 +53,29 @@ function readText(path: string, bytes: Buffer, { offset, limit }: { offset?: num
   ]);
 }
 
+/** A file of the sandbox, whole. Throws what the model is told when it can't be read. */
+export async function readWhole(host: ToolHost, given: string, signal: AbortSignal) {
+  const sandbox = await workspaceWithFiles(host, signal);
+
+  const start = await startOf(host, sandbox);
+
+  const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch((error: unknown) => {
+    throw new Error(reasonOf(error, given), { cause: error });
+  });
+
+  if (info.kind === 'directory') throw new Error('Expected a regular text file');
+  if (info.size > MAX_FILE_BYTES) throw new Error('File is over 5 MiB; read parts of it with bash');
+
+  const bytes = await sandbox.readBytes(absolute, brief(signal)).then(
+    (read) => Buffer.from(read),
+    (error: unknown) => {
+      throw new Error(reasonOf(error, path), { cause: error });
+    },
+  );
+
+  return { path, bytes };
+}
+
 export const readTool = (host: ToolHost) =>
   defineTool({
     name: 'read',
@@ -65,24 +88,7 @@ export const readTool = (host: ToolHost) =>
     // It changes nothing, so one that a restart cut short, or that still waited for its sandbox, runs again.
     replay: 'safe',
     async execute({ path: given, ...range }, { signal }) {
-      const sandbox = await workspaceWithFiles(host, signal);
-
-      const start = await startOf(host, sandbox);
-
-      const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch((error: unknown) => {
-        throw new Error(reasonOf(error, given), { cause: error });
-      });
-
-      if (info.kind === 'directory') throw new Error('Expected a regular text file');
-      if (info.size > MAX_FILE_BYTES) throw new Error('File is over 5 MiB; read parts of it with bash');
-
-      const bytes = await sandbox.readBytes(absolute, brief(signal)).then(
-        (read) => Buffer.from(read),
-        (error: unknown) => {
-          throw new Error(reasonOf(error, path), { cause: error });
-        },
-      );
-
+      const { path, bytes } = await readWhole(host, given, signal);
       const type = imageType(bytes);
 
       return type ? readImage(path, type, bytes) : readText(path, bytes, range);

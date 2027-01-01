@@ -14,6 +14,7 @@
     "./files": "./src/files.ts",
     "./changes": "./src/changes.ts",
     "./mcp": "./src/mcp.ts",
+    "./pages": "./src/pages.ts",
     "./search": "./src/search.ts",
     "./account": "./src/account.ts",
     "./live": "./src/live.ts",

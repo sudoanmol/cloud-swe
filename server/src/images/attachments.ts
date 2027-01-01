@@ -11,7 +11,7 @@ import type { ImageCopy } from './model-copy.ts';
 import { ATTACHMENT_FILES, type AttachmentFile, attachmentOf, StoredFile, Uploads } from './uploads.ts';
 
 // A file of a chat, which stays as long as the chat: every later model request shows its images again. `name` is null for
-// an image a tool returned, which has no `original`. `withheld` is the note the model gets in place of an image that it
+// what a tool left: an image, which has no `original`, or a page, which has nothing else. `withheld` is the note the model gets in place of an image that it
 // can't be shown.
 const ChatAttachment = z.object({
   name: z.string().nullable(),
@@ -22,13 +22,15 @@ const ChatAttachment = z.object({
 
 type ChatAttachment = z.infer<typeof ChatAttachment>;
 
+const PAGE_TYPE = 'text/html';
+
 /** An image as the model gets it: its bytes in base64, or the note that stands in for one it can't be shown. */
 export type ModelImage = { data: string; mimeType: string } | { note: string };
 
 /** The folder under DATA_DIR that holds every session's attachments, one folder each. */
 export const attachmentsRoot = (dataDir: string) => join(dataDir, 'attachments');
 
-/** One session's attachments: the files the person sent it, and the images its tools returned. */
+/** One session's attachments: the files the person sent it, and the images and pages its tools made. */
 export class Attachments {
   private readonly db: StateDb;
   private readonly sessionId: string;
@@ -116,14 +118,14 @@ export class Attachments {
       : undefined;
   }
 
-  /** Stores an image a tool returned as an attachment of its own, and returns its ID. */
-  async addToolImage({ mediaType, bytes }: ImageCopy, withheld: string | null): Promise<string> {
-    const id = crypto.randomUUID();
-    const path = this.path(id, 'model');
+  /** Writes a file of the chat in full, and its row after it, so a row never names one that isn't there. */
+  private async store(id: string, file: AttachmentFile, bytes: Uint8Array, attachment: ChatAttachment) {
+    const path = this.path(id, file);
+    const partial = `${path}.${crypto.randomUUID()}.partial`;
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
 
     try {
-      const handle = await open(`${path}.partial`, 'wx', 0o600);
+      const handle = await open(partial, 'wx', 0o600);
 
       try {
         await handle.writeFile(bytes);
@@ -132,14 +134,37 @@ export class Attachments {
         await handle.close();
       }
 
-      await rename(`${path}.partial`, path);
-      this.put(id, { name: null, model: { mediaType, bytes: bytes.length }, withheld });
+      await rename(partial, path);
+      this.put(id, attachment);
     } catch (error) {
-      await Promise.all([path, `${path}.partial`].map((left) => rm(left, { force: true })));
+      await Promise.all([path, partial].map((left) => rm(left, { force: true })));
       throw error;
     }
+  }
+
+  /** Stores an image a tool returned as an attachment of its own, and returns its ID. */
+  async addToolImage({ mediaType, bytes }: ImageCopy, withheld: string | null): Promise<string> {
+    const id = crypto.randomUUID();
+    await this.store(id, 'model', bytes, { name: null, model: { mediaType, bytes: bytes.length }, withheld });
 
     return id;
+  }
+
+  /** Stores a page the agent shows. One that is there already, from before a restart, stays as it is. */
+  async addPage(id: string, html: Uint8Array): Promise<void> {
+    if (this.get(id)) return;
+    await this.store(id, 'original', html, {
+      name: null,
+      original: { mediaType: PAGE_TYPE, bytes: html.length },
+      withheld: null,
+    });
+  }
+
+  /** Where a page is stored, if the chat has one under the ID. What the person sent is none, whatever its type. */
+  page(id: string): string | undefined {
+    const saved = this.get(id);
+
+    return saved?.name === null && saved.original?.mediaType === PAGE_TYPE ? this.path(id, 'original') : undefined;
   }
 
   /** Whether the chat has an image under the ID. */

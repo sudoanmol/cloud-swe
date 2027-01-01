@@ -14,6 +14,7 @@ import { mcpCallbackRoute, mcpRoutes } from './mcp/routes.ts';
 import type { Services } from './services.ts';
 import type { Connection } from './sessions/live-socket.ts';
 import { sessionRoutes } from './sessions/routes.ts';
+import { pageRoutes } from './tools/show-html.ts';
 import { webApp } from './web-app.ts';
 
 /** The built web app, beside the server in every checkout and release. */
@@ -35,6 +36,7 @@ export function api(services: Services) {
         ...mcpRoutes(services),
         ...attachmentRoutes(services),
         ...sessionRoutes(services),
+        ...pageRoutes(services),
       },
       signedIn,
     ),

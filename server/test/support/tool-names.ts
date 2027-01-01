@@ -7,6 +7,7 @@ export const LISTED_TOOLS = [
   'git_clone',
   'skill',
   'ask_user_question',
+  'show_html',
   'delegate_task',
   'tool_search',
   'tool_call',
