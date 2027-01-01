@@ -12,15 +12,16 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 | `src/data/`                      | What is asked for: requests, queries, what a page's loader starts, and the choices this browser remembers           |
 | `src/sidebar/`                   | The chats: how they are grouped (`groups.ts`), their rows, the search and deleting one                              |
 | `src/home/`, `src/composer/`     | The page of a new chat; the field a message is written in, with its pickers, its draft and the uploads of its files |
+| `src/chat/`                      | An open chat. `turns.ts` says what the transcript shows and what is folded, `steps.ts` says a tool call in words    |
 | `src/environments/`              | The form of an environment, and reading a pasted `.env` file                                                        |
 | `src/setup/`                     | What has to be there before the first chat: GitHub and a model                                                      |
 | `src/art/`                       | The clouds and the agent as small drawings, by day and by night                                                     |
 | `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)                   |
 | `src/ui/`                        | Parts that several pages use                                                                                        |
 | `src/tokens.stylex.ts`           | Colours, light and dark, fonts, curves and the stepped corner                                                       |
-| `src/base.css`                   | The font and the reset, and nothing else: the rest is StyleX                                                        |
+| `src/base.css`                   | The font and the reset. The rest is StyleX, but for `src/chat/markdown.css`: its elements are a library's           |
 | `src/updates.ts`, `worker/sw.ts` | The installed app: opening without a network, moving to a new build                                                 |
-| `scripts/`                       | The end of the build (`finish-build.ts`) and its limits (`budget.ts`)                                               |
+| `scripts/`                       | The end of the build (`finish-build.ts`), its limits (`budget.ts`), and what of a library stays out of it           |
 | `test/`, `e2e/`                  | Unit tests on Bun; Playwright on the built app and a real server (`server/test/support/browser-server.ts`)          |
 
 ## Commands
@@ -38,7 +39,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 
 - **What the server sends by itself is never asked for again.** Such a query has `skipToken` and lives in `src/live/`. No polling, and no refetch after a change: the change comes back over the socket.
 - **Import only types from `@cloud-swe/protocol`,** and code only from its `apply.ts`. A schema brings zod into the first load.
-- **No inline script or style element, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`).
+- **No inline script, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`). Styles in the page are let in for libraries only.
 - **The service worker keeps the app's own files only,** never an answer of the API.
 - **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the name and the headings of pages, at the sizes of `pixelSize` only.
 - **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
@@ -47,6 +48,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **The sidebar leaves out no chat that isn't settled.** "Needs you" holds each one that isn't at work, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.
 - **A phone shows the list or a page, never both:** `/` is the list there, and a computer shows a new chat beside it.
 - **Check every new or changed screen against the `deslop-ui` skill** (2026-12-31, `.agents/skills/`): no helper text that isn't needed to act, no separator characters, no status that repeats its heading, monospace only for code, keys and commands. Chosen against it: the clouds and the login's sky, and choices remembered in the browser instead of the address.
+- **The chat's frame is in the first load, and its transcript, questions and changes are not** (`src/chat/parts.ts`): they bring the libraries for Markdown and diffs. The loader asks for the transcript's code together with the data.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
 
@@ -66,3 +68,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - React shows what was behind `lazy` no sooner than 300 ms after its fallback, so load a part before it is shown.
 - Playwright's `route` doesn't see a request that a redirect made: a test that opens `/v1/auth/login` ends up at the real GitHub.
 - Browsers that start side by side draw a frame up to 250 ms late, while the page has changed within 5. So the timing tests run last and alone (`playwright.config.ts`): don't run them beside other work.
+- The service worker fetches every file of the build on a first visit, also one that is only loaded on demand. Look at `dist/assets` after adding a library: `@pierre/diffs` alone brought 900 files for a highlighter that isn't used (`scripts/one-highlighter.ts`).
+- The server holds the built app in memory: start it again after a build, also the one of the browser tests.
+- `Questionnaire` hides its first question until all have mounted, unless `defaultItem` names it. Focus set before that is lost.
+- In `MessageScroller`, what loads older messages stands outside `Content`: it knows that something came in above by the place of the first item.

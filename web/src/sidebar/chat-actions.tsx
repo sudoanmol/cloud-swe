@@ -1,16 +1,11 @@
 import type { SessionSummary } from '@cloud-swe/protocol';
 import { useMutation } from '@tanstack/react-query';
 import { CircleCheck, Trash2, Undo2 } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { Suspense, useState } from 'react';
 
-import { api } from '../data/api.ts';
+import type { SessionId } from '../data/ids.ts';
 import { IconButton } from '../ui/button.tsx';
-
-type SessionId = SessionSummary['id'];
-
-// Neither waits to show what it did: the change comes back over the live socket.
-const settle = (id: SessionId) => api('POST', `/sessions/${id}/settle`);
-const unsettle = (id: SessionId) => api('POST', `/sessions/${id}/unsettle`);
+import { DeleteDialog, preloadDelete, settle, unsettle } from './acts.ts';
 
 /** Puts a chat away, or takes it back out. */
 export function SettleButton({ id, isSettled }: { id: SessionId; isSettled: boolean }) {
@@ -28,10 +23,6 @@ export function SettleButton({ id, isSettled }: { id: SessionId; isSettled: bool
   );
 }
 
-const loadDialog = () => import('./delete-dialog.tsx');
-const preloadDialog = () => void loadDialog();
-const DeleteDialog = lazy(loadDialog);
-
 /** Deletes a chat for good, once that is confirmed. */
 export function DeleteButton({ id, title }: Pick<SessionSummary, 'id' | 'title'>) {
   const [dialog, setDialog] = useState<'never' | 'open' | 'closed'>('never');
@@ -40,8 +31,8 @@ export function DeleteButton({ id, title }: Pick<SessionSummary, 'id' | 'title'>
     <>
       <IconButton
         label="Delete"
-        onPointerEnter={preloadDialog}
-        onFocus={preloadDialog}
+        onPointerEnter={preloadDelete}
+        onFocus={preloadDelete}
         onClick={() => setDialog('open')}
       >
         <Trash2 size={16} aria-hidden />

@@ -1,14 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
 import { effortChoice, modelChoice, nearestEffort, pickModel } from '../composer/choices.ts';
+import { useChosenEnvironment, useChosenRepo } from '../composer/chosen-places.ts';
 import { Composer } from '../composer/composer.tsx';
-import { NEW } from '../composer/draft.ts';
+import { NEW, readDraft } from '../composer/draft.ts';
 import { EffortPicker, ModelPicker } from '../composer/model-pickers.tsx';
 import { Places } from '../composer/places.tsx';
+import { type Setting, startChat } from '../composer/send.ts';
 import { githubAppQuery, modelsQuery } from '../data/queries.ts';
 import { useRemembered } from '../data/remembered.ts';
 import { isReady, wasSetUp } from '../setup/setup-state.ts';
@@ -92,12 +94,30 @@ function NewChat() {
   const { data: providers } = useQuery(modelsQuery);
   const picked = pickModel(providers ?? [], model);
   const usable = picked ? nearestEffort(effort, picked.efforts) : effort;
+  const repo = useChosenRepo();
+  const environment = useChosenEnvironment();
+  const navigate = useNavigate();
+
+  // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the live socket brings the change.
+  const { mutate, isPending } = useMutation({
+    mutationFn: (setting: Setting) => startChat(readDraft(NEW), setting),
+    onSuccess: (id) => navigate({ to: '/chats/$id', params: { id } }),
+  });
+
+  const start = () =>
+    mutate({
+      ...(repo && { repo: { url: repo.url, ...(repo.branch !== repo.usual && { branch: repo.branch }) } }),
+      ...(environment && { environment }),
+      ...(picked && { model: { provider: picked.provider, id: picked.id, effort: usable } }),
+    });
 
   return (
     <Composer
       chat={NEW}
       placeholder="Describe a task, or ask about the code"
       isFocused
+      onSend={start}
+      isSending={isPending}
       tools={
         <>
           <ModelPicker value={model} onPick={setModel} />

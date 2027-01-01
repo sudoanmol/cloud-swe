@@ -11,15 +11,14 @@ type File = {
 };
 
 /**
- * The page runs only the code and style sheets of its own build, and no other site can show it in a frame. Two things are
- * let in for the code and the changes it shows: compiled grammars, and colours on an element itself, which can't load or
- * run anything. A frame shows what an agent made (tools/show-html.ts).
+ * The page runs only the code of its own build, and no other site can show it in a frame. Two things are let in for the
+ * code and the changes it shows: compiled grammars, and styles written in the page, which can't load or run anything. A
+ * frame shows what an agent made (tools/show-html.ts).
  */
 const PAGE_POLICY = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self'",
-  "style-src-attr 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
   "connect-src 'self'",

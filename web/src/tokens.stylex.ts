@@ -24,6 +24,9 @@ export const color = stylex.defineVars({
   attention: { default: '#a35200', [DARK]: '#f3b75c' },
   done: { default: '#1d7a46', [DARK]: '#6dcf97' },
   danger: { default: '#c0332e', [DARK]: '#f08a82' },
+  // Behind a line that was added or removed, and behind what went wrong.
+  added: { default: '#e5f5eb', [DARK]: '#13291c' },
+  removed: { default: '#fcebea', [DARK]: '#331a19' },
   shadow: { default: 'rgba(24, 24, 27, 0.08)', [DARK]: 'rgba(0, 0, 0, 0.5)' },
 });
 

@@ -1,0 +1,239 @@
+/* What an agent writes: `@pierre/words` makes the elements, so no StyleX class can be on them. The colours and fonts come
+   from the element around them (markdown.tsx). */
+
+[data-markdown='root'] {
+  overflow-wrap: anywhere;
+}
+
+[data-markdown='root'] > :first-child {
+  margin-top: 0;
+}
+
+[data-markdown='root'] > :last-child {
+  margin-bottom: 0;
+}
+
+[data-markdown='root'] :where(p, ul, ol, blockquote) {
+  margin-block: 12px;
+}
+
+[data-markdown='root'] :where(h1, h2, h3, h4, h5, h6) {
+  margin-block: 24px 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+[data-markdown='root'] :where(h1) {
+  font-size: 19px;
+  line-height: 28px;
+}
+
+[data-markdown='root'] :where(h2) {
+  font-size: 17px;
+  line-height: 26px;
+}
+
+[data-markdown='root'] :where(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+[data-markdown='root'] :where(ul) {
+  list-style: disc;
+}
+
+[data-markdown='root'] :where(ol) {
+  list-style: decimal;
+  padding-inline-start: 24px;
+}
+
+[data-markdown='root'] :where(li) {
+  margin-block: 4px;
+  padding-inline-start: 2px;
+}
+
+[data-markdown='root'] :where(li::marker) {
+  color: var(--faint);
+}
+
+[data-markdown='root'] :where(li > ul, li > ol, li > p) {
+  margin-block: 4px;
+}
+
+[data-markdown='root'] :where(a) {
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-markdown='root'] :where(a):hover {
+    text-decoration-color: currentcolor;
+  }
+}
+
+[data-markdown='root'] :where(strong) {
+  font-weight: 600;
+}
+
+[data-markdown='root'] :where(hr) {
+  height: 1px;
+  margin-block: 20px;
+  border: 0;
+  background: var(--line);
+}
+
+[data-markdown='root'] :where(blockquote) {
+  margin-inline: 0;
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--muted);
+}
+
+[data-markdown='root'] :where(input[type='checkbox']) {
+  margin-inline-end: 6px;
+  accent-color: var(--ink);
+}
+
+[data-markdown='root'] :where(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+[data-markdown='table'] {
+  display: block;
+  margin-block: 14px;
+  overflow-x: auto;
+  overscroll-behavior-x: none;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-markdown='root'] :is(th, td) {
+  padding: 7px 24px 7px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+
+[data-markdown='root'] :is(th) {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+[data-markdown='code'] {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--code-ground);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+[data-markdown='code-block'] {
+  position: relative;
+  margin-block: 14px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--side);
+}
+
+/* Only its button shows, over the corner of the code. The language is plain from the code. */
+[data-markdown='code-header'] {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
+[data-markdown='code-header'] > span:first-child {
+  display: none;
+}
+
+/* Its word gives way to lucide's icon for it, which hides less of the code. */
+[data-markdown='code-header'] button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--side);
+  color: var(--muted);
+  font-size: 0;
+}
+
+[data-markdown='code-header'] button::before {
+  width: 15px;
+  height: 15px;
+  background: currentcolor;
+  content: '';
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+[data-markdown='code-header'] button[data-copied]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+
+[data-markdown='code-header'] button:focus-visible {
+  outline: 2px solid var(--link);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-markdown='code-header'] button {
+    opacity: 0;
+  }
+
+  [data-markdown='code-block']:hover [data-markdown='code-header'] button,
+  [data-markdown='code-header'] button:focus-visible {
+    opacity: 1;
+  }
+
+  [data-markdown='code-header'] button:hover {
+    color: var(--ink);
+  }
+}
+
+[data-markdown='code-block'] pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  overscroll-behavior-x: none;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 21px;
+  tab-size: 2;
+}
+
+[data-markdown='code-block'] pre code {
+  display: block;
+  padding: 0;
+  background: none;
+  font: inherit;
+  white-space: pre;
+}
+
+[data-markdown='code-lines'] {
+  display: block;
+}
+
+[data-markdown][data-animated='true'] {
+  animation: markdown-appear 180ms ease-out backwards;
+}
+
+@keyframes markdown-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-markdown][data-animated='true'] {
+    animation: none;
+  }
+}

@@ -1,5 +1,6 @@
 import type { SessionSummary } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
+import { Link, useMatch } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { color, radius, screen } from '../tokens.stylex.ts';
@@ -19,7 +20,15 @@ const styles = stylex.create({
       [screen.pointer]: { default: 'transparent', [stylex.when.ancestor(':hover')]: color.hover },
     },
     borderRadius: radius.medium,
+    cursor: 'default',
+    outlineColor: color.sky,
+    outlineOffset: -2,
+    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
+    outlineWidth: 2,
+    userSelect: 'none',
   },
+  // The chat that is shown beside the list.
+  current: { backgroundColor: color.active },
   under: { paddingInlineStart: 26 },
   first: { display: 'flex', alignItems: 'baseline', gap: 10 },
   title: {
@@ -79,15 +88,24 @@ type Props = {
   actions?: ReactNode;
 };
 
-/** One chat of the sidebar: what it is, how it stands and where it works. */
+/** One chat of the sidebar: what it is, how it stands and where it works. It leads to the chat. */
 export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
   const now = useNow();
+  const isCurrent = useMatch({
+    from: '/_in/_shell/chats/$id',
+    shouldThrow: false,
+    select: ({ params }) => params.id === chat.id,
+  });
   const isSettled = chat.settledAt !== null;
   const hasStatus = !isSettled && !isSaid;
 
   return (
     <li {...stylex.props(styles.row, stylex.defaultMarker())}>
-      <div {...stylex.props(styles.text, isUnder && styles.under)}>
+      <Link
+        to="/chats/$id"
+        params={{ id: chat.id }}
+        {...stylex.props(styles.text, isUnder && styles.under, isCurrent && styles.current)}
+      >
         <span {...stylex.props(styles.first)}>
           <span {...stylex.props(styles.title, chat.openRequests > 0 && styles.strong, isSettled && styles.settled)}>
             {chat.title ?? 'New chat'}
@@ -102,7 +120,7 @@ export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
             {chat.baseRepo && <span {...stylex.props(styles.repo)}>{chat.baseRepo.name}</span>}
           </span>
         )}
-      </div>
+      </Link>
       {actions && <div {...stylex.props(styles.actions)}>{actions}</div>}
     </li>
   );

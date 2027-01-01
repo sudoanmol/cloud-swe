@@ -3,6 +3,7 @@ import { File, LoaderCircle, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import { color, font, radius } from '../tokens.stylex.ts';
+import { sizeOf } from '../ui/size.ts';
 import type { Attached } from './draft.ts';
 
 const STILL = '@media (prefers-reduced-motion: reduce)';
@@ -117,14 +118,6 @@ const styles = stylex.create({
     '::after': { content: '""', position: 'absolute', inset: -8 },
   },
 });
-
-/** In the units of the limit: 50 MB is 50 × 1024 × 1024. */
-function sizeOf(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  const [value, unit] = bytes < 1024 ** 2 ? [bytes / 1024, 'KB'] : [bytes / 1024 ** 2, 'MB'];
-
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
-}
 
 function Busy({ percent, size }: { percent: number | undefined; size: number }) {
   // All of it sent is not yet all of it stored.

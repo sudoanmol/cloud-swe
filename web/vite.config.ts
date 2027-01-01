@@ -5,6 +5,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { finishBuild } from './scripts/finish-build.ts';
+import { oneHighlighter } from './scripts/one-highlighter.ts';
 
 /** The address of the settings (`APP_URL`), so that GitHub's sign-in comes back to this page. The server is behind it. */
 const PORT = 8787;
@@ -18,6 +19,7 @@ export default defineConfig({
     react(),
     // Fails on code the compiler can't take, which it would otherwise leave out without a word.
     babel({ presets: [reactCompilerPreset({ panicThreshold: 'all_errors' })] }),
+    oneHighlighter(),
     finishBuild(),
   ],
   server: { port: PORT, strictPort: true, proxy: { '/v1': { target: SERVER, ws: true } } },

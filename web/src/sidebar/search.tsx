@@ -3,6 +3,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import type { SearchSessionsResponse } from '@cloud-swe/protocol/search';
 import * as stylex from '@stylexjs/stylex';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -127,6 +128,7 @@ export default function SearchDialog({ isOpen, onClose }: { isOpen: boolean; onC
   const query = usePaused(text.trim());
   const { results, isAnswered } = useResults(query);
   const now = useNow();
+  const navigate = useNavigate();
 
   const close = () => {
     setText('');
@@ -168,7 +170,15 @@ export default function SearchDialog({ isOpen, onClose }: { isOpen: boolean; onC
             )}
             <Autocomplete.List {...stylex.props(popup.list)}>
               {({ session, match }: Result) => (
-                <Autocomplete.Item key={session.id} value={{ session, match }} {...stylex.props(styles.item)}>
+                <Autocomplete.Item
+                  key={session.id}
+                  value={{ session, match }}
+                  onClick={() => {
+                    close();
+                    void navigate({ to: '/chats/$id', params: { id: session.id } });
+                  }}
+                  {...stylex.props(styles.item)}
+                >
                   <span {...stylex.props(styles.first)}>
                     <span {...stylex.props(popup.text, styles.title)}>{session.title ?? 'New chat'}</span>
                     <span {...stylex.props(popup.hint)}>{ago(session.updatedAt, now)}</span>

@@ -14,6 +14,7 @@ import { Route as InShellRouteImport } from './routes/_in/_shell';
 import { Route as InSetupRouteImport } from './routes/_in/setup';
 import { Route as InShellIndexRouteImport } from './routes/_in/_shell/index';
 import { Route as InShellNewRouteImport } from './routes/_in/_shell/new';
+import { Route as InShellChatsIdRouteImport } from './routes/_in/_shell/chats.$id';
 
 const InRoute = InRouteImport.update({
   id: '/_in',
@@ -38,16 +39,23 @@ const InShellNewRoute = InShellNewRouteImport.update({
   path: '/new',
   getParentRoute: () => InShellRoute,
 } as any);
+const InShellChatsIdRoute = InShellChatsIdRouteImport.update({
+  id: '/chats/$id',
+  path: '/chats/$id',
+  getParentRoute: () => InShellRoute,
+} as any);
 
 export interface FileRoutesByFullPath {
   '/': typeof InShellIndexRoute;
   '/setup': typeof InSetupRoute;
   '/new': typeof InShellNewRoute;
+  '/chats/$id': typeof InShellChatsIdRoute;
 }
 export interface FileRoutesByTo {
   '/': typeof InShellIndexRoute;
   '/setup': typeof InSetupRoute;
   '/new': typeof InShellNewRoute;
+  '/chats/$id': typeof InShellChatsIdRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
@@ -56,19 +64,21 @@ export interface FileRoutesById {
   '/_in/setup': typeof InSetupRoute;
   '/_in/_shell/new': typeof InShellNewRoute;
   '/_in/_shell/': typeof InShellIndexRoute;
+  '/_in/_shell/chats/$id': typeof InShellChatsIdRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
-  fullPaths: '/' | '/setup' | '/new';
+  fullPaths: '/' | '/setup' | '/new' | '/chats/$id';
   fileRoutesByTo: FileRoutesByTo;
-  to: '/' | '/setup' | '/new';
+  to: '/' | '/setup' | '/new' | '/chats/$id';
   id:
     | '__root__'
     | '/_in'
     | '/_in/_shell'
     | '/_in/setup'
     | '/_in/_shell/new'
-    | '/_in/_shell/';
+    | '/_in/_shell/'
+    | '/_in/_shell/chats/$id';
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
@@ -112,17 +122,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InShellNewRouteImport;
       parentRoute: typeof InShellRoute;
     };
+    '/_in/_shell/chats/$id': {
+      id: '/_in/_shell/chats/$id';
+      path: '/chats/$id';
+      fullPath: '/chats/$id';
+      preLoaderRoute: typeof InShellChatsIdRouteImport;
+      parentRoute: typeof InShellRoute;
+    };
   }
 }
 
 interface InShellRouteChildren {
   InShellNewRoute: typeof InShellNewRoute;
   InShellIndexRoute: typeof InShellIndexRoute;
+  InShellChatsIdRoute: typeof InShellChatsIdRoute;
 }
 
 const InShellRouteChildren: InShellRouteChildren = {
   InShellNewRoute: InShellNewRoute,
   InShellIndexRoute: InShellIndexRoute,
+  InShellChatsIdRoute: InShellChatsIdRoute,
 };
 
 const InShellRouteWithChildren =

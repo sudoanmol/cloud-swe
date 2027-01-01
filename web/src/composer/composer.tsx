@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
-import { ArrowUp, Paperclip } from 'lucide-react';
-import { type ClipboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { ArrowUp, Paperclip, Square } from 'lucide-react';
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { color, radius, screen } from '../tokens.stylex.ts';
 import { IconButton } from '../ui/button.tsx';
@@ -8,6 +8,7 @@ import { showError } from '../ui/toast.ts';
 import { type Attached, readDraft, useDraft, writeDraft } from './draft.ts';
 import { isLongPaste, MOST_TEXT, textFile } from './file.ts';
 import { Files } from './files.tsx';
+import { canSend } from './send.ts';
 import { attach, checkKept, remove, retry } from './uploads.ts';
 
 const styles = stylex.create({
@@ -43,6 +44,7 @@ const styles = stylex.create({
     resize: 'none',
     '::placeholder': { color: color.inkFaint, opacity: 1 },
   },
+  low: { minHeight: { default: 44, [screen.phone]: 44 }, paddingBlock: '14px 6px' },
   row: { display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, paddingBlock: '0 9px', paddingInline: 9 },
   space: { flexGrow: 1 },
   send: { borderRadius: 9, marginLeft: 6 },
@@ -61,6 +63,13 @@ type Props = {
   /** Below, about where the work happens. */
   strip?: ReactNode;
   isFocused?: boolean;
+  /** One line high until there is more in it. */
+  isLow?: boolean;
+  /** Sends the draft. Asked for only when it can be sent. */
+  onSend: () => void;
+  /** Stops what the agent does. In place of sending while nothing is written. */
+  onStop?: (() => void) | undefined;
+  isSending?: boolean;
 };
 
 function attachOrSay(chat: string, files: readonly File[]) {
@@ -116,9 +125,29 @@ function useDrop(chat: string) {
   return { form, isOver };
 }
 
-/** Where a message to an agent is written. Nothing can be sent until there is a page that shows the chat. */
-export function Composer({ chat, placeholder, tools, strip, isFocused }: Props) {
+/** The button that sends, or that stops the agent while nothing is written. */
+function SendButton({ isReady, onStop }: { isReady: boolean; onStop: (() => void) | undefined }) {
+  // Keys of their own, or the press that sends would go on to the button that stops.
+  if (onStop)
+    return (
+      <IconButton key="stop" label="Stop" tone="solid" onClick={onStop} style={styles.send}>
+        <Square size={12} fill="currentcolor" strokeWidth={0} aria-hidden />
+      </IconButton>
+    );
+
+  return (
+    <IconButton key="send" label="Send" tone="solid" type="submit" disabled={!isReady} style={styles.send}>
+      <ArrowUp size={18} aria-hidden />
+    </IconButton>
+  );
+}
+
+/** Where a message to an agent is written. */
+export function Composer(props: Props) {
+  const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isSending } = props;
   const draft = useDraft(chat);
+  const isReady = canSend(draft) && !isSending;
+  const isEmpty = draft.text.trim() === '' && draft.files.length === 0;
   const picker = useRef<HTMLInputElement>(null);
 
   const { form, isOver } = useDrop(chat);
@@ -148,6 +177,15 @@ export function Composer({ chat, placeholder, tools, strip, isFocused }: Props) 
     attachOrSay(chat, [textFile(text, names)]);
   };
 
+  // On a phone the key for a new line is the only one there is.
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const { key, shiftKey, altKey, metaKey, ctrlKey, nativeEvent } = event;
+    if (key !== 'Enter' || shiftKey || altKey || nativeEvent.isComposing) return;
+    if (!hasKeyboard() && !metaKey && !ctrlKey) return;
+    event.preventDefault();
+    if (isReady) onSend();
+  };
+
   // The button that was pressed goes, and the focus with it.
   const keepFocus = () => {
     if (hasKeyboard()) field.current?.focus();
@@ -164,7 +202,15 @@ export function Composer({ chat, placeholder, tools, strip, isFocused }: Props) 
   };
 
   return (
-    <form ref={form} {...stylex.props(styles.box, isOver && styles.dropping)}>
+    <form
+      ref={form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (isReady) onSend();
+        keepFocus();
+      }}
+      {...stylex.props(styles.box, isOver && styles.dropping)}
+    >
       <div {...stylex.props(styles.card, strip !== undefined && styles.overStrip)}>
         {draft.files.length > 0 && <Files files={draft.files} onRemove={onRemove} onRetry={onRetry} />}
         <textarea
@@ -172,13 +218,14 @@ export function Composer({ chat, placeholder, tools, strip, isFocused }: Props) 
           maxLength={MOST_TEXT}
           aria-label={placeholder}
           placeholder={placeholder}
-          rows={2}
+          rows={isLow ? 1 : 2}
           value={draft.text}
           // oxlint-disable-next-line jsx-a11y/no-autofocus -- writing is what the page is for. Only set where no keyboard slides in.
           autoFocus={isFocused === true && hasKeyboard()}
           onChange={({ target }) => writeDraft(chat, { text: target.value })}
           onPaste={onPaste}
-          {...stylex.props(styles.text)}
+          onKeyDown={onKeyDown}
+          {...stylex.props(styles.text, isLow && styles.low)}
         />
         <div {...stylex.props(styles.row)}>
           <input
@@ -196,9 +243,7 @@ export function Composer({ chat, placeholder, tools, strip, isFocused }: Props) 
           </IconButton>
           <span {...stylex.props(styles.space)} />
           {tools}
-          <IconButton label="Send" tone="solid" type="submit" disabled style={styles.send}>
-            <ArrowUp size={18} aria-hidden />
-          </IconButton>
+          <SendButton isReady={isReady} onStop={isEmpty ? onStop : undefined} />
         </div>
       </div>
       {strip && <div {...stylex.props(styles.strip)}>{strip}</div>}

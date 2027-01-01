@@ -26,6 +26,11 @@
   box-sizing: border-box;
 }
 
+/* A class that sets `display` would show it again. */
+[hidden] {
+  display: none !important;
+}
+
 html {
   color-scheme: light dark;
   background: #ffffff;

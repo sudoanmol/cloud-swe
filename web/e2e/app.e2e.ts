@@ -1,20 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
-/** Starts a sign-in, and returns the address that GitHub sends the browser back to. */
-async function answer(page: Page) {
-  const login = await page.request.get('/v1/auth/login', { maxRedirects: 0 });
-  const state = new URL(login.headers().location ?? '').searchParams.get('state') ?? '';
-
-  return `/v1/auth/callback/github?${new URLSearchParams({ code: 'yes', state }).toString()}`;
-}
-
-/** Signs in as a person does, but for GitHub's own page: the test brings back the answer that it would. */
-async function signIn(page: Page) {
-  await page.goto(await answer(page));
-  await expect(page).toHaveURL('/');
-  await expect(page.getByRole('link', { name: 'New chat' }).first()).toBeVisible();
-  await expect(page.locator('canvas')).toHaveCount(0);
-}
+import { answer, change, row, say, shelf, signIn } from './support.ts';
 
 /** The live socket's frames, as text, from before the page opens. */
 function framesOf(page: Page) {
@@ -23,16 +9,6 @@ function framesOf(page: Page) {
 
   return frames;
 }
-
-const change = (page: Page, method: 'POST' | 'PATCH', path: string, body: object) =>
-  page.evaluate(
-    async ({ path, init }) => {
-      const response = await fetch(path, init);
-
-      return { status: response.status, text: await response.text() };
-    },
-    { path, init: { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } },
-  );
 
 test('who is not signed in finds the way in', async ({ page }) => {
   const problems: string[] = [];
@@ -139,27 +115,6 @@ test('what the browser only notes about its layout is not an error', async ({ pa
   await expect(page.getByLabel('Dismiss')).toHaveCount(1);
 });
 
-/** Makes a chat and says something to it, as another device would. */
-async function say(page: Page, text: string, repo?: string) {
-  const made = await change(page, 'POST', '/v1/sessions', {
-    operationId: crypto.randomUUID(),
-    ...(repo && { repo: { url: `https://github.com/octo/${repo}` } }),
-  });
-  expect(made.status, made.text).toBeLessThan(300);
-  const { id, activeConversationId } = JSON.parse(made.text).session;
-  const sent = await change(page, 'POST', `/v1/sessions/${id}/conversations/${activeConversationId}/messages`, {
-    operationId: crypto.randomUUID(),
-    mode: 'steer',
-    text,
-  });
-  expect(sent.status, sent.text).toBeLessThan(300);
-
-  return id as string;
-}
-
-const shelf = (page: Page, name: string) => page.getByRole('region', { name });
-const row = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text });
-
 test('chats are sorted by what they need, and settling one keeps it until it is deleted', async ({
   page,
   isMobile,
@@ -218,7 +173,6 @@ test('the filter, the sidebar and what was written are as they were left', async
   const list = page.getByRole('navigation', { name: 'Chats' });
   const field = page.getByRole('textbox', { name: 'Describe a task' });
   await field.fill('Half a thought');
-  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
   if (!isMobile) await page.getByRole('button', { name: 'Close the sidebar' }).click();
   await expect(list).toBeHidden();
   await page.reload();

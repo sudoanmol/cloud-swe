@@ -49,7 +49,7 @@ const mayPass = (error: unknown) =>
   !(error instanceof ApiError && error.status < 500 && ![401, 408, 429].includes(error.status));
 
 /** Lets go of the picture that this page made of a file of its own. */
-function forget(picture: string | undefined) {
+export function forget(picture: string | undefined) {
   if (picture?.startsWith('blob:')) URL.revokeObjectURL(picture);
 }
 
@@ -226,7 +226,7 @@ function upload(chat: string, { id, name }: Attached, file: File): Job['attempt'
 }
 
 /** Takes a file out of a draft, and off the server. */
-export function remove(chat: string, { id, picture }: Attached) {
+export function remove(chat: string, { id, picture, sentIn }: Attached) {
   const job = jobs.get(id);
   jobs.delete(id);
   clearTimeout(job?.timer);
@@ -234,6 +234,8 @@ export function remove(chat: string, { id, picture }: Attached) {
   writeDraft(chat, { files: readDraft(chat).files.filter((file) => file.id !== id) });
   forget(picture);
   startWaiting();
+  // The chat keeps what was sent in it.
+  if (sentIn) return;
   // If this fails, the server drops the file by itself in a week.
   api('DELETE', `/attachments/${encodeURIComponent(id)}`).catch(() => undefined);
 }
