@@ -67,7 +67,8 @@ type Props = {
   onSend: (isLater: boolean) => void;
   /** Stops what the agent does. In place of sending while nothing is written. */
   onStop?: (() => void) | undefined;
-  isSending?: boolean;
+  /** Nothing can be sent right now. */
+  isBlocked?: boolean;
 };
 
 function attachOrSay(chat: string, files: readonly File[]) {
@@ -142,9 +143,9 @@ function SendButton({ isReady, onStop }: { isReady: boolean; onStop: (() => void
 
 /** Where a message to an agent is written. */
 export function Composer(props: Props) {
-  const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isSending } = props;
+  const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isBlocked } = props;
   const draft = useDraft(chat);
-  const isReady = canSend(draft) && !isSending;
+  const isReady = canSend(draft) && !isBlocked;
   const isEmpty = draft.text.trim() === '' && draft.files.length === 0;
   const picker = useRef<HTMLInputElement>(null);
 

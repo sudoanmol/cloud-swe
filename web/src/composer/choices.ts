@@ -25,14 +25,29 @@ export const environmentChoice = remembered<string | null>('environment', null, 
 
 export const modelKey = ({ provider, id }: ModelRef) => `${provider}/${id}`;
 
-/** The chosen model while it is offered, and else the first that is. */
-export function pickModel(providers: readonly Provider[], chosen: ModelRef | null) {
+/**
+ * The chosen model, and the first that is offered only for who never chose one. One that no list has is kept too, without
+ * its efforts: the lists aren't there yet, a newer model took its place and it still runs, or its provider has no key.
+ */
+export function pickModel(
+  providers: readonly Provider[] = [],
+  chosen: ModelRef | null,
+): (ModelRef & { name: string; efforts?: readonly ThinkingEffort[] }) | undefined {
   const offered = providers.flatMap(({ provider, configured, models }) =>
     configured ? models.map((model) => ({ ...model, provider })) : [],
   );
+  if (!chosen) return offered[0];
 
-  return offered.find((model) => chosen && modelKey(model) === modelKey(chosen)) ?? offered[0];
+  return offered.find((model) => modelKey(model) === modelKey(chosen)) ?? { ...chosen, name: chosen.id };
 }
+
+/** Whether nobody pays for a model. Not while that isn't known. */
+export const keyIsMissing = (providers: readonly Provider[] | undefined, { provider }: ModelRef) =>
+  providers?.find((one) => one.provider === provider)?.configured === false;
+
+/** The efforts that a model takes, as far as the lists say. */
+export const effortsOf = (providers: readonly Provider[] | undefined, { provider, id }: ModelRef) =>
+  providers?.find((one) => one.provider === provider)?.models.find((model) => model.id === id)?.efforts;
 
 /** The chosen effort, or the nearest below it that a model takes, or its lowest. */
 export function nearestEffort(chosen: ThinkingEffort, efforts: readonly ThinkingEffort[]): ThinkingEffort {
