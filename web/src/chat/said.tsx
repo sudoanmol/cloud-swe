@@ -88,10 +88,10 @@ function Bubble({ text }: { text: string }) {
   );
 }
 
-type Props = { chat: string; said: Message; isWaiting: boolean };
+type Props = { chat: string; said: Message; waits: string | undefined };
 
 /** What was said to the agent, and by whom when it was another agent. */
-export function Said({ chat, said: { text, files, from }, isWaiting }: Props) {
+export function Said({ chat, said: { text, files, from }, waits }: Props) {
   return (
     <div {...stylex.props(styles.column)}>
       {from && (
@@ -125,7 +125,7 @@ export function Said({ chat, said: { text, files, from }, isWaiting }: Props) {
         </div>
       )}
       {text !== '' && <Bubble text={text} />}
-      {isWaiting && <p {...stylex.props(styles.waits)}>Waiting to be read</p>}
+      {waits && <p {...stylex.props(styles.waits)}>{waits}</p>}
     </div>
   );
 }

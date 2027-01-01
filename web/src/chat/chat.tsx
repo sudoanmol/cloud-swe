@@ -93,8 +93,8 @@ function Conversation({ snapshot }: { snapshot: Snapshot }) {
   const request = requestIn(session);
 
   useEffect(() => {
-    if (outgoing.length > 0) arrived(session.id, heldIn(snapshot));
-  }, [session.id, snapshot, outgoing]);
+    if (outgoing.length > 0) arrived(session.id, heldIn(snapshot), session.updatedAt);
+  }, [session, snapshot, outgoing]);
 
   return (
     <div {...stylex.props(styles.body)}>

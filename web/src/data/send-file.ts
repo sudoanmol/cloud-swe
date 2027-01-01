@@ -1,6 +1,7 @@
 import type { Attachment } from '@cloud-swe/protocol/attachments';
 
-import { ApiError, readAnswer } from './api.ts';
+import { ApiError } from './api.ts';
+import { parsed } from './parsed.ts';
 
 /** How long nothing may move before the connection counts as dead. */
 const STALLED_MS = 30_000;
@@ -34,9 +35,9 @@ export function sendFile(id: string, file: Blob, { name, signal, onPercent }: Op
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
       const { status, responseText } = request;
-      const stored = readAnswer<Attachment>(responseText);
-      if (status >= 300) reject(new ApiError(status, readAnswer(responseText)));
-      else if (stored.id === id) resolve(stored);
+      const stored = parsed<Attachment>(responseText);
+      if (status >= 300) reject(new ApiError(status, parsed(responseText)));
+      else if (stored?.id === id) resolve(stored);
       else reject(new Error('The server can’t be reached.'));
     });
     signal.addEventListener('abort', stop);

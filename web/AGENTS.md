@@ -55,6 +55,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **The chat's frame is in the first load, and its transcript, questions and changes are not** (`src/chat/parts.ts`): they bring the libraries for Markdown and diffs. The loader asks for the transcript's code together with the data.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
+- **A request with an operation ID is asked until the server answers** (2027-01-01), with `untilAnswered` (`src/data/until-answered.ts`). `isRefusal` says what is an answer. What must outlive the page is also kept in `src/composer/errands.ts`.
 - **Files upload as soon as they are attached,** in `src/composer/uploads.ts`, outside React: they go on when the page changes. A message may name only files whose `upload` is `ready`.
 
 ## Lessons

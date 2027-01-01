@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 import { keep } from '../data/kept.ts';
 import { listeners } from '../data/listeners.ts';
+import { parsed } from '../data/parsed.ts';
 
 type Upload =
   /** On its way, or about to be. `percent` is missing while nothing moves. */
@@ -44,20 +45,22 @@ export const givenBack = (chat: string, file: Attachment): Attached => ({
   picture: sentPictureOf(chat, file),
 });
 
-/** Whether the server still has them all is not known yet: `checkKept` (uploads.ts) asks. */
-function keptFiles(chat: string): Attached[] {
-  try {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- written below.
-    const kept = JSON.parse(localStorage.getItem(filesKey(chat)) ?? '[]') as (Attachment & Pick<Attached, 'sentIn'>)[];
+/** What is written down of a file: what this page alone knows of it comes back with `ready` or `keptFiles`. */
+export type KeptFile = Attachment & Pick<Attached, 'sentIn'>;
 
+export const toKeep = (files: readonly Attached[]) =>
+  files.map(({ upload: _upload, picture: _picture, ...file }): KeptFile => file);
+
+/** A file that the server has. */
+export const ready = (file: KeptFile): Attached =>
+  file.sentIn ? givenBack(file.sentIn, file) : { ...file, upload: { kind: 'ready' }, picture: pictureOf(file) };
+
+/** Whether the server still has them all is not known yet: `checkKept` (uploads.ts) asks. */
+const keptFiles = (chat: string) =>
+  (parsed<KeptFile[]>(localStorage.getItem(filesKey(chat)) ?? '[]') ?? []).map(
     // Its picture comes with the answer: an image that fails to load is never asked for again.
-    return kept.map((file) =>
-      file.sentIn ? givenBack(file.sentIn, file) : { ...file, upload: { kind: 'busy' }, picture: undefined },
-    );
-  } catch {
-    return [];
-  }
-}
+    (file): Attached => (file.sentIn ? ready(file) : { ...file, upload: { kind: 'busy' }, picture: undefined }),
+  );
 
 export function readDraft(chat: string): Draft {
   const held = drafts.get(chat) ?? { text: localStorage.getItem(textKey(chat)) ?? '', files: keptFiles(chat) };
@@ -66,10 +69,7 @@ export function readDraft(chat: string): Draft {
   return held;
 }
 
-const saidOf = (files: readonly Attached[]) =>
-  files.length === 0
-    ? ''
-    : JSON.stringify(files.map(({ upload: _upload, picture: _picture, ...file }) => file satisfies Attachment));
+const saidOf = (files: readonly Attached[]) => (files.length === 0 ? '' : JSON.stringify(toKeep(files)));
 
 export function writeDraft(chat: string, change: Partial<Draft>) {
   const before = readDraft(chat);
@@ -80,25 +80,6 @@ export function writeDraft(chat: string, change: Partial<Draft>) {
   const files = saidOf(draft.files);
   if (files !== saidOf(before.files)) keep(filesKey(chat), files);
   tell();
-}
-
-/**
- * Empties a draft whose message is being sent, and returns it. The browser keeps its copy until `letGo`: a page that
- * closes before the server has the message still has the draft the next time.
- */
-export function takeDraft(chat: string): Draft {
-  const taken = readDraft(chat);
-  drafts.set(chat, EMPTY);
-  tell();
-
-  return taken;
-}
-
-/** Forgets what `takeDraft` left behind, as the server has the message. What was written since stays. */
-export function letGo(chat: string) {
-  const { text, files } = readDraft(chat);
-  keep(textKey(chat), text);
-  keep(filesKey(chat), saidOf(files));
 }
 
 /** Puts a message back in front of what was written since. */

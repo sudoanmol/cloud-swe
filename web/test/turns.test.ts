@@ -190,6 +190,7 @@ test('what was sent shows at once and once, and what waits for its turn is apart
     mode,
     text,
     files: [],
+    isLate: false,
   });
   const outgoing = [out('now', 'steer'), out('also', 'steer'), out('later', 'followUp'), out('last', 'followUp')];
   assert.deepEqual(brief(itemsIn(snapshot, outgoing)), ['said go', 'said now', 'said also']);

@@ -30,10 +30,11 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  late: { flexShrink: 0, color: color.inkMuted, fontSize: 12 },
 });
 
 function QueuedRow({ session, message }: { session: Session; message: Message }) {
-  const { runId, text, files } = message;
+  const { runId, text, files, isLate } = message;
   const run = runId && { chat: session.id, conversation: session.activeConversationId, runId };
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the live socket brings the change.
   const now = useMutation({ mutationFn: sendNow });
@@ -45,9 +46,13 @@ function QueuedRow({ session, message }: { session: Session; message: Message })
     <li {...stylex.props(styles.item)}>
       <Clock size={14} aria-hidden {...stylex.props(styles.icon)} />
       <span {...stylex.props(styles.text)}>{text || files.map(({ name }) => name).join(', ')}</span>
-      <Button tone="ghost" disabled={isDisabled} onClick={() => run && now.mutate(run)}>
-        Send now
-      </Button>
+      {isLate ? (
+        <span {...stylex.props(styles.late)}>Waiting for the server</span>
+      ) : (
+        <Button tone="ghost" disabled={isDisabled} onClick={() => run && now.mutate(run)}>
+          Send now
+        </Button>
+      )}
       <IconButton label="Take it back" disabled={isDisabled} onClick={() => run && back.mutate(run)}>
         <X size={15} aria-hidden />
       </IconButton>

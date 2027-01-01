@@ -124,7 +124,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 ## The contract with the app
 
 - **One WebSocket per open page carries every live topic** (2026-12-30), first the chat list and the open chat. A page that is open twice shows the same everywhere without asking. What a person does stays an HTTP request, because a retry under the same ID needs an answer of its own. Each topic starts with a snapshot, then sends changes, and a chat resumes from the last entry: the transcript is the log, so there is no other. Not sent, because they are read when shown: files and changes (reading them wakes a sandbox), search, older history and the model list. Environments, MCP servers and sign-ins come later.
-- **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
+- **A client that got no answer sends the same request again under the same ID** (2027-01-01), until there is one. It is never handed back to the composer, where sending it again would run it twice. The web app keeps a message, and a stop, in the browser until then, so closing the page loses neither: the answer to a stop is the only copy of what it withdrew. Only the server's own refusal counts as an answer, not an error of something in between.
 
 ## The web app
 

@@ -24,6 +24,8 @@ export type Said = {
   from: Extract<From, { kind: 'task' | 'message' }> | undefined;
   /** Set when it was sent into work that went on, by whether the agent has read it. */
   steer?: 'unread' | 'read';
+  /** It is still on its way, and the server hasn't answered for a while. */
+  isLate?: boolean;
 };
 
 export type Item =
@@ -278,9 +280,10 @@ function unread(snapshot: Snapshot, outgoing: readonly Outgoing[]): Item[] {
       ),
     ...outgoing
       .filter(({ operationId, mode }) => mode !== 'followUp' && !held.has(operationId))
-      .map(({ operationId, mode, text, files }) =>
-        saidOf(operationId, { kind: 'person' }, text, files, mode === 'steer' ? 'unread' : undefined),
-      ),
+      .map(({ operationId, mode, text, files, isLate }) => ({
+        ...saidOf(operationId, { kind: 'person' }, text, files, mode === 'steer' ? 'unread' : undefined),
+        ...(isLate && { isLate }),
+      })),
   ];
 }
 
