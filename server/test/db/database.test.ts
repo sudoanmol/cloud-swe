@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 
+import { Attachments } from '../../src/attachments/attachments.ts';
 import { MIGRATIONS } from '../../src/db/migrations.ts';
 import { StateDb } from '../../src/db/state.ts';
 import { Vault } from '../../src/db/vault.ts';
@@ -12,7 +13,6 @@ import { readEnv } from '../../src/env.ts';
 import { Inputs } from '../../src/harness/inputs.ts';
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { Transcript } from '../../src/harness/store.ts';
-import { Attachments } from '../../src/images/attachments.ts';
 import { Services } from '../../src/services.ts';
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { settings } from '../support/server.ts';

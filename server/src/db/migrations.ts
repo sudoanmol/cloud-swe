@@ -291,7 +291,7 @@ export const MIGRATIONS = [
   ALTER TABLE sessions ADD COLUMN settled_at TEXT AS (record ->> 'settledAt');
   `,
   `
-  -- Files the person attached that no message names yet (images/uploads.ts). They are of no chat. created_at is in
+  -- Files the person attached that no message names yet (attachments/uploads.ts). They are of no chat. created_at is in
   -- milliseconds.
   CREATE TABLE uploads (
     id TEXT PRIMARY KEY,
@@ -301,7 +301,7 @@ export const MIGRATIONS = [
 
   DELETE FROM attachments WHERE unsent_order IS NOT NULL;
   ALTER TABLE attachments DROP COLUMN unsent_order;
-  -- The workspace whose sandbox has the file, as far as is known (images/placing.ts).
+  -- The workspace whose sandbox has the file, as far as is known (attachments/placing.ts).
   ALTER TABLE attachments ADD COLUMN placed_in TEXT;
 
   -- Images had no name, and a message kept only their type. What a tool returned is named by no message.

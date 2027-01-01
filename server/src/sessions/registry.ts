@@ -3,10 +3,10 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
+import { attachmentsRoot } from '../attachments/attachments.ts';
 import { pushKeys } from '../environments/sync.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { type Delegated, type NewTask, sharing, subagents, type Threads } from '../harness/threads.ts';
-import { attachmentsRoot } from '../images/attachments.ts';
 import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';

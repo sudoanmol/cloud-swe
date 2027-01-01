@@ -14,6 +14,7 @@ import {
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { toolImages } from '../attachments/image-refs.ts';
 import { type OpenCommandOperation, openCommands } from '../commands/records.ts';
 import { UNRESOLVED } from '../commands/state.ts';
 import {
@@ -27,7 +28,6 @@ import {
 import type { Live, LiveCall } from '../harness/live.ts';
 import type { Transcript } from '../harness/store.ts';
 import { innerCall } from '../harness/tool-call.ts';
-import { toolImages } from '../images/image-refs.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import type { SessionHost } from './session-host.ts';
 

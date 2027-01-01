@@ -2,11 +2,11 @@ import { Buffer } from 'node:buffer';
 
 import { z } from 'zod';
 
+import { imageType } from '../../attachments/model-copy.ts';
 import type { Diagnostic } from '../../harness/entries.ts';
 import { formatSize, keepLines, OUTPUT_LIMITS } from '../../harness/output.ts';
 import { startOf, type ToolHost, workspaceWithFiles } from '../../harness/tool-host.ts';
 import { defineTool, type ToolOutput } from '../../harness/tools.ts';
-import { imageType } from '../../images/model-copy.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { brief, findFile, reasonOf } from './paths.ts';

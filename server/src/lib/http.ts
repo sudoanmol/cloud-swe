@@ -6,7 +6,7 @@ import type { z } from 'zod';
 
 import { apiError, handleError, logEvent, parse, refusal } from './errors.ts';
 
-/** The largest JSON body. An attached file has a limit of its own (images/upload-routes.ts). */
+/** The largest JSON body. An attached file has a limit of its own (attachments/upload-routes.ts). */
 const JSON_LIMIT = 128 * 1024;
 const SLOW_MS = 1000;
 

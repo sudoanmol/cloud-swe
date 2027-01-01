@@ -8,13 +8,13 @@ import { HistoryResponse, ModelProvider } from '@cloud-swe/protocol';
 import type { ImageContent, Message } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 
+import { Attachments } from '../../src/attachments/attachments.ts';
+import type { ModelImage } from '../../src/attachments/attachments.ts';
+import { keepImages } from '../../src/attachments/capture.ts';
+import { imagesLeftOut, toolImages, withImages } from '../../src/attachments/image-refs.ts';
 import { imageRef } from '../../src/harness/entries.ts';
 import type { RunnerHost } from '../../src/harness/runner.ts';
 import { defineTool } from '../../src/harness/tools.ts';
-import { Attachments } from '../../src/images/attachments.ts';
-import type { ModelImage } from '../../src/images/attachments.ts';
-import { keepImages } from '../../src/images/capture.ts';
-import { imagesLeftOut, toolImages, withImages } from '../../src/images/image-refs.ts';
 import { imageRoom, sessionModels } from '../../src/sessions/pi-models.ts';
 import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';

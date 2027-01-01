@@ -18,11 +18,11 @@ import { isRetryableAssistantError } from '@earendil-works/pi-ai/utils/retry';
 
 import type { Credentials } from '../account/credentials.ts';
 import { nearestEffort, PROVIDERS } from '../account/models.ts';
+import { type Images, withImages } from '../attachments/image-refs.ts';
 import { SUMMARY_TOKENS } from '../harness/compactor.ts';
 import { failureMessage } from '../harness/failures.ts';
 import { noUsage, type RunModel } from '../harness/store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
-import { type Images, withImages } from '../images/image-refs.ts';
 import { failure, logCallFailed, type Result, success } from '../lib/errors.ts';
 import type { SessionTrace } from '../telemetry.ts';
 

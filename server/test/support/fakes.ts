@@ -3,12 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { OperationId } from '@cloud-swe/protocol';
 import type { z } from 'zod';
 
+import type { Images } from '../../src/attachments/image-refs.ts';
 import { StateDb } from '../../src/db/state.ts';
 import { PERSON } from '../../src/harness/said.ts';
 import { SessionStore, StoredSession } from '../../src/harness/session-store.ts';
 import { Transcript } from '../../src/harness/store.ts';
 import type { Threads } from '../../src/harness/threads.ts';
-import type { Images } from '../../src/images/image-refs.ts';
 
 export const memoryDb = () => new StateDb(':memory:', randomBytes(32).toString('hex'));
 export const MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-6', effort: 'medium' } as const;

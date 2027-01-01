@@ -8,6 +8,7 @@ import {
 } from '@cloud-swe/protocol';
 
 import { nearestEffort, refusedChoice } from '../account/models.ts';
+import { placeAttachments } from '../attachments/placing.ts';
 import { readCommand } from '../commands/records.ts';
 import { type StateDb, sameRequest } from '../db/state.ts';
 import type { Env } from '../env.ts';
@@ -30,7 +31,6 @@ import {
 import { Transcript } from '../harness/store.ts';
 import { adopt, allowSubagent, type Delegated, type NewTask, send, silenced, worktreeOf } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
-import { placeAttachments } from '../images/placing.ts';
 import { failure, type Result, success } from '../lib/errors.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import { isShortage } from '../sandboxes/errors.ts';

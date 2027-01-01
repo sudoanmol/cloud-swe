@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { imageType, modelCopy } from '../../src/images/model-copy.ts';
+import { imageType, modelCopy } from '../../src/attachments/model-copy.ts';
 import { jpeg, realPng, webp } from '../support/images.ts';
 
 const sizeOf = async (bytes: Uint8Array) => {

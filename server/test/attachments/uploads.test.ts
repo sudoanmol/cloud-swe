@@ -7,8 +7,8 @@ import test from 'node:test';
 
 import { ATTACHMENT_LIMITS, Attachment } from '@cloud-swe/protocol/attachments';
 
-import { Attachments } from '../../src/images/attachments.ts';
-import { Uploads } from '../../src/images/uploads.ts';
+import { Attachments } from '../../src/attachments/attachments.ts';
+import { Uploads } from '../../src/attachments/uploads.ts';
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { attachmentPath, download, realPng, upload, uploadPath, waiting } from '../support/images.ts';
 import { headers, refusal } from '../support/rig.ts';
