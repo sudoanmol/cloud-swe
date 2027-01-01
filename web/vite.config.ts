@@ -28,6 +28,9 @@ export default defineConfig({
     oneHighlighter(),
     finishBuild(),
   ],
+  // Otherwise the first start in a checkout hangs, and no page opens: the libraries wait for every file to be read, and
+  // StyleX finishes no file before it has the libraries.
+  optimizeDeps: { holdUntilCrawlEnd: false },
   server: {
     port: PORT,
     strictPort: true,
