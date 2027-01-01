@@ -2,20 +2,34 @@ import type { Session } from '@cloud-swe/protocol';
 import type { Changes, FileChange } from '@cloud-swe/protocol/changes';
 import * as stylex from '@stylexjs/stylex';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronLeft, ChevronRight, ListTree, Maximize2, Minimize2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
-import { useRemembered } from '../data/remembered.ts';
+import { isBoolean, remembered, useRemembered } from '../data/remembered.ts';
 import { sidebarOpen } from '../sidebar/choices.ts';
 import { color, font, screen } from '../tokens.stylex.ts';
 import { Button, IconButton } from '../ui/button.tsx';
-import { ChoiceMenu } from '../ui/picker.tsx';
 import { changesQuery, refsQuery, type Scope } from './changes-query.ts';
+import { inTree, inTreeOrder } from './file-order.ts';
+import { FileTree } from './file-tree.tsx';
 import { Lines } from './lines.tsx';
 import Patch from './patch.tsx';
+import { ScopeMenu } from './scope-menu.tsx';
+
+const treeOpen = remembered('file-tree-open', true, isBoolean);
+
+/** The panel has room for the files beside what changed in them. */
+const ROOMY = '@container (min-width: 480px)';
 
 const styles = stylex.create({
-  panel: { display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: color.ground },
+  panel: {
+    containerType: 'inline-size',
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+    backgroundColor: color.ground,
+  },
   head: {
     display: 'flex',
     alignItems: 'center',
@@ -32,9 +46,28 @@ const styles = stylex.create({
   back: { display: { default: 'none', [screen.narrow]: 'inline-flex' } },
   // Where there is room for both.
   wide: { display: { default: 'inline-flex', [screen.narrow]: 'none' } },
+  roomy: { display: { default: 'none', [ROOMY]: 'inline-flex' } },
+  tight: { display: { default: 'inline-flex', [ROOMY]: 'none' } },
+  on: { backgroundColor: color.active, color: color.ink },
+  body: { position: 'relative', display: 'flex', flexGrow: 1, minHeight: 0 },
+  // Beside the changes, or over them until a file is picked.
+  tree: {
+    position: { default: 'absolute', [ROOMY]: 'static' },
+    zIndex: 2,
+    inset: 0,
+    flexShrink: 0,
+    width: { default: 'auto', [ROOMY]: 'clamp(200px, 36%, 300px)' },
+    paddingBottom: 'var(--below)',
+    backgroundColor: color.ground,
+    borderLeftColor: color.line,
+    borderLeftStyle: 'solid',
+    borderLeftWidth: { default: 0, [ROOMY]: 1 },
+  },
+  treeBeside: { display: { default: 'none', [ROOMY]: 'block' } },
+  treeOver: { display: { default: 'block', [ROOMY]: 'none' } },
   list: {
     flexGrow: 1,
-    minHeight: 0,
+    minWidth: 0,
     overflowY: 'auto',
     overscrollBehaviorY: 'none',
     paddingBottom: 'calc(20px + var(--below))',
@@ -82,6 +115,7 @@ const styles = stylex.create({
   said: { paddingBlock: 6, paddingInline: 38, color: color.inkMuted, fontSize: 13, lineHeight: '20px' },
   nothing: {
     display: 'flex',
+    flexGrow: 1,
     flexDirection: 'column',
     alignItems: 'center',
     gap: 14,
@@ -116,15 +150,15 @@ function whyNone({ binary, patch, patchTruncated }: FileChange) {
   return patchTruncated ? 'Too much changed to show all of this file.' : undefined;
 }
 
-function File({ file, isOpenFirst }: { file: FileChange; isOpenFirst: boolean }) {
-  // react-doctor-disable-next-line react-doctor/no-derived-useState -- only how it starts.
-  const [isOpen, setOpen] = useState(isOpenFirst);
+type FileProps = { file: FileChange; isOpen: boolean; onTurn: (path: string, isOpen: boolean) => void };
+
+function File({ file, isOpen, onTurn }: FileProps) {
   const { path, oldPath, status, added, removed, patch } = file;
   const why = whyNone(file);
 
   return (
-    <section aria-label={path}>
-      <button type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} {...stylex.props(styles.file)}>
+    <section aria-label={path} data-path={path}>
+      <button type="button" aria-expanded={isOpen} onClick={() => onTurn(path, !isOpen)} {...stylex.props(styles.file)}>
         <ChevronRight size={14} aria-hidden {...stylex.props(styles.chevron, isOpen && styles.turned)} />
         <span title={path} {...stylex.props(styles.path, styles.start, status === 'deleted' && styles.gone)}>
           <bdi {...stylex.props(styles.left)}>{oldPath && oldPath !== path ? `${oldPath} → ${path}` : path}</bdi>
@@ -137,23 +171,75 @@ function File({ file, isOpenFirst }: { file: FileChange; isOpenFirst: boolean })
   );
 }
 
-function Files({ changes: { head, files, totals }, scope }: { changes: Changes; scope: Scope }) {
+type FilesProps = { changes: Changes; isTreeOpen: boolean; isTreeOver: boolean; onPicked: () => void };
+
+/** What changed in each file, and the files in their folders beside it. */
+function Files({ changes: { files: given, totals }, isTreeOpen, isTreeOver, onPicked }: FilesProps) {
+  const list = useRef<HTMLDivElement>(null);
+  // What a person opened or closed.
+  const [turned, setTurned] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const files = inTreeOrder(given);
   const open = openFirst(files);
   if (files.length === 0) return <p {...stylex.props(styles.nothing)}>Nothing changed.</p>;
+  const turn = (path: string, isOpen: boolean) => setTurned((held) => new Map(held).set(path, isOpen));
+
+  const pick = (path: string) => {
+    // It has to have its height before it is scrolled to.
+    flushSync(() => {
+      turn(path, true);
+      onPicked();
+    });
+    list.current?.querySelector(`[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'start' });
+  };
 
   return (
     <>
-      {files.map((file) => (
-        <File key={`${head} ${scope} ${file.path}`} file={file} isOpenFirst={open.has(file.path)} />
-      ))}
-      {totals.files > files.length && (
-        <p {...stylex.props(styles.said)}>And {totals.files - files.length} more files.</p>
+      <div ref={list} {...stylex.props(styles.list)}>
+        {files.map((file) => (
+          <File key={file.path} file={file} isOpen={turned.get(file.path) ?? open.has(file.path)} onTurn={turn} />
+        ))}
+        {totals.files > files.length && (
+          <p {...stylex.props(styles.said)}>And {totals.files - files.length} more files.</p>
+        )}
+      </div>
+      {hasTree(files) && (isTreeOpen || isTreeOver) && (
+        <div {...stylex.props(styles.tree, !isTreeOver && styles.treeBeside, !isTreeOpen && styles.treeOver)}>
+          <FileTree
+            key={files.map(({ path, status }) => `${status} ${path}`).join('\n')}
+            files={inTree(files)}
+            onPick={pick}
+          />
+        </div>
       )}
     </>
   );
 }
 
-const nameOf = (ref: string | null | undefined) => ref?.replace(/^origin\//, '') ?? 'the main branch';
+/** One file is found without it. */
+const hasTree = (files: readonly FileChange[]) => files.length > 1;
+
+type FilesButtonProps = { isOn: boolean; onTurn: (isOn: boolean) => void; style: stylex.StyleXStyles };
+
+function FilesButton({ isOn, onTurn, style }: FilesButtonProps) {
+  return (
+    <IconButton label="Files" aria-pressed={isOn} onClick={() => onTurn(!isOn)} style={[style, isOn && styles.on]}>
+      <ListTree size={16} aria-hidden />
+    </IconButton>
+  );
+}
+
+type FailedProps = { why: string; isTrying: boolean; onTry: () => void };
+
+function Failed({ why, isTrying, onTry }: FailedProps) {
+  return (
+    <div role="alert" {...stylex.props(styles.nothing)}>
+      {why}
+      <Button disabled={isTrying} onClick={onTry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
 
 type Props = { session: Session; isFull: boolean; onResize: () => void; onClose: () => void };
 
@@ -164,11 +250,9 @@ export default function ChangesPanel({ session, isFull, onResize, onClose }: Pro
   const { data, error, isFetching, refetch } = useQuery(changesQuery(session, scope, true));
   const { data: refs } = useQuery(refsQuery(session));
 
-  const options = [
-    { value: 'branch', label: `Since ${nameOf(refs?.defaultBase)}` },
-    { value: 'uncommitted', label: 'Not committed' },
-    ...(refs?.commits.slice(0, 15) ?? []).map(({ sha, subject }) => ({ value: sha, label: subject })),
-  ];
+  const [isTreeOpen, setTreeOpen] = useRemembered(treeOpen);
+  // Without room for both, the files are only there to pick one.
+  const [isTreeOver, setTreeOver] = useState(false);
 
   return (
     <section aria-label="Changes" {...stylex.props(styles.panel)}>
@@ -176,15 +260,15 @@ export default function ChangesPanel({ session, isFull, onResize, onClose }: Pro
         <IconButton label="Back to the chat" onClick={onClose} style={styles.back}>
           <ChevronLeft size={20} aria-hidden />
         </IconButton>
-        <ChoiceMenu
-          label="Changes"
-          options={options}
-          value={scope}
-          onPick={setScope}
-          shown={options.find(({ value }) => value === scope)?.label ?? 'Changes'}
-        />
+        <ScopeMenu refs={refs} scope={scope} onPick={setScope} />
         <span {...stylex.props(styles.space)} />
         {data && data.files.length > 0 && <Lines added={data.totals.added} removed={data.totals.removed} />}
+        {data && !error && hasTree(data.files) && (
+          <>
+            <FilesButton isOn={isTreeOpen} onTurn={setTreeOpen} style={styles.roomy} />
+            <FilesButton isOn={isTreeOver} onTurn={setTreeOver} style={styles.tight} />
+          </>
+        )}
         <IconButton label={isFull ? 'Minimize' : 'Maximize'} onClick={onResize} style={styles.wide}>
           {isFull ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
         </IconButton>
@@ -192,17 +276,18 @@ export default function ChangesPanel({ session, isFull, onResize, onClose }: Pro
           <X size={17} aria-hidden />
         </IconButton>
       </header>
-      <div {...stylex.props(styles.list)}>
-        {error && (
-          <div role="alert" {...stylex.props(styles.nothing)}>
-            {error.message}
-            <Button disabled={isFetching} onClick={() => void refetch()}>
-              Try again
-            </Button>
-          </div>
-        )}
+      <div {...stylex.props(styles.body)}>
+        {error && <Failed why={error.message} isTrying={isFetching} onTry={() => void refetch()} />}
         {!error && !data && <p {...stylex.props(styles.nothing)}>Reading the changes…</p>}
-        {!error && data && <Files changes={data} scope={scope} />}
+        {!error && data && (
+          <Files
+            key={`${data.head} ${scope}`}
+            changes={data}
+            isTreeOpen={isTreeOpen}
+            isTreeOver={isTreeOver}
+            onPicked={() => setTreeOver(false)}
+          />
+        )}
       </div>
     </section>
   );

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { BookMarked, Box, GitBranch, Pencil, Plus } from 'lucide-react';
+import { BookMarked, Braces, GitBranch, Pencil, Plus } from 'lucide-react';
 
 import { branchesQuery, environmentsQuery, repositoriesQuery } from '../data/queries.ts';
 import { ChoiceMenu, Picker } from '../ui/picker.tsx';
@@ -103,7 +103,7 @@ export function EnvironmentPicker({ onForm, isRow }: { onForm: OnForm; isRow?: b
           onPick: () => onForm(null),
         },
       ]}
-      icon={<Box size={14} aria-hidden />}
+      icon={<Braces size={14} aria-hidden />}
       shown={picked ?? 'No environment'}
     />
   );

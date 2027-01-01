@@ -30,7 +30,7 @@ const styles = stylex.create({
   hidden: { display: 'none' },
   changes: {
     flexShrink: 0,
-    width: { default: 'min(560px, 50%)', [screen.narrow]: '100%' },
+    width: { default: 'min(680px, 50%)', [screen.narrow]: '100%' },
     borderLeftColor: color.line,
     borderLeftStyle: 'solid',
     borderLeftWidth: { default: 1, [screen.narrow]: 0 },

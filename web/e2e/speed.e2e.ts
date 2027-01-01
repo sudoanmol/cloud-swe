@@ -195,6 +195,8 @@ test('a long chat scrolls without drawing anything again, and an answer that com
   await page.goto(`/chats/${chat}`);
   const transcript = page.getByRole('region', { name: 'Transcript' });
   await expect(transcript.getByRole('button', { name: 'Copy the answer' })).toHaveCount(TURNS);
+  // There is no sandbox in these tests, which the head finds out after a while, and says.
+  await expect(page.getByRole('button', { name: 'Sandbox: Not answering' })).toBeVisible({ timeout: 15_000 });
   // Its clock may tick meanwhile, and draw its rows.
   await page.getByRole('button', { name: 'Close the sidebar' }).click();
   const tools = await page.context().newCDPSession(page);

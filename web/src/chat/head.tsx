@@ -16,6 +16,7 @@ import { Lines } from './lines.tsx';
 import { repoName } from './names.ts';
 
 const ChatMenu = part(() => import('./chat-menu.tsx'));
+const SandboxState = part(() => import('./sandbox-state.tsx'));
 
 const styles = stylex.create({
   head: {
@@ -61,6 +62,8 @@ const styles = stylex.create({
   },
   icon: { flexShrink: 0 },
   name: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  // Room for the sandbox's state, so nothing moves when it comes.
+  early: { flexShrink: 0, width: 32 },
   changes: { paddingInline: 8 },
 });
 
@@ -132,6 +135,15 @@ export function Head({ title, session, isChangesOpen, onChanges }: Props) {
           </span>
         )}
       </div>
+      {session && (
+        <Suspense fallback={<span {...stylex.props(styles.early)} />}>
+          <SandboxState
+            state={session.workspace.state}
+            wait={session.workspace.wait}
+            sleepsAt={session.workspace.sleepsAt}
+          />
+        </Suspense>
+      )}
       {repo && !isChangesOpen && <ChangesButton session={session} onOpen={onChanges} />}
       {session && <More session={session} />}
     </header>

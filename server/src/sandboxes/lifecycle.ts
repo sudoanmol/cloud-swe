@@ -110,9 +110,12 @@ export class Workspaces {
   private readonly inTurn = oneAtATime();
   // When the app last read each sandbox. Whoever reads probably reads on.
   private readonly readAt = new Map<string, number>();
+  // When each falls asleep, as this server last told the provider.
+  private readonly deadlines = new Map<string, number>();
   // Those that went back to an older save, until one of the tries to start them works: each loss is told once.
   private readonly lost = new Set<string>();
   private readonly provisioner: Provisioner;
+  private readonly first: FirstSandbox;
   private readonly users: Users;
   private readonly db: StateDb;
   private readonly env: Env;
@@ -120,6 +123,7 @@ export class Workspaces {
   constructor(db: StateDb, env: Env, first: FirstSandbox, users: Users) {
     this.db = db;
     this.env = env;
+    this.first = first;
     this.users = users;
 
     const room = (provider: WorkspaceProvider) =>
@@ -260,16 +264,21 @@ export class Workspaces {
    * server wakes one with it, when it fell asleep a moment ago and there is room.
    */
   private setDeadline(entry: WorkspaceEntry): Promise<WorkspaceError | void> {
-    return this.inTurn(entry.id, () => {
+    return this.inTurn(entry.id, async () => {
       const use = this.users.use(entry.sessionId);
       const ttls = this.ttls(entry.provider);
       const readFor = ttls.idle - Math.floor((Date.now() - (this.readAt.get(entry.id) ?? 0)) / 1000);
 
       // No longer than its run needs while there is one: until then our own server never puts it to sleep for another.
       // The end of the run sets it again.
-      return use === 'active'
-        ? renewWorkspace(this.env, entry, ttls.active, true)
-        : renewWorkspace(this.env, entry, Math.max(ttls[use], readFor), false);
+      const ttl = use === 'active' ? ttls.active : Math.max(ttls[use], readFor);
+      const failed = await renewWorkspace(this.env, entry, ttl, use === 'active');
+      if (failed) return failed;
+      this.deadlines.set(entry.id, Date.now() + ttl * 1000);
+      // Nothing is told of the time while work pushes it out.
+      if (use !== 'active') this.first.changed(entry.sessionId);
+
+      return undefined;
     });
   }
 
@@ -306,7 +315,8 @@ export class Workspaces {
     flight.moves++;
 
     try {
-      const failed = await resumeWorkspace(this.env, entry, this.ttls(entry.provider).active, {
+      const ttl = this.ttls(entry.provider).active;
+      const failed = await resumeWorkspace(this.env, entry, ttl, {
         aside: (wait) => this.rooms[entry.provider].aside(entry.id, wait),
         goesBack: (savedAt) => {
           if (this.lost.has(entry.id)) return;
@@ -317,7 +327,10 @@ export class Workspaces {
         },
       });
 
-      if (!failed) this.lost.delete(entry.id);
+      if (!failed) {
+        this.lost.delete(entry.id);
+        this.deadlines.set(entry.id, Date.now() + ttl * 1000);
+      }
 
       return failed;
     } finally {
@@ -384,6 +397,14 @@ export class Workspaces {
       .values()
       .map((room) => room.waitOf(workspaceId))
       .find((wait) => wait !== undefined);
+  }
+
+  /** When an awake sandbox falls asleep, unless work in it keeps pushing that out. */
+  sleepsAt(sessionId: string, workspaceId: string): string | undefined {
+    const deadline = this.deadlines.get(workspaceId);
+    if (deadline === undefined || this.users.use(sessionId) === 'active') return undefined;
+
+    return new Date(deadline).toISOString();
   }
 
   /** The state clients see. `fresh` skips the short-lived cache. */

@@ -130,6 +130,9 @@ export const Workspace = z.strictObject({
   state: z.enum(['starting', 'waiting', 'running', 'stopped', 'unreachable', 'deleted']),
   // Only while it is `waiting`.
   wait: WorkspaceWait.optional(),
+  // When it falls asleep if nothing needs it until then. Only while it is `running` and no work keeps it awake, and not
+  // after a restart of the server, until the time is set again.
+  sleepsAt: Timestamp.optional(),
 });
 
 export const RunFailureCode = z.enum([

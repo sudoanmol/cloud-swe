@@ -2,7 +2,7 @@ import { Menu } from '@base-ui/react/menu';
 import type { Session } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Box, Check, ChevronRight, CircleCheck, Ellipsis, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
+import { Braces, Check, ChevronRight, CircleCheck, Ellipsis, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { Suspense, useState } from 'react';
 
 import { api } from '../data/api.ts';
@@ -39,7 +39,7 @@ function EnvironmentMenu({ session, onEnvironment, onForm }: EnvironmentProps) {
     <Menu.SubmenuRoot>
       <Menu.SubmenuTrigger {...stylex.props(popup.item, styles.open)}>
         <span {...stylex.props(popup.icon)}>
-          <Box size={15} aria-hidden />
+          <Braces size={15} aria-hidden />
         </span>
         Environment
         <span {...stylex.props(popup.hint, styles.chosen)}>{environment ?? 'None'}</span>

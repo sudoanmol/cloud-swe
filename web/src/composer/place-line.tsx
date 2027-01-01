@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { BookMarked, Box, ChevronDown, GitBranch } from 'lucide-react';
+import { BookMarked, Braces, ChevronDown, GitBranch } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { pickerLook } from '../ui/picker-look.ts';
@@ -52,7 +52,7 @@ export function PlaceLine({ isOpen, onPress }: { isOpen: boolean; onPress: () =>
         </Part>
       )}
       {environment && (
-        <Part icon={<Box size={14} aria-hidden />} style={styles.second}>
+        <Part icon={<Braces size={14} aria-hidden />} style={styles.second}>
           {environment}
         </Part>
       )}

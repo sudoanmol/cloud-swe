@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 import { change, row, say, signIn } from './support.ts';
 
@@ -119,6 +119,25 @@ test('the changes take the place of the chat and give it back', async ({ page, i
   await expect(page.getByRole('region', { name: 'Changes' })).toHaveCount(0);
 });
 
+const LINES = 60;
+
+/** A new file, as the server tells of it. */
+function changed(path: string) {
+  const lines = Array.from({ length: LINES }, (_, at) => `+line ${at}\n`).join('');
+  const patch = `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${LINES} @@\n${lines}`;
+
+  return {
+    path,
+    oldPath: null,
+    status: 'added',
+    added: LINES,
+    removed: 0,
+    binary: false,
+    patch,
+    patchTruncated: false,
+  };
+}
+
 test.describe('without a service worker', () => {
   // WebKit lets no test answer a request that goes through one.
   test.use({ serviceWorkers: 'block' });
@@ -133,6 +152,53 @@ test.describe('without a service worker', () => {
     await expect(page.locator('p', { hasText: error.message })).toBeVisible();
     await expect(reply(page)).toHaveValue('One more');
     await expect(transcript(page).getByText('One more')).toHaveCount(0);
+  });
+
+  test('a commit is picked from a menu of its own, and a file from the tree', async ({ page, isMobile }) => {
+    const press = (target: Locator) => (isMobile ? target.tap() : target.click());
+    const subject = 'feat: a subject that is much too long for one line of any menu, however wide it may be';
+    const sha = 'abcdef0123456789abcdef0123456789abcdef01';
+    const branch = [changed('docs/one.md'), changed('src/deep/two.ts'), changed('src/deep/three.ts')];
+    await page.route(/\/changes\/refs/, (route) =>
+      route.fulfill({
+        json: {
+          repo: '/work',
+          head: { branch: 'work', sha },
+          defaultBase: 'origin/main',
+          refs: [],
+          commits: [{ sha, subject, author: 'octo', committedAt: new Date().toISOString() }],
+        },
+      }),
+    );
+    await page.route(/\/changes\?/, (route) => {
+      const files = route.request().url().includes(sha) ? branch.slice(0, 1) : branch;
+      const totals = { files: files.length, added: files.length * LINES, removed: 0 };
+
+      return route.fulfill({
+        json: { repo: '/work', scope: 'branch', base: null, head: sha, files, totals, truncated: false },
+      });
+    });
+    await signIn(page);
+    await page.goto(`/chats/${await say(page, 'Say hello')}?changes=beside`);
+
+    const changes = page.getByRole('region', { name: 'Changes', exact: true });
+    const last = changes.getByRole('region', { name: 'src/deep/two.ts' });
+    await expect(changes.getByRole('region')).toHaveCount(3);
+    await expect(last).not.toBeInViewport();
+    if (isMobile) await press(changes.getByRole('button', { name: 'Files' }));
+    const row = changes.getByRole('treeitem', { name: /two\.ts/ });
+    await press(row);
+    await expect(last).toBeInViewport();
+    // Beside the changes it stays. Over them it has done its work.
+    await expect(row).toBeVisible({ visible: !isMobile });
+
+    await press(changes.getByRole('button', { name: 'Changes: Since main' }));
+    await press(page.getByRole('menuitem', { name: /^Commits/ }));
+    const commit = page.getByRole('menuitemradio', { name: subject });
+    await expect(commit).toContainText('abcdef0');
+    await press(commit);
+    await expect(changes.getByRole('region')).toHaveCount(1);
+    await expect(row).toHaveCount(0);
   });
 });
 
@@ -197,6 +263,16 @@ test('a chat says where it works, and gets another environment from its menu', a
   await environment.click();
   await page.getByRole('menuitem', { name: `Edit ${name}` }).click();
   await expect(page.getByRole('dialog', { name: `Edit ${name}` })).toBeVisible();
+});
+
+test('the head says how the sandbox of a chat is, and what that means', async ({ page, isMobile }) => {
+  await signIn(page);
+  await page.goto(`/chats/${await say(page, 'Say hello')}`);
+  // There is none in these tests.
+  const state = page.getByRole('button', { name: 'Sandbox: Not answering' });
+  if (isMobile) await state.tap();
+  else await state.hover();
+  await expect(page.getByRole('dialog', { name: 'Sandbox' })).toContainText('The next message tries it again.');
 });
 
 test('the ring beside the model says how full the context is, and what the chat used so far', async ({

@@ -66,7 +66,7 @@ function contextOf(transcript: Transcript, conversation: number): Size {
 
 /** The session as clients see it. `workspace` is looked up before, since that may ask the sandbox's provider. */
 export function sessionProjection(
-  host: RunHost & { live: Pick<Live, 'isSummarizing'>; workspaces: Pick<Workspaces, 'waitOf'> },
+  host: RunHost & { live: Pick<Live, 'isSummarizing'>; workspaces: Pick<Workspaces, 'waitOf' | 'sleepsAt'> },
   workspace: WorkspaceState,
 ): Session {
   const { store, transcript } = host;
@@ -74,14 +74,17 @@ export function sessionProjection(
   const { conversationId } = saved;
   const { baseUrl } = store.repos();
   const { model } = transcript.requireConversation(conversationId);
-  const workspaceId = store.place()?.workspaceId ?? saved.workspace.id;
+  const place = store.place();
+  const workspaceId = place?.workspaceId ?? saved.workspace.id;
   const wait = workspace === 'waiting' ? host.workspaces.waitOf(workspaceId) : undefined;
+  const sleepsAt =
+    workspace === 'running' && place ? host.workspaces.sleepsAt(place.sessionId, workspaceId) : undefined;
 
   return Session.parse({
     id: saved.id,
     title: saved.title,
     activeConversationId: String(conversationId),
-    workspace: { id: workspaceId, state: workspace, ...(wait && { wait }) },
+    workspace: { id: workspaceId, state: workspace, ...(wait && { wait }), ...(sleepsAt && { sleepsAt }) },
     environment: saved.environment,
     settledAt: saved.settledAt,
     createdAt: saved.createdAt,

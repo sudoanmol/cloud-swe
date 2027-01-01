@@ -10,6 +10,7 @@ import { type Remembered, useRemembered } from '../data/remembered.ts';
 import { sessionsQuery, settledQuery } from '../live/sessions.ts';
 import { color, ease, radius, screen } from '../tokens.stylex.ts';
 import { AppName } from '../ui/app-name.tsx';
+import { buttonLook } from '../ui/button-look.ts';
 import { IconButton } from '../ui/button.tsx';
 import { ChoiceMenu } from '../ui/picker.tsx';
 import { DeleteButton, SettleButton } from './chat-actions.tsx';
@@ -44,6 +45,8 @@ const styles = stylex.create({
   },
   // A phone shows either the list or a page, so there is nothing to close.
   desk: { display: { default: 'inline-flex', [screen.phone]: 'none' } },
+  // There is one person, so a phone's list doesn't give a row to who it is.
+  phone: { display: { default: 'none', [screen.phone]: 'inline-flex' } },
   top: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: 4, paddingBlock: '4px 0', paddingInline: 8 },
   newChat: {
     display: 'flex',
@@ -74,7 +77,7 @@ const styles = stylex.create({
     minHeight: 0,
     overflowY: 'auto',
     overscrollBehaviorY: 'none',
-    paddingBottom: 12,
+    paddingBottom: { default: 12, [screen.phone]: 'calc(12px + var(--below))' },
     paddingInline: 8,
   },
   // The shelves lie at the bottom, and are pushed on from there once the lists are longer than the screen.
@@ -107,9 +110,9 @@ const styles = stylex.create({
     fontWeight: 500,
   },
   foot: {
+    display: { default: 'block', [screen.phone]: 'none' },
     flexShrink: 0,
-    paddingBlock: { default: 8, [screen.phone]: '8px calc(8px + var(--below))' },
-    paddingInline: 8,
+    padding: 8,
     borderTopColor: color.line,
     borderTopStyle: 'solid',
     borderTopWidth: 1,
@@ -241,18 +244,14 @@ function Filter({ repos }: { repos: readonly { url: string; name: string }[] }) 
   );
 }
 
+const toSettings = { to: '.', search: (held: object) => ({ ...held, settings: 'github' as const }) } as const;
+
 /** Who is signed in. It opens the settings. */
 function Person() {
   const { data: account } = useQuery(accountQuery);
 
   return (
-    <Link
-      to="."
-      search={(held) => ({ ...held, settings: 'github' as const })}
-      title="Settings"
-      aria-label="Settings"
-      {...stylex.props(styles.person)}
-    >
+    <Link {...toSettings} title="Settings" aria-label="Settings" {...stylex.props(styles.person)}>
       <img src="/v1/account/avatar" alt="" width={24} height={24} {...stylex.props(styles.face)} />
       <span {...stylex.props(styles.login)}>{account?.login}</span>
       <Settings size={16} aria-hidden />
@@ -290,6 +289,14 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <AppName />
         </Link>
         <SearchButton onSearch={onSearch} />
+        <Link
+          {...toSettings}
+          title="Settings"
+          aria-label="Settings"
+          {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }), styles.phone)}
+        >
+          <Settings size={17} aria-hidden />
+        </Link>
         <IconButton label="Close the sidebar (⌘B)" onClick={() => setOpen(false)} style={styles.desk}>
           <PanelLeft size={17} aria-hidden />
         </IconButton>
