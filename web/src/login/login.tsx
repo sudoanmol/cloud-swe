@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ease, font, pixelSize } from '../tokens.stylex.ts';
 import { Centered } from '../ui/centered.tsx';
 import { Name } from '../ui/name.tsx';
+import { UpperEdge } from '../ui/upper-edge.tsx';
 import { PROBLEMS } from './outcome.ts';
 import { SignInButton } from './sign-in-button.tsx';
 import type { Sky } from './sky.ts';
@@ -168,6 +169,7 @@ export function Login({ isSignedIn, outcome, onParting, onGone }: Props) {
       <div aria-hidden {...stylex.props(styles.sky, isParting && (sky ? styles.parting : styles.fading))}>
         <canvas ref={canvas} {...stylex.props(styles.canvas)} />
       </div>
+      {!isParting && <UpperEdge of="sky" />}
       <Centered>
         <Name style={[styles.name, styles.raised, isParting && styles.gone]} />
         <div inert={isParting} {...stylex.props(styles.below, isParting && styles.gone)}>

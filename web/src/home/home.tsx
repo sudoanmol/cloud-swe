@@ -50,7 +50,7 @@ const styles = stylex.create({
     paddingBlock: {
       default: 'min(23vh, 208px) 40px',
       [LOW]: '56px 24px',
-      [screen.phone]: 'calc(56px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-bottom))',
+      [screen.phone]: 'calc(56px + env(safe-area-inset-top)) calc(12px + var(--below))',
     },
     paddingInline: { default: 24, [screen.phone]: 12 },
   },

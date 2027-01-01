@@ -13,6 +13,7 @@ import { keepSignedIn } from './live/signed-in.ts';
 import { LiveSocket } from './live/socket.ts';
 import { NotFound } from './not-found.tsx';
 import { routeTree } from './routeTree.gen.ts';
+import { stayAboveKeyboard } from './ui/keyboard.ts';
 import { loadAhead, part } from './ui/part.ts';
 import { showError, showReachable } from './ui/toast.ts';
 import { keepUpdated } from './updates.ts';
@@ -44,6 +45,8 @@ const live = new LiveSocket(new URL('/v1/live', location.href).href.replace(/^ht
   signedIn: keepSignedIn(queryClient),
   reachable: showReachable,
 });
+
+stayAboveKeyboard();
 
 // Before anything renders: every page shows it.
 followSessions(live, queryClient);

@@ -69,7 +69,9 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - An effect's arrow function has braces when it calls into the page: Chromium's `scrollIntoView` returns a promise, which React then calls as the clean-up, and the page crashes.
 - React Compiler can't take an `import()` inside a component: put it in a function outside.
 - The file of Geist Pixel holds ASCII, curly quotes, dashes, `…` and `·`, at 3 kB of the original's 28. For more, cut it again from the `geist` package: `pyftsubset GeistPixel-Square.woff2 --unicodes=… --layout-features=kern --no-hinting --flavor=woff2` (`uv run --with fonttools --with brotli`).
-- In an app on the home screen `100dvh` is too short on a cold start. Use `var(--screen)`.
+- On an iPhone's home screen the page begins below the status bar, and `100vh` counts that bar too: a page that high scrolls as a whole, and iOS blurs its top (measured on iOS 27: 812 points of 874, 2026-12-31). Use `var(--screen)`. Only an app that was added to a simulator's home screen from Safari's share sheet shows it, no browser does.
+- That app's status bar takes its colour from an opaque element that is fixed along the page's upper edge and at least 12 pixels high, so whatever covers the whole screen has an `UpperEdge` (`src/ui/upper-edge.tsx`). A change of `theme-color` does nothing there ([WebKit bug](https://bugs.webkit.org/show_bug.cgi?id=325807), 2026-12-31).
+- A phone's keyboard lies over the page and doesn't change `100dvh`. What ends at the screen's lower edge uses `var(--below)` and `var(--keyboard)`, which `src/ui/keyboard.ts` keeps right, and never `env(safe-area-inset-bottom)`.
 - React shows what was behind `lazy` no sooner than 300 ms after its fallback, so load a part before it is shown.
 - Playwright's `route` doesn't see a request that a redirect made: a test that opens `/v1/auth/login` ends up at the real GitHub.
 - Browsers that start side by side draw a frame up to 250 ms late, while the page has changed within 5. So the timing tests run last and alone (`playwright.config.ts`): don't run them beside other work.

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { signedInQuery } from '../live/signed-in.ts';
 import { Login } from '../login/login.tsx';
 import { isOutcome } from '../login/outcome.ts';
+import { UpperEdge } from '../ui/upper-edge.tsx';
 
 type Search = { 'sign-in'?: SignInOutcome };
 
@@ -32,7 +33,12 @@ function Gate() {
 
   return (
     <>
-      {login !== 'there' && <Outlet />}
+      {login !== 'there' && (
+        <>
+          <Outlet />
+          <UpperEdge of="page" />
+        </>
+      )}
       {login !== 'gone' && (
         <Login
           isSignedIn={isSignedIn}

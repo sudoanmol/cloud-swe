@@ -37,7 +37,7 @@ const styles = stylex.create({
     minHeight: 0,
     overflowY: 'auto',
     overscrollBehaviorY: 'none',
-    paddingBottom: 'calc(20px + env(safe-area-inset-bottom))',
+    paddingBottom: 'calc(20px + var(--below))',
   },
   file: {
     position: 'sticky',

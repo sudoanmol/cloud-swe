@@ -8,16 +8,13 @@
   font-display: block;
 }
 
-/* The screen's height. In a home-screen app 100dvh is short by the status bar on a cold start and never corrects
-   itself, while 100vh is right from the first frame. In a browser's tab 100vh reaches under the toolbar. */
+/* The screen's height. In a browser's tab 100vh reaches under the toolbar, and in the app on an iPhone's home screen it
+   counts the status bar too, which the page begins below. */
 :root {
   --screen: 100dvh;
-}
-
-@media (display-mode: standalone) {
-  :root {
-    --screen: 100vh;
-  }
+  /* What the home bar covers of it, and a keyboard (src/ui/keyboard.ts), which covers the home bar too. */
+  --below: env(safe-area-inset-bottom);
+  --keyboard: 0px;
 }
 
 *,
@@ -74,6 +71,12 @@ ol {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* Room under the one that is scrolled to, above a keyboard. */
+input,
+textarea {
+  scroll-margin-block: 20px;
 }
 
 button,

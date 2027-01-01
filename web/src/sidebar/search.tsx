@@ -36,7 +36,7 @@ const styles = stylex.create({
     maxHeight: { default: 480, [screen.phone]: 'none' },
     paddingTop: { default: 0, [screen.phone]: 'env(safe-area-inset-top)' },
     overflow: 'hidden',
-    backgroundColor: color.raised,
+    backgroundColor: { default: color.raised, [screen.phone]: color.ground },
     borderColor: color.lineStrong,
     borderRadius: { default: radius.huge, [screen.phone]: 0 },
     borderStyle: 'solid',

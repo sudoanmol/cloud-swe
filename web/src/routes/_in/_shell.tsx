@@ -25,9 +25,13 @@ const SearchDialog = part(() => import('../../sidebar/search.tsx'));
 const Settings = part(() => import('../../settings/settings.tsx'));
 
 const styles = stylex.create({
-  // The parts scroll, never the page.
+  // The parts scroll, never the page. Something fixed along the top also keeps iOS from blurring it under the status bar.
   page: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
     display: 'flex',
+    width: '100%',
     height: 'var(--screen)',
     overflow: 'hidden',
     backgroundColor: color.ground,

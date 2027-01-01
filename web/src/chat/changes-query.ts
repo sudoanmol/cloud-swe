@@ -26,6 +26,8 @@ export const changesQuery = (session: Session, scope: Scope, hasPatches: boolean
     staleTime: HALF_MINUTE,
     placeholderData: keepPreviousData,
     retry: false,
+    // The panel says it where the changes would be.
+    meta: { isShown: true },
   });
 
 export const refsQuery = (session: Session) =>
@@ -35,6 +37,8 @@ export const refsQuery = (session: Session) =>
     staleTime: HALF_MINUTE,
     placeholderData: keepPreviousData,
     retry: false,
+    // The panel says it where the changes would be.
+    meta: { isShown: true },
   });
 
 export const baseOf = ({ repos }: Session) => repos.find(({ base }) => base);

@@ -75,8 +75,6 @@ function ChangesButton({ session, onOpen }: ChangesProps) {
   const { data } = useQuery({
     ...changesQuery(session, 'branch', false),
     enabled: isAwake,
-    // What it can't say, the panel does.
-    meta: { isShown: true },
   });
   if (data?.totals.files === 0) return null;
 

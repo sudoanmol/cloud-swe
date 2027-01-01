@@ -108,7 +108,7 @@ const styles = stylex.create({
   },
   foot: {
     flexShrink: 0,
-    paddingBlock: { default: 8, [screen.phone]: '8px calc(8px + env(safe-area-inset-bottom))' },
+    paddingBlock: { default: 8, [screen.phone]: '8px calc(8px + var(--below))' },
     paddingInline: 8,
     borderTopColor: color.line,
     borderTopStyle: 'solid',

@@ -43,7 +43,7 @@ const styles = stylex.create({
     width: '100%',
     maxWidth: 768,
     marginInline: 'auto',
-    paddingBottom: { default: 20, [screen.phone]: 'calc(10px + env(safe-area-inset-bottom))' },
+    paddingBottom: { default: 20, [screen.phone]: 'calc(10px + var(--below))' },
     paddingInline: { default: 24, [screen.phone]: 10 },
   },
 });

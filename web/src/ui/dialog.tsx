@@ -1,10 +1,11 @@
 import { Dialog as Base } from '@base-ui/react/dialog';
 import * as stylex from '@stylexjs/stylex';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 import { color, ease, radius, screen } from '../tokens.stylex.ts';
 import { IconButton } from './button.tsx';
+import { UpperEdge } from './upper-edge.tsx';
 
 const COMING = ':is([data-starting-style])';
 const GOING = ':is([data-ending-style])';
@@ -25,7 +26,7 @@ const styles = stylex.create({
     position: 'fixed',
     zIndex: 2,
     top: { default: '50%', [screen.phone]: 'auto' },
-    bottom: { default: 'auto', [screen.phone]: 0 },
+    bottom: { default: 'auto', [screen.phone]: 'var(--keyboard)' },
     left: '50%',
     display: 'flex',
     flexDirection: 'column',
@@ -72,7 +73,7 @@ const styles = stylex.create({
     minHeight: 0,
     overflowY: 'auto',
     overscrollBehaviorY: 'none',
-    paddingBottom: { default: 20, [screen.phone]: 'calc(20px + env(safe-area-inset-bottom))' },
+    paddingBottom: { default: 20, [screen.phone]: 'calc(20px + var(--below))' },
     paddingInline: 20,
   },
   // Always in sight, below what scrolls.
@@ -82,7 +83,7 @@ const styles = stylex.create({
     justifyContent: 'flex-end',
     flexShrink: 0,
     gap: 8,
-    paddingBlock: { default: 12, [screen.phone]: '12px calc(12px + env(safe-area-inset-bottom))' },
+    paddingBlock: { default: 12, [screen.phone]: '12px calc(12px + var(--below))' },
     paddingInline: 20,
     borderTopColor: color.line,
     borderTopStyle: 'solid',
@@ -101,11 +102,15 @@ type Props = {
 
 /** Something to finish or put away before going on. */
 export function Dialog({ title, isOpen, onClose, size, foot, children }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+
   return (
     <Base.Root open={isOpen} onOpenChange={(isNowOpen) => !isNowOpen && onClose()}>
       <Base.Portal>
         <Base.Backdrop {...stylex.props(styles.shade)} />
-        <Base.Popup {...stylex.props(styles.box, styles[size ?? 'narrow'])}>
+        <UpperEdge of="shaded" />
+        {/* Otherwise the first button has the focus, with a ring around it on a phone. */}
+        <Base.Popup ref={box} initialFocus={box} {...stylex.props(styles.box, styles[size ?? 'narrow'])}>
           <div {...stylex.props(styles.head)}>
             <Base.Title {...stylex.props(styles.title)}>{title}</Base.Title>
             <Base.Close render={<IconButton label="Close" />}>

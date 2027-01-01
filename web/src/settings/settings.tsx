@@ -54,7 +54,7 @@ const styles = stylex.create({
     overflowY: 'auto',
     overscrollBehaviorY: 'none',
     outline: 'none',
-    paddingBlock: { default: '2px 24px', [screen.phone]: '2px calc(20px + env(safe-area-inset-bottom))' },
+    paddingBlock: { default: '2px 24px', [screen.phone]: '2px calc(20px + var(--below))' },
     paddingInline: { default: '8px 20px', [screen.phone]: 16 },
   },
 });

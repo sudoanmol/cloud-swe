@@ -18,7 +18,7 @@ const styles = stylex.create({
     position: 'fixed',
     zIndex: 1,
     right: { default: '1rem', [WIDE]: '1.5rem' },
-    bottom: { default: 'calc(1rem + env(safe-area-inset-bottom))', [WIDE]: '1.5rem' },
+    bottom: { default: 'calc(1rem + var(--below) + var(--keyboard))', [WIDE]: '1.5rem' },
     left: { default: '1rem', [WIDE]: 'auto' },
     display: 'flex',
     flexDirection: 'column',
