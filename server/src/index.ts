@@ -8,8 +8,8 @@ import { startTelemetry, stopTelemetry } from './telemetry.ts';
 process.umask(0o077);
 
 const env = readEnv(process.env);
-startTelemetry(env);
 const services = new Services(env);
+startTelemetry(env, services.db);
 
 // Loopback only: Tailscale terminates https and forwards to it, so nothing outside the tailnet can reach the API.
 // Listening comes before any session's work, so a server that nobody can reach does none.

@@ -51,7 +51,7 @@ Never cross these.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address**: it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
 - **Sandboxes at Boat use up a plan:** each start counts toward an hour's and a day's, and each hour awake toward the month's. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a real sandbox: GitHub access, header rules, the image, the model path, other network hops or provider behavior. Never turn on Boat's paid extras.
-- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Settle each test chat afterwards and say which.
+- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Settle each test chat afterwards and say which. Start it over the API with `CLOUD_SWE_TOKEN`, not in the web app, so that its traces go to `testing` and not among the owner's own ([traces](docs/architecture.md#traces)).
 - **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those.
 
 ## Checks
@@ -75,6 +75,7 @@ Run the first three before you finish, and the browser checks after a change to 
 
 - A subagent's isolated worktree starts at `main`: have it `git reset --hard <your tip>` first.
 - Each checkout builds its own `cloud-swe-tests-<hash>-sandbox` image: delete it with the worktree.
+- A server's login shell may not be bash: over SSH, `read` in fish prints what it reads, secrets too (2026-12-31). Hand a secret to a script file on its standard input, and try that with a dummy value first.
 - Never list `.env` names with `cut -d= -f1`: the private key spans many lines, and `cut` prints them.
 - Killing `scripts/test.mjs` leaves its containers running, and the next `bun run test` anywhere refuses to start: remove that project's containers and network.
 - `git clean -fdx` deletes `.husky/_`, and commits then skip every hook without a word: run `bun x husky`.

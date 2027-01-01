@@ -218,7 +218,15 @@ agent.run                 from the message to the end of the run
   cache.warming           the last request again, to keep its prompt cache until the next one
 ```
 
-What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.
+Langfuse keeps them in three environments (`environmentOf` in `telemetry.ts`), and a subagent's are where its parent's are:
+
+| Environment | Holds                                                                                                      |
+| ----------- | ---------------------------------------------------------------------------------------------------------- |
+| `app`       | Chats started in the web app, which signs in with a cookie                                                 |
+| `testing`   | Chats started over the API with a token, as scripts and coding agents do (`isTest` in the chat's creation) |
+| `eval`      | The [benchmark](../server/AGENTS.md#benchmark)                                                             |
+
+`OTEL_SERVICE_NAME` tells servers apart. What happens outside a run, such as a new chat's sandbox, is a trace of its own. A run that a restart cut goes on in a second trace with the same session ID.
 
 Before anything is sent, `lib/redact.ts` takes out every value of 8 characters or more that the server knows to be secret, keys of well-known formats, the password in an address, and whatever follows a word like `password=` or `STRIPE_SECRET_KEY=`. An image is sent as its attachment ID, and long text is cut. Sending happens in the background: a service that is down loses traces, never a run.
 

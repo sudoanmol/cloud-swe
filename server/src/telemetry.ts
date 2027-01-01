@@ -5,6 +5,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BatchSpanProcessor, type SpanExporter, TracerProvider } from '@opentelemetry/sdk-trace';
 import { z } from 'zod';
 
+import type { StateDb } from './db/state.ts';
 import type { Env } from './env.ts';
 import { attachmentOf, type CallRef, callKey, ImageBlock, type ToolResult } from './harness/entries.ts';
 import type { RunModel } from './harness/store.ts';
@@ -13,6 +14,7 @@ import { waitAtMost } from './lib/concurrency.ts';
 import { logEvent } from './lib/errors.ts';
 import { redactSecrets } from './lib/redact.ts';
 import { cutText } from './lib/text.ts';
+import { sessionCreation } from './sandboxes/store.ts';
 
 type TraceEnv = Pick<
   Env,
@@ -27,11 +29,15 @@ const BATCH = 32;
 const FLUSH_WITHIN_MS = 3000;
 
 // Set while traces are sent. Without it nothing here makes a span, reads a secret or opens a connection.
-let active: { env: TraceEnv; provider: TracerProvider; tracer: Tracer } | undefined;
+let active: { env: TraceEnv; db: StateDb; provider: TracerProvider; tracer: Tracer } | undefined;
+
+/** Keeps the benchmark's runs and the chats that scripts start apart from a person's, in every view of Langfuse. */
+type TraceEnvironment = 'app' | 'testing' | 'eval';
 
 type Run = {
   span: Span;
   context: Context;
+  environment: TraceEnvironment;
   tags: string[];
   // Open tool calls, by the key of each.
   tools: Map<string, Span>;
@@ -64,15 +70,11 @@ function reported(exporter: SpanExporter): SpanExporter {
 }
 
 /** Sends traces from now on, if the settings name where to. The exporter reads the address and its key itself. */
-export function startTelemetry(env: TraceEnv): void {
+export function startTelemetry(env: TraceEnv, db: StateDb): void {
   if (active || !env.OTEL_EXPORTER_OTLP_ENDPOINT) return;
 
   const provider = new TracerProvider({
-    resource: resourceFromAttributes({
-      'service.name': env.OTEL_SERVICE_NAME,
-      // Keeps the benchmark's runs apart from real chats, in every view.
-      ...(env.EVAL_TASK_ID && { 'deployment.environment.name': 'eval' }),
-    }),
+    resource: resourceFromAttributes({ 'service.name': env.OTEL_SERVICE_NAME }),
     spanProcessors: [
       new BatchSpanProcessor({
         exporter: reported(new OTLPTraceExporter()),
@@ -84,7 +86,7 @@ export function startTelemetry(env: TraceEnv): void {
     ],
   });
 
-  active = { env, provider, tracer: provider.getTracer('cloud-swe') };
+  active = { env, db, provider, tracer: provider.getTracer('cloud-swe') };
 }
 
 /** Ends every open run and sends what is left, within three seconds. */
@@ -152,7 +154,7 @@ export function redactForTrace(value: unknown, secrets: readonly string[]): stri
 /** Starts a span in the session's run, or as a trace of its own when it is in none. */
 function startSpan(sessionId: string, name: string, attributes: Attributes, parent?: Span): Span | undefined {
   if (!active) return undefined;
-  const { env, tracer } = active;
+  const { env, db, tracer } = active;
   const run = runs.get(sessionId);
   const context = parent ? trace.setSpan(ROOT_CONTEXT, parent) : (run?.context ?? ROOT_CONTEXT);
 
@@ -162,6 +164,7 @@ function startSpan(sessionId: string, name: string, attributes: Attributes, pare
     {
       attributes: {
         'langfuse.session.id': sessionId,
+        'langfuse.environment': run?.environment ?? environmentOf(env, db, sessionId),
         'langfuse.trace.name': 'agent.run',
         'langfuse.trace.tags': run?.tags ?? tagsOf(env),
         ...(env.EVAL_TASK_ID && { 'langfuse.trace.metadata.eval_task_id': env.EVAL_TASK_ID }),
@@ -174,6 +177,12 @@ function startSpan(sessionId: string, name: string, attributes: Attributes, pare
     },
     context,
   );
+}
+
+function environmentOf(env: TraceEnv, db: StateDb, sessionId: string): TraceEnvironment {
+  if (env.EVAL_TASK_ID) return 'eval';
+
+  return sessionCreation(db, sessionId)?.isTest ? 'testing' : 'app';
 }
 
 const tagsOf = (env: TraceEnv, model?: RunModel) => [
@@ -254,6 +263,7 @@ export class SessionTrace {
   beginRun(model: RunModel, input: unknown): boolean {
     if (!active || runs.has(this.#id)) return false;
     const tags = tagsOf(active.env, model);
+    const environment = environmentOf(active.env, active.db, this.#id);
 
     const span = startSpan(this.#id, 'agent.run', {
       'langfuse.observation.type': 'agent',
@@ -263,7 +273,16 @@ export class SessionTrace {
 
     if (!span) return false;
     const context = trace.setSpan(ROOT_CONTEXT, span);
-    runs.set(this.#id, { span, context, tags, tools: new Map(), turns: 0, compactions: 0, output: undefined });
+    runs.set(this.#id, {
+      span,
+      context,
+      environment,
+      tags,
+      tools: new Map(),
+      turns: 0,
+      compactions: 0,
+      output: undefined,
+    });
 
     return true;
   }

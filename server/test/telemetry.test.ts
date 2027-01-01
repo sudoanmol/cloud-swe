@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { OperationId, type Session } from '@cloud-swe/protocol';
+import { CreateSessionResponse, OperationId, type Session } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { readEnv } from '../src/env.ts';
@@ -13,8 +13,8 @@ import { redactForTrace, startTelemetry, stopTelemetry } from '../src/telemetry.
 import { realPng, upload } from './support/images.ts';
 import { lifecycleRig } from './support/lifecycle-rig.ts';
 import { brokenAnswer, modelAnswer } from './support/model-answer.ts';
-import { call, model, runEnded, waitFor } from './support/rig.ts';
-import { settings } from './support/server.ts';
+import { call, model, runEnded, sandboxSettled, waitFor } from './support/rig.ts';
+import { settings, token } from './support/server.ts';
 
 const Value = z.object({
   stringValue: z.string().optional(),
@@ -91,12 +91,14 @@ function collector() {
   };
 }
 
+type Rig = Pick<Awaited<ReturnType<typeof lifecycleRig>>, 'services'>;
+
 /** Sends traces to `url` as the server's process would, until disposed. */
-function tracing(url: string, more: Record<string, string> = {}) {
+function tracing(url: string, rig: Rig, more: Record<string, string> = {}) {
   const env = { OTEL_EXPORTER_OTLP_ENDPOINT: url, ...more };
   // The exporter reads its address from the process.
   process.env.OTEL_EXPORTER_OTLP_ENDPOINT = url;
-  startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused', ...env }));
+  startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused', ...env }), rig.services().db);
 
   return {
     async [Symbol.asyncDispose]() {
@@ -118,8 +120,8 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
   let cost: Session['usage']['cost'] | undefined;
 
   {
-    await using _ = tracing(collected.url, { EVAL_TASK_ID: 'task-7', EVAL_VARIANT: 'idea-1' });
     await using rig = await lifecycleRig({ ANTHROPIC_API_KEY: MODEL_KEY });
+    await using _ = tracing(collected.url, rig, { EVAL_TASK_ID: 'task-7', EVAL_VARIANT: 'idea-1' });
     const { db } = rig.services();
     putEnvironment(db, 'dev');
     setVariable(db, 'dev', 'DATABASE', VARIABLE, { kind: 'client' });
@@ -187,8 +189,8 @@ test('a run is one trace of its wake, model requests and tools, with no secret o
   // The planted values were in what the spans show, and only they are gone.
   assert.equal(run.attributes['langfuse.observation.input'], 'Use [redacted]');
   assert.match(String(named('tool.bash')[0]?.attributes['langfuse.observation.output']), /(?:\[redacted\][\\",]+){2}/);
+  assert.ok(spans.every(({ attributes }) => attributes['langfuse.environment'] === 'eval'));
   const sent = collected.bodies.join('\n');
-  assert.ok(sent.includes('{"key":"deployment.environment.name","value":{"stringValue":"eval"}}'));
   assert.match(String(named('tool.set_environment_variable')[0]?.attributes['langfuse.observation.input']), /"NEW"/);
   for (const planted of [MODEL_KEY, 'variable-tail', NEW_VARIABLE, NETWORK, PROVIDER_DETAIL])
     assert.ok(!sent.includes(planted), planted);
@@ -199,8 +201,8 @@ test('a message that the server delivers is traced once it runs, not each time i
   await using collected = collector();
 
   {
-    await using _ = tracing(collected.url);
     await using rig = await lifecycleRig({ DELIVERY_INTERVAL_MS: '100', SANDBOX_STATE_CACHE_MS: '50' });
+    await using _ = tracing(collected.url, rig);
     const { id, workspace } = await rig.create();
     const { id: other } = await rig.create();
     await rig.sandbox(workspace.id, '', undefined, 'DELETE');
@@ -233,6 +235,55 @@ test('a message that the server delivers is traced once it runs, not each time i
   );
 });
 
+test("a person's chats, and those a script starts with their subagents, are traced apart", async () => {
+  await using collected = collector();
+  const ids: Record<string, string> = {};
+
+  {
+    await using rig = await lifecycleRig();
+    await using _ = tracing(collected.url, rig);
+
+    const create = async (headers: Record<string, string>) => {
+      const response = await fetch(new URL('/v1/sessions', rig.base()), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ operationId: crypto.randomUUID(), model }),
+      });
+
+      assert.equal(response.status, 201, await response.clone().text());
+      const { session } = CreateSessionResponse.parse(await response.json());
+      await waitFor(() => rig.session(session.id), sandboxSettled);
+
+      return session.id;
+    };
+
+    const app = { Cookie: `__Host-cloud-swe-session=${token}`, Origin: settings.APP_URL };
+    ids.app = await create(app);
+    ids.testing = await create({ Authorization: `Bearer ${token}` });
+    const task = { title: 'A part', task: 'Say done', isolation: 'shared' };
+    for (const id of Object.values(ids)) await rig.run(id, 'Hello', call('delegate_task', task));
+    await waitFor(
+      () => rig.services().db.sql.query<{ n: number }, []>('SELECT count(*) AS n FROM sessions').get()?.n,
+      (n) => n === 4,
+    );
+    await rig.settled(ids.app);
+    await rig.settled(ids.testing);
+  }
+
+  const spans = collected.spans();
+  const of = (id: string) => spans.filter(({ attributes }) => attributes['langfuse.session.id'] === id);
+  const environments = (some: typeof spans) => [
+    ...new Set(some.map(({ attributes }) => attributes['langfuse.environment'])),
+  ];
+
+  for (const [environment, id] of Object.entries(ids)) assert.deepEqual(environments(of(id)), [environment]);
+  const others = spans.filter(
+    ({ name, attributes }) =>
+      name === 'agent.run' && !Object.values(ids).includes(String(attributes['langfuse.session.id'])),
+  );
+  assert.deepEqual(environments(others).toSorted(), ['app', 'testing'], 'each subagent is where its parent is');
+});
+
 test('images and long text are replaced by what they are', () => {
   const id = crypto.randomUUID();
   const image = (data: string) => ({ type: 'image', data, mimeType: 'image/png' });
@@ -250,8 +301,8 @@ test('numbers alone are sent when content is off', async () => {
   await using collected = collector();
 
   {
-    await using _ = tracing(collected.url, { OTEL_CAPTURE_CONTENT: 'false' });
     await using rig = await lifecycleRig();
+    await using _ = tracing(collected.url, rig, { OTEL_CAPTURE_CONTENT: 'false' });
     await rig.run((await rig.create()).id, 'A private question');
   }
 
@@ -263,8 +314,8 @@ test('without an address nothing is sent, not even to the default one', async ()
   await using collected = collector();
 
   {
-    startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused' }));
     await using rig = await lifecycleRig();
+    startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused' }), rig.services().db);
     await rig.run((await rig.create()).id, 'Hello');
     await stopTelemetry();
   }

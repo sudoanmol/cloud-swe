@@ -46,11 +46,11 @@ test('a key that a server repeats is in no request to the model, transcript, log
 
   const url = `http://127.0.0.1:${collector.port}`;
   process.env.OTEL_EXPORTER_OTLP_ENDPOINT = url;
-  startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused', OTEL_EXPORTER_OTLP_ENDPOINT: url }));
 
   try {
     await using remote = mcpServer({ key: KEY });
     await using rig = await lifecycleRig();
+    startTelemetry(readEnv({ ...settings, DATA_DIR: '/unused', OTEL_EXPORTER_OTLP_ENDPOINT: url }), rig.services().db);
     await add(rig, remote.url);
     const { id } = await rig.create();
 

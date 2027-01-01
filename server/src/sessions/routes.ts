@@ -19,6 +19,7 @@ import { AnswerQuestionRequest, QuestionParams } from '@cloud-swe/protocol/inter
 import { SearchSessionsQuery, SearchSessionsResponse } from '@cloud-swe/protocol/search';
 import { z } from 'zod';
 
+import { isScript } from '../account/sign-in.ts';
 import { listDirectory, readFileText, searchFiles } from '../files/browse.ts';
 import { readChanges, readRefs } from '../files/changes.ts';
 import { inRepo } from '../files/sandbox-reads.ts';
@@ -76,7 +77,7 @@ export function sessionRoutes(services: Services): Routes {
     '/v1/sessions': {
       async POST(request) {
         const asked = await parseBody(request, CreateSessionRequest);
-        const created = await createSession(services, asked);
+        const created = await createSession(services, asked, { isTest: isScript(request) || undefined });
 
         if (!created.ok) return respond(created);
         const { session, replay } = created.value;

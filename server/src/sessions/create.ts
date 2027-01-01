@@ -51,12 +51,14 @@ type Admitted = { creation: SessionCreation; replay: boolean };
 
 /** Where a new session's sandbox will be, or null for one without. The IDs are given for one that is there already. */
 type Placing = { provider: WorkspaceProvider | null; ids?: Place };
+type Origin = Pick<SessionCreation, 'isTest'>;
 
 /** Records the creation's intent, or returns the one already recorded for its operation ID. Nothing runs in between. */
 function admitCreation(
   db: StateDb,
   env: Env,
   request: CreateSessionRequest,
+  { isTest }: Origin,
   { provider, ids }: Placing = { provider: env.WORKSPACE_BACKEND },
 ): Result<Admitted> {
   return db.transaction((): Result<Admitted> => {
@@ -86,7 +88,7 @@ function admitCreation(
     // One that could never have a sandbox is refused.
     if (provider && !configuredProviders(env).includes(provider)) return failure('sandbox_not_configured');
 
-    const intent = { request, model: { ...model, effort } };
+    const intent = { request, model: { ...model, effort }, isTest };
     const creation = newCreation(intent, ids?.sessionId ?? crypto.randomUUID(), ids?.workspaceId);
 
     writeCreation(db, creation, provider);
@@ -99,8 +101,9 @@ function admitCreation(
 export async function createSession(
   { db, env, sessions }: Services,
   request: CreateSessionRequest,
+  origin: Origin,
 ): Promise<Result<{ session: Session; replay: boolean }>> {
-  const admitted = admitCreation(db, env, request);
+  const admitted = admitCreation(db, env, request, origin);
 
   if (!admitted.ok) return admitted;
   const { creation, replay } = admitted.value;
@@ -270,10 +273,16 @@ function writeSubagent({ db, env }: Services, above: SessionStore, task: NewTask
   const copy = copied?.copy;
   const parent = above.id;
 
-  const created = admitCreation(db, env, requestFor(above, task), {
-    provider: copy?.provider ?? null,
-    ids: copy && { sessionId: copy.sessionId, workspaceId: copy.id },
-  });
+  const created = admitCreation(
+    db,
+    env,
+    requestFor(above, task),
+    { isTest: sessionCreation(db, parent)?.isTest },
+    {
+      provider: copy?.provider ?? null,
+      ids: copy && { sessionId: copy.sessionId, workspaceId: copy.id },
+    },
+  );
 
   if (!created.ok) return created;
   // Looked at before as well, but much can happen while a sandbox is copied. This undoes the creation too.

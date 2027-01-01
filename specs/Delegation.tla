@@ -55,7 +55,7 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-30. How a client follows a chat in controller.ts reads only. What the controller says of a sandbox that is waited for, and why there
+  Last confirmed against the code on 2026-12-31. That a creation notes whether a script began the chat changes no step. How a client follows a chat in controller.ts reads only. What the controller says of a sandbox that is waited for, and why there
   can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then.
   Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
   for the report. While a chat is settled nothing is delivered to it, which is a delivery that comes late. A subagent's
