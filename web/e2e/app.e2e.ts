@@ -357,6 +357,10 @@ test('files of any kind go into a draft, and are still there after a reload', as
   };
 
   await isThere();
+  // They lie in one line, which has scrolled to the newest.
+  const tops = await files.evaluateAll((all) => all.map((file) => Math.round(file.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  await expect(files.nth(3)).toBeInViewport({ ratio: 1 });
   await page.reload();
   await isThere();
   const shown = files.nth(0).locator('img');

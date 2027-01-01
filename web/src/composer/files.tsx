@@ -11,19 +11,19 @@ const turn = stylex.keyframes({ to: { transform: 'rotate(1turn)' } });
 const appear = stylex.keyframes({ from: { opacity: 0 } });
 
 const styles = stylex.create({
-  // The space around lets the buttons stand over the corners.
+  // One line, however many there are. The space around lets the buttons stand over the corners.
   list: {
     display: 'flex',
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
     gap: 10,
-    maxHeight: 'min(30vh, 224px)',
-    paddingBlock: '14px 2px',
+    paddingBlock: '14px 4px',
     paddingInline: 16,
-    overflowY: 'auto',
-    overscrollBehaviorY: 'none',
+    overflowX: 'auto',
+    overscrollBehaviorX: 'none',
+    scrollbarWidth: 'thin',
   },
   // The margin keeps its button in sight where the list scrolls to it.
-  item: { position: 'relative', minWidth: 0, maxWidth: '100%', scrollMarginBlock: 10 },
+  item: { position: 'relative', flexShrink: 0, scrollMarginInline: 16 },
   tile: {
     display: 'block',
     width: TILE,
@@ -61,7 +61,6 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: 10,
     width: 216,
-    maxWidth: '100%',
     height: TILE,
     paddingInline: 12,
     borderColor: color.line,
@@ -70,7 +69,7 @@ const styles = stylex.create({
     borderWidth: 1,
     color: color.inkMuted,
   },
-  failed: { width: 'auto', height: 'auto', minHeight: TILE, paddingBlock: 9 },
+  failed: { width: 280, height: 'auto', minHeight: TILE, paddingBlock: 9 },
   icon: { flexShrink: 0 },
   words: { flexGrow: 1, minWidth: 0 },
   name: {
@@ -199,9 +198,9 @@ function Item({ file, onRemove, onRetry }: Acts & { file: Attached }) {
   const { kind, name, upload } = file;
   const isFailed = upload.kind === 'failed';
 
-  // The list scrolls on a phone, and a new file or one that failed must not go unseen.
+  // The line scrolls, and a new file or one that failed must not go unseen.
   useEffect(() => {
-    item.current?.scrollIntoView({ block: 'nearest' });
+    item.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [isFailed]);
 
   return (
