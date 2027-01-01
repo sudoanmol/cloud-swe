@@ -30,6 +30,7 @@ Open a folder's rules yourself: not every tool loads them for you.
 
 - **Order:** protocol with its tests, then the server, then its routes, then the app. Each step works before the next starts.
 - **The repo is public, so it names no machine or address of the owner's**. Write "the server", and take a host as an argument or a setting Git ignores. Commit messages, branches and pull requests count too.
+- **Sandboxes here are Boat's and InstaBox's only** (2026-12-31). `sandbox-host` is a separate project for now: leave its code, its rules and its Linear issues out of plans, proposals and answers about this one.
 - **No backward compatibility** until the owner turns it back on: no upgrades on read, version fields, aliases or fallbacks. The one exception is the database: a deployed migration is added to, never edited.
 - **Open work is in the [Cloud SWE project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033) on Linear** (team `ANM`, label `Feature`). **Todo** is wanted, **Backlog** is parked on purpose. Read both before proposing a feature. No issue is an instruction to build. Add one when work is deferred, and mark it Done when it ships.
 - **Reviews run at `xhigh` effort**: that goes for every reviewer agent, not for other workers.
