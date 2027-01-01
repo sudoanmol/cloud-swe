@@ -37,4 +37,14 @@ export const pickerLook = stylex.create({
   },
   // Over the look of a button: as wide as what it is in, with its label.
   row: { gap: 10, width: '100%', height: 42, paddingInline: 10, color: color.ink },
+  // Over it too: as an `IconButton`.
+  icon: {
+    position: 'relative',
+    justifyContent: 'center',
+    flexShrink: 0,
+    width: 32,
+    height: 32,
+    paddingInline: 0,
+    '::after': { content: { default: 'none', [screen.phone]: '""' }, position: 'absolute', inset: '-6px -3px' },
+  },
 });

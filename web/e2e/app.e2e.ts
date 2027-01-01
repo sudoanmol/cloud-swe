@@ -168,6 +168,10 @@ test('the filter, the sidebar and what was written are as they were left', async
   await page.reload();
   await expect(row(page, `${mark} payments`)).toBeVisible();
   await expect(row(page, `${mark} website`)).toHaveCount(0);
+  // The button is only an icon, so its name is what says which.
+  await page.getByRole('button', { name: 'Filter by repository: octo/payments-api' }).click();
+  await expect(page.getByRole('menuitemradio', { name: 'octo/payments-api', checked: true })).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await page.getByRole('link', { name: 'New chat' }).first().click();
   const list = page.getByRole('navigation', { name: 'Chats' });

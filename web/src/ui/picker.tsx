@@ -47,6 +47,8 @@ export type ChoiceProps = {
   isRow?: boolean;
   /** The icon says it all, so a phone shows only that. */
   isBrief?: boolean;
+  /** Nothing but the icon, anywhere. What is picked is in the tooltip. */
+  isIcon?: boolean;
   options: readonly Choice[];
   value: string;
   onPick: (value: string) => void;
@@ -56,21 +58,21 @@ export type ChoiceProps = {
   style?: stylex.StyleXStyles;
 };
 
-type EarlyProps = Pick<ChoiceProps, 'label' | 'shown' | 'icon' | 'isRow' | 'isBrief' | 'style'> & {
+type EarlyProps = Pick<ChoiceProps, 'label' | 'shown' | 'icon' | 'isRow' | 'isBrief' | 'isIcon' | 'style'> & {
   onPress: () => void;
 };
 
-function EarlyButton({ label, shown, icon, isRow, isBrief, style, onPress }: EarlyProps) {
+function EarlyButton({ label, shown, icon, isRow, isBrief, isIcon, style, onPress }: EarlyProps) {
   return (
     <button
       type="button"
       aria-label={`${label}: ${shown}`}
       aria-haspopup="true"
-      title={label}
+      title={isIcon ? `${label}: ${shown}` : label}
       onClick={onPress}
-      {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
+      {...stylex.props(pickerLook.button, isRow && pickerLook.row, isIcon && pickerLook.icon, style)}
     >
-      <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief}>
+      <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief} isIcon={isIcon}>
         {shown}
       </Picked>
     </button>
@@ -93,7 +95,7 @@ export function Picker(props: PickerProps) {
 /** Picks one of a few. For many, there is `Picker`. */
 export function ChoiceMenu(props: ChoiceProps) {
   const [isPressed, setPressed] = useState(false);
-  const { label, shown, icon, isRow, isBrief, style } = props;
+  const { label, shown, icon, isRow, isBrief, isIcon, style } = props;
   const press = () => setPressed(true);
 
   return (
@@ -105,6 +107,7 @@ export function ChoiceMenu(props: ChoiceProps) {
           icon={icon}
           isRow={isRow}
           isBrief={isBrief}
+          isIcon={isIcon}
           style={style}
           onPress={press}
         />

@@ -15,7 +15,7 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 | `src/chat/`                      | An open chat. `turns.ts` says what the transcript shows and what is folded, `steps.ts` says a tool call in words    |
 | `src/environments/`              | The form of an environment, and reading a pasted `.env` file                                                        |
 | `src/setup/`                     | What has to be there before the first chat: GitHub and a model                                                      |
-| `src/settings/`                  | The dialog behind one's name: the setup's parts again, and the account                                              |
+| `src/settings/`                  | The dialog with the setup's parts again, and the account                                                            |
 | `src/art/`                       | The clouds and the agent as small drawings, by day and by night                                                     |
 | `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)                   |
 | `src/ui/`                        | Parts that several pages use                                                                                        |

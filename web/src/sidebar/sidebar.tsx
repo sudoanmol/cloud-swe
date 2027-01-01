@@ -5,7 +5,6 @@ import { Link } from '@tanstack/react-router';
 import { ChevronRight, ListFilter, PanelLeft, Search, Settings, SquarePen } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { accountQuery } from '../data/queries.ts';
 import { type Remembered, useRemembered } from '../data/remembered.ts';
 import { sessionsQuery, settledQuery } from '../live/sessions.ts';
 import { color, ease, radius, screen } from '../tokens.stylex.ts';
@@ -45,12 +44,18 @@ const styles = stylex.create({
   },
   // A phone shows either the list or a page, so there is nothing to close.
   desk: { display: { default: 'inline-flex', [screen.phone]: 'none' } },
-  // There is one person, so a phone's list doesn't give a row to who it is.
-  phone: { display: { default: 'none', [screen.phone]: 'inline-flex' } },
-  top: { display: 'flex', flexDirection: 'column', flexShrink: 0, gap: 4, paddingBlock: '4px 0', paddingInline: 8 },
+  top: {
+    display: 'flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 2,
+    paddingBlock: '4px 0',
+    paddingInline: '8px 10px',
+  },
   newChat: {
     display: 'flex',
     alignItems: 'center',
+    flexGrow: 1,
     gap: 10,
     height: 34,
     paddingInline: 10,
@@ -68,8 +73,8 @@ const styles = stylex.create({
     transitionTimingFunction: ease.out,
     userSelect: 'none',
   },
-  filter: { width: '100%', paddingInline: '10px 8px', gap: 10 },
-  filtered: { color: color.ink },
+  // While only some chats are there, it looks as under the pointer.
+  filtered: { backgroundColor: color.active, color: color.ink },
   lists: {
     display: 'flex',
     flexDirection: 'column',
@@ -110,41 +115,6 @@ const styles = stylex.create({
     color: { default: color.inkMuted, ':hover': color.ink },
     fontSize: 13,
     fontWeight: 500,
-  },
-  foot: {
-    display: { default: 'block', [screen.phone]: 'none' },
-    flexShrink: 0,
-    padding: 8,
-    borderTopColor: color.line,
-    borderTopStyle: 'solid',
-    borderTopWidth: 1,
-  },
-  person: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    width: '100%',
-    height: 40,
-    paddingInline: 8,
-    backgroundColor: { default: 'transparent', [screen.pointer]: { default: 'transparent', ':hover': color.hover } },
-    borderRadius: radius.medium,
-    color: { default: color.inkFaint, [screen.pointer]: { default: color.inkFaint, ':hover': color.ink } },
-    outlineColor: color.sky,
-    outlineOffset: -2,
-    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
-    outlineWidth: 2,
-    userSelect: 'none',
-  },
-  face: { flexShrink: 0, width: 24, height: 24, backgroundColor: color.active, borderRadius: '50%' },
-  login: {
-    flexGrow: 1,
-    minWidth: 0,
-    overflow: 'hidden',
-    color: color.ink,
-    fontSize: 13,
-    fontWeight: 500,
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
   },
 });
 
@@ -234,27 +204,16 @@ function Filter({ filters }: { filters: readonly { value: string; label: string 
       options={options}
       value={repo ?? ''}
       onPick={(value) => setRepo(value || null)}
-      icon={<ListFilter size={15} aria-hidden />}
+      isIcon
+      align="end"
+      icon={<ListFilter size={17} aria-hidden />}
       shown={options.find(({ value }) => value === (repo ?? ''))?.label ?? 'All repositories'}
-      style={[styles.filter, repo !== null && styles.filtered]}
+      style={repo !== null && styles.filtered}
     />
   );
 }
 
 const toSettings = { to: '.', search: (held: object) => ({ ...held, settings: 'github' as const }) } as const;
-
-/** Who is signed in. It opens the settings. */
-function Person() {
-  const { data: account } = useQuery(accountQuery);
-
-  return (
-    <Link {...toSettings} title="Settings" aria-label="Settings" {...stylex.props(styles.person)}>
-      <img src="/v1/account/avatar" alt="" width={24} height={24} {...stylex.props(styles.face)} />
-      <span {...stylex.props(styles.login)}>{account?.login}</span>
-      <Settings size={16} aria-hidden />
-    </Link>
-  );
-}
 
 /** Finds a chat. */
 export function SearchButton({ onSearch }: { onSearch: () => void }) {
@@ -290,7 +249,7 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           {...toSettings}
           title="Settings"
           aria-label="Settings"
-          {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }), styles.phone)}
+          {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }))}
         >
           <Settings size={17} aria-hidden />
         </Link>
@@ -333,9 +292,6 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           </Shelf>
         )}
       </nav>
-      <footer {...stylex.props(styles.foot)}>
-        <Person />
-      </footer>
     </div>
   );
 }

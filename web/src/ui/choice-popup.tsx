@@ -12,6 +12,7 @@ export default function ChoicePopup({
   label,
   isRow,
   isBrief,
+  isIcon,
   shown,
   icon,
   options,
@@ -30,10 +31,10 @@ export default function ChoicePopup({
       <Menu.Trigger
         disabled={isDisabled}
         aria-label={`${label}: ${shown}`}
-        title={label}
-        {...stylex.props(pickerLook.button, isRow && pickerLook.row, style)}
+        title={isIcon ? `${label}: ${shown}` : label}
+        {...stylex.props(pickerLook.button, isRow && pickerLook.row, isIcon && pickerLook.icon, style)}
       >
-        <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief}>
+        <Picked label={label} icon={icon} isRow={isRow} isBrief={isBrief} isIcon={isIcon}>
           {shown}
         </Picked>
       </Menu.Trigger>

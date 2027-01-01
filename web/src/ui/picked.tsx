@@ -13,13 +13,22 @@ const styles = stylex.create({
   chevron: { flexShrink: 0, opacity: 0.65 },
 });
 
-type Props = { label: string; icon?: ReactNode; isRow?: boolean; isBrief?: boolean; children: ReactNode };
+type Props = {
+  label: string;
+  icon?: ReactNode;
+  isRow?: boolean;
+  isBrief?: boolean;
+  isIcon?: boolean;
+  children: ReactNode;
+};
 
 /**
  * What a picker's button shows: what is picked, and that there is more. A row also says what is picked there, and a brief
  * one has only its icon on a phone.
  */
-export function Picked({ label, icon, isRow, isBrief, children }: Props) {
+export function Picked({ label, icon, isRow, isBrief, isIcon, children }: Props) {
+  if (isIcon) return icon;
+
   return (
     <>
       {isRow && <span {...stylex.props(styles.label)}>{label}</span>}
