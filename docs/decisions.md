@@ -48,7 +48,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Opening files or changes wakes a sleeping sandbox** (2026-12-03), and it stays awake for the usual idle time, that of a subagent that has reported too. Clients must not poll these reads.
 - **Changes are compared by Git scopes only** (2026-12-02): branch, uncommitted, or one commit. A per-turn scope would need a snapshot of every working tree at every turn.
 - **Decided, not built: one preview address per repository and port, the same for every chat** (2026-10-31), so an OAuth provider needs it once; a provider's own address differs per sandbox. A small Cloudflare Worker on the owner's domain picks the chat by a signed cookie, which is also the access check, strips it, and adds the provider's token. Rejected: numbered addresses, which need registering one by one, and a provider's shared domain. Settle first that no login of the owner's relies on cookies for the whole domain, because previews run the agent's code.
-- **Six TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
+- **Seven TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
 
 ## GitHub
 
