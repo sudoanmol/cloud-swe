@@ -6,7 +6,7 @@ import type { z } from 'zod';
 
 import { apiError, handleError, logEvent, parse, refusal } from './errors.ts';
 
-/** The largest JSON body. An image has a limit of its own (images/upload-routes.ts). */
+/** The largest JSON body. An attached file has a limit of its own (images/upload-routes.ts). */
 const JSON_LIMIT = 128 * 1024;
 const SLOW_MS = 1000;
 
@@ -19,13 +19,9 @@ export type Routes = Record<string, Partial<Record<Method, Handler>>>;
 
 export const queryOf = (request: Request) => Object.fromEntries(new URL(request.url).searchParams);
 
-/** The body, or the refusal `tooLarge` past `limit`: before reading when Content-Length says so, or on the way there. */
-export async function readBody(
-  request: Request,
-  limit: number,
-  tooLarge: 'request_too_large' | 'attachment_too_large',
-): Promise<Uint8Array<ArrayBuffer>> {
-  if (Number(request.headers.get('Content-Length')) > limit) throw refusal(tooLarge);
+/** The body, unless it is over the limit: refused before reading when Content-Length says so, or on the way there. */
+async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer>> {
+  if (Number(request.headers.get('Content-Length')) > JSON_LIMIT) throw refusal('request_too_large');
   const chunks: Uint8Array[] = [];
   const body: AsyncIterable<Uint8Array> | null = request.body;
   let size = 0;
@@ -33,7 +29,7 @@ export async function readBody(
   try {
     for await (const chunk of body ?? []) {
       size += chunk.byteLength;
-      if (size > limit) break;
+      if (size > JSON_LIMIT) break;
       chunks.push(chunk);
     }
   } catch {
@@ -41,14 +37,14 @@ export async function readBody(
     throw refusal('invalid_request');
   }
 
-  if (size > limit) throw refusal(tooLarge);
+  if (size > JSON_LIMIT) throw refusal('request_too_large');
 
   return new Uint8Array(Buffer.concat(chunks));
 }
 
 /** The body as JSON, or null when it isn't any. */
 export async function readJson(request: Request): Promise<unknown> {
-  const bytes = await readBody(request, JSON_LIMIT, 'request_too_large');
+  const bytes = await readBody(request);
 
   return new Response(bytes).json().catch(() => null);
 }

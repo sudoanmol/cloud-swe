@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 /** Starts a sign-in, and returns the address that GitHub sends the browser back to. */
 async function answer(page: Page) {
@@ -306,9 +306,103 @@ test('a pasted .env fills an environment, whose network secrets never come back'
   expect(kept).not.toContain('secret-one');
 });
 
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** Pastes a text, or drops files, as the browser would hand them over. */
+const give = (target: Locator, how: 'paste' | 'drop', { text, name }: { text?: string; name?: string }) =>
+  target.evaluate(
+    (element, { how, text, name }) => {
+      const data = new DataTransfer();
+      if (text) data.setData('text/plain', text);
+      if (name) data.items.add(new File(['hello'], name, { type: 'text/plain' }));
+      const options = { bubbles: true, cancelable: true };
+      element.dispatchEvent(
+        how === 'paste'
+          ? new ClipboardEvent('paste', { ...options, clipboardData: data })
+          : new DragEvent('drop', { ...options, dataTransfer: data }),
+      );
+    },
+    { how, text, name },
+  );
+
+test('files of any kind go into a draft, and are still there after a reload', async ({ page, isMobile }) => {
+  await signIn(page);
+  await page.goto('/new');
+  const field = page.getByRole('textbox', { name: 'Describe a task' });
+  const files = page.getByRole('list', { name: 'Attached files' }).getByRole('listitem');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach files' }).click();
+  await (
+    await chooser
+  ).setFiles([
+    { name: 'pixel.png', mimeType: 'image/png', buffer: PIXEL },
+    { name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(3_000_000, 'pdf') },
+  ]);
+  await give(page.getByRole('heading', { name: 'What should I work on?' }), 'drop', { name: 'dropped.txt' });
+  await give(field, 'paste', { text: 'a line of a log\n'.repeat(4000) });
+  await give(field, 'paste', { text: 'short' });
+  await expect(files).toHaveCount(4);
+  await expect(field).toHaveValue('');
+
+  const isThere = async () => {
+    await expect(page.locator('li[aria-busy=true]')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(files.nth(0).getByRole('img', { name: 'pixel.png' })).toBeVisible();
+    await expect(files.nth(1)).toContainText('report.pdf2.9 MB');
+    await expect(files.nth(2)).toContainText('dropped.txt');
+    await expect(files.nth(3)).toContainText('pasted-text.txt63 KB');
+  };
+
+  await isThere();
+  // They lie in one line, which has scrolled to the newest.
+  const tops = await files.evaluateAll((all) => all.map((file) => Math.round(file.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  await expect(files.nth(3)).toBeInViewport({ ratio: 1 });
+  await page.reload();
+  await isThere();
+  const shown = files.nth(0).locator('img');
+  await expect.poll(() => shown.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+
+  await files.nth(1).getByRole('button', { name: 'Remove report.pdf' }).click();
+  await expect(files).toHaveCount(3);
+  await page.reload();
+  await expect(files).toHaveCount(3);
+
+  // What is dropped over a dialog isn't meant for the message. A toast is no such dialog.
+  await page.evaluate(() => window.dispatchEvent(new ErrorEvent('error', { error: new Error('Something else') })));
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText('Something else');
+  await give(field, 'drop', { name: 'under-a-toast.txt' });
+  await expect(files).toHaveCount(4);
+  if (isMobile) return;
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
+  await give(page.getByRole('dialog', { name: 'Search' }), 'drop', { name: '.env' });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0);
+  await expect(files).toHaveCount(4);
+});
+
 test.describe('without a service worker', () => {
   // WebKit lets no test answer a request that goes through one.
   test.use({ serviceWorkers: 'block' });
+
+  test('an upload that finds no server goes again by itself', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/new');
+    const ids: string[] = [];
+    await page.route('**/v1/attachments/*?name=*', async (route) => {
+      ids.push(new URL(route.request().url()).pathname);
+      await (ids.length === 1 ? route.abort() : route.continue());
+    });
+    await give(page.getByRole('textbox', { name: 'Describe a task' }), 'drop', { name: 'notes.txt' });
+    await expect.poll(() => ids.length).toBe(2);
+    await expect(page.locator('li[aria-busy=false]').filter({ hasText: 'notes.txt' })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(new Set(ids).size).toBe(1);
+  });
 
   test('without a chat, the sidebar only offers a new one', async ({ page }) => {
     await page.routeWebSocket('**/v1/live', (socket) => {

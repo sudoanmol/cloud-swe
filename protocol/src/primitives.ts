@@ -16,7 +16,7 @@ export const ConversationId = z
   .regex(/^[A-Za-z0-9_-]{1,64}$/)
   .brand<'ConversationId'>();
 
-// An uploaded image, named by the client before upload like an operation ID, so a retried upload is the same one.
+// An uploaded file, named by the client before upload like an operation ID, so a retried upload is the same one.
 export const AttachmentId = z.uuid().brand<'AttachmentId'>();
 
 export const ToolName = z.string().min(1).max(256);

@@ -73,7 +73,7 @@ const API_ERRORS = {
   },
   attachment_not_found: {
     status: 404,
-    message: "We couldn't find that image. Upload it again, then send your message.",
+    message: 'An attached file is no longer on the server. Attach it again, then send your message.',
   },
   path_not_found: { status: 404, message: "That file or folder isn't in the sandbox." },
   repo_not_found: { status: 404, message: "That repository isn't in this session. Pick one of its repositories." },
@@ -85,15 +85,7 @@ const API_ERRORS = {
     status: 404,
     message: "That background command doesn't exist. It may have ended long ago and been removed.",
   },
-  attachment_too_large: { status: 413, message: 'That image is too large. Shrink it and try again.' },
-  attachment_dimensions_too_large: {
-    status: 422,
-    message: 'That image is too many pixels wide or tall for the model. Shrink it and try again.',
-  },
-  attachment_type_unsupported: {
-    status: 415,
-    message: "That file type can't be attached. Attach a PNG, JPEG, GIF or WebP image.",
-  },
+  attachment_too_large: { status: 413, message: 'That file is over 50 MB. Attach a smaller one.' },
   invalid_sign_in_code: { status: 400, message: 'That sign-in expired or was already used. Sign in again.' },
   chatgpt_sign_in_failed: { status: 502, message: "ChatGPT didn't complete the sign-in. Start it again." },
   github_identity_missing: {

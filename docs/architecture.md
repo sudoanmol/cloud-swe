@@ -17,21 +17,22 @@ Bun process on 127.0.0.1:8787, run by systemd
   hourly sweep                                    services.ts
       |
       v
-DATA_DIR: state.db, lock, attachments/, skills/
+DATA_DIR: state.db, lock, attachments/, uploads/, skills/
 ```
 
 ## What is stored where
 
-| Path under `DATA_DIR`                           | Holds                                                                                                                                                                    |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `state.db`                                      | Everything but images: chats, their transcripts and runs, and sealed keys, environments and MCP servers. The tables and what they are for: `server/src/db/migrations.ts` |
-| `attachments/<session>/<id>.model`, `.original` | Images                                                                                                                                                                   |
+| Path under `DATA_DIR`                           | Holds                                                                                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state.db`                                      | Everything but files: chats, their transcripts and runs, and sealed keys, environments and MCP servers. The tables and what they are for: `server/src/db/migrations.ts` |
+| `attachments/<session>/<id>.model`, `.original` | The files of a chat: those the person sent, and the images its tools returned. `.model` is the copy of an image that the model sees                                     |
+| `uploads/<id>.original`, `.model`               | Files that were attached and not sent yet, for 7 days and 2 GB at most. They aren't in the backup                                                                       |
 
 The sandbox owns the files, processes and Docker data of its chat. Which sandbox a chat has and its state are in `state.db`.
 
 ## Starting and stopping
 
-- **Start:** the server first locks its data folder (`lock`) for as long as its process lives, so a second one on the same data stops before it changes anything. Then it binds the port. Images of chats with no row are removed. If `state.db` is missing beside images, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
+- **Start:** the server first locks its data folder (`lock`) for as long as its process lives, so a second one on the same data stops before it changes anything. Then it binds the port. Files of chats and uploads with no row are removed. If `state.db` is missing beside files of chats, the server refuses to start, because it would remove them all. Then every chat with work left goes on: its run continues, open commands are looked up by ID, owed answers are sent, and sandboxes that were being made are finished.
 - **Stop:** the live sockets close, and the chats and the sweep get up to 10 seconds. A command that was running is found again at the next start.
 - **Crash or power loss:** the same without the goodbye. Every commit is flushed, so the server knows about each command it sent.
 
@@ -116,6 +117,7 @@ created -> running <-> paused -> deleted
 - **Old tool output is folded** when the provider has lost the chat from its cache, after 5 minutes without a request (30 with GPT, which is kept for longer) or with another model, because all of it is written again then anyway. It is also tried when a chat got too long, and spares it the summary if that is enough, judged by how many tokens the provider counts for such text. Of a long result the model then reads a few lines, and where the rest is; the app still shows everything (`harness/fold.ts`). The newest four results stay whole. So do those that a summary kept, until the model has answered over them or the chat is still too long, and what can't be read again: the answer of any tool that may have changed something, any answer of an MCP server, of which only the newest are stored in full, and all that came from a sandbox that was replaced, because its files are gone.
 - **While a command runs, or a chat waits for its command or subagent to wake it,** a chat on Claude with a key of Anthropic's is kept in that cache: the last request is sent again every four and a half minutes with an answer of one token, for an hour at most (`harness/warming.ts`). After an error it is tried once more, just before the cache is lost. A chat that waits for a person isn't kept there. Nor is one whose person went back, until its next answer.
 - **The prompt cache is kept.** Each request begins with the bytes of the one before it, so a change is told at the end of the chat and never in the tools or the system prompt. `server/test/sessions/prompt-cache.test.ts` checks that for every provider and model, and names what may start a new prompt. One such is a change of effort at Gemini, which [Google puts before all else in the prompt](https://ai.google.dev/gemini-api/docs/caching) and takes nowhere further on, so the whole chat is paid for again. The same holds for GPT on a ChatGPT plan, and for everything from OpenCode but Claude. Newer Claude models, and newer GPT with a key of OpenAI's, take it at the end. A deploy that rewords a tool is another: each open chat is written to the cache again once, and the earlier thinking of a newer Claude model, which was signed for the old words, is left out of it by Anthropic (`drop_block`, which pi-ai asks for) instead of refusing the request. A chat that loses its cache without such a reason is [logged](#logs), and so is one whose sandbox was replaced: its folded output is shown in full again.
+- **A file the person attached** is put into the sandbox by the first call that could open it: `bash`, `read`, `edit` or `write` (`images/placing.ts`). Its message already says where, `~/.cloud-swe/uploads/<start of its ID>/<name>`. One that is there is never written over, as the agent may have changed it. When the sandbox starts again or is another, the files are looked for again, as it may be an older save. If one can't be put there, the call goes on, the agent is told, and the next call tries again.
 - **The model can change at any time,** also during a run: the next request uses the new one. pi-ai rewrites the history for it at each request, so nothing is handed over. Messages, calls, results, images and summaries stay, and a call of a tool by a name that a provider would refuse is sent with one that it takes; the earlier model's thinking is left out, because no other model can use it, nor the same one when somebody else is paid for it.
 - **What is still being written or run** is only in memory (`live.ts`). The app sees it beside the transcript.
 

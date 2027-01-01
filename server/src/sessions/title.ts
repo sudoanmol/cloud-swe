@@ -5,6 +5,7 @@ import { getOpenCodeSessionHeaders } from '@earendil-works/pi-ai/utils/identity'
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
+import { saidOrNamed } from '../harness/attached.ts';
 import { messageText } from '../harness/entries.ts';
 import type { Inputs } from '../harness/inputs.ts';
 import type { SessionStore } from '../harness/session-store.ts';
@@ -144,7 +145,7 @@ export async function writeTitle(host: TitleHost): Promise<void> {
         messages: [
           {
             role: 'user',
-            content: titleRequest(message.text, baseUrl === null ? undefined : repoName(baseUrl)),
+            content: titleRequest(saidOrNamed(message), baseUrl === null ? undefined : repoName(baseUrl)),
             timestamp: Date.now(),
           },
         ],

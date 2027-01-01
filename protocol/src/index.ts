@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MessageAttachments } from './attachments.ts';
+import { Attachment, ATTACHMENT_LIMITS, MessageAttachments } from './attachments.ts';
 import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
 import { InitialRepo, Repo, RepoUrl } from './git.ts';
@@ -57,6 +57,7 @@ export const ApiErrorCode = z.enum([
   'conversation_not_active',
   // A rewind's `before` names an entry that isn't in the conversation.
   'entry_not_found',
+  // A message named an upload that isn't there: its file expired, or was never uploaded.
   'attachment_not_found',
   'background_command_not_found',
   // A files read named nothing the sandbox has, or a folder where a file belongs, or the reverse.
@@ -65,12 +66,8 @@ export const ApiErrorCode = z.enum([
   'repo_not_found',
   // A changes read named a branch, tag or commit the repository doesn't have, or had no base to compare with.
   'ref_not_found',
-  // Over ATTACHMENT_LIMITS.modelBytes, or originalBytes for an original.
+  // Over ATTACHMENT_LIMITS.fileBytes.
   'attachment_too_large',
-  // A model copy wider or taller than ATTACHMENT_LIMITS.modelEdge.
-  'attachment_dimensions_too_large',
-  // Not one of ImageMediaType, or a model copy whose bytes aren't an image of its type.
-  'attachment_type_unsupported',
   // No sign-in with ChatGPT or an MCP server is under way, or not one that this answer belongs to.
   'invalid_sign_in_code',
   // OpenAI refused the sign-in with ChatGPT, or couldn't be asked, or the person declined.
@@ -188,7 +185,10 @@ export const RunState = z.discriminatedUnion('kind', [
 ]);
 
 export const MessageMode = z.enum(['reject', 'steer', 'followUp']);
-const MessageText = z.string().min(1).max(64_000);
+const MessageText = z.string().max(64_000);
+
+/** The files of a message that was sent, in its order. */
+const SentAttachments = z.array(Attachment).max(ATTACHMENT_LIMITS.perMessage);
 
 // Inputs a session holds waiting for the model; a message past this is refused.
 export const PENDING_INPUTS_LIMIT = 100;
@@ -253,10 +253,10 @@ export const Session = z.strictObject({
         mode: MessageMode,
         status: z.enum(['queued', 'running']),
         from: MessageFrom,
-        // What was said, so every client can show a message before it enters the transcript. Only the server's own can be
-        // empty: see `MessageFrom`.
-        text: z.string().max(64_000),
-        attachments: MessageAttachments,
+        // What was said, so every client can show a message before it enters the transcript. Empty for one with only
+        // attachments, and for some of the server's own: see `MessageFrom`.
+        text: MessageText,
+        attachments: SentAttachments,
       }),
     )
     .max(PENDING_INPUTS_LIMIT),
@@ -340,13 +340,18 @@ export const ListSessionsResponse = z.strictObject({
   nextCursor: Cursor.nullable(),
 });
 
-// Attachments are uploaded first (see attachments.ts); the text is still required.
-export const SubmitMessageRequest = z.strictObject({
-  operationId: OperationId,
-  mode: MessageMode.default('reject'),
-  text: MessageText.refine((text) => text.trim().length > 0, 'Message must not be blank'),
-  attachments: MessageAttachments.optional(),
-});
+// Attachments are uploaded first (see attachments.ts). A message with one needs no text.
+export const SubmitMessageRequest = z
+  .strictObject({
+    operationId: OperationId,
+    mode: MessageMode.default('reject'),
+    text: MessageText,
+    attachments: MessageAttachments.optional(),
+  })
+  .refine(
+    ({ text, attachments = [] }) => text.trim().length > 0 || attachments.length > 0,
+    'Message must not be blank',
+  );
 
 export const CancelRunRequest = z.strictObject({ operationId: OperationId, runId: RunId });
 
@@ -362,14 +367,15 @@ export const OperationReceipt = z.strictObject({
 
 export const CancelRunResponse = OperationReceipt.extend({
   action: z.literal('cancel_run'),
-  // Queued messages the cancellation withdrew, to put back in the editor with their attachments.
+  // Queued messages the cancellation withdrew, to put back in the editor. Their attachments are the chat's own by now, and
+  // can be named again in a message to it.
   restoredMessages: z
     .array(
       z.strictObject({
         operationId: OperationId,
         mode: MessageMode,
-        text: SubmitMessageRequest.shape.text,
-        attachments: MessageAttachments.default([]),
+        text: MessageText,
+        attachments: SentAttachments.default([]),
       }),
     )
     .max(PENDING_INPUTS_LIMIT)

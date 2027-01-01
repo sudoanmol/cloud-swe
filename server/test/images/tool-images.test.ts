@@ -15,7 +15,6 @@ import { Attachments } from '../../src/images/attachments.ts';
 import type { ModelImage } from '../../src/images/attachments.ts';
 import { keepImages } from '../../src/images/capture.ts';
 import { imagesLeftOut, toolImages, withImages } from '../../src/images/image-refs.ts';
-import { withheldNote } from '../../src/images/image-size.ts';
 import { imageRoom, sessionModels } from '../../src/sessions/pi-models.ts';
 import { memoryDb, storedSession } from '../support/fakes.ts';
 import { realPng } from '../support/images.ts';
@@ -89,7 +88,7 @@ test('a result brings 20 images at most, of a type the model takes, and a chat h
     assert.equal(many.filter(({ type }) => type === 'image').length, 20);
     assert.deepEqual(many.slice(20), [text, { type: 'text', text: '3 more images were dropped: a result shows 20.' }]);
 
-    const odd = [{ ...image, mimeType: 'x'.repeat(1_000_000) }];
+    const odd = [{ ...image, data: btoa('GIF without a picture'), mimeType: 'x'.repeat(1_000_000) }];
     assert.deepEqual(
       (await keepImages(store)({ toolName: 'tool_call', content: odd, isError: false, diagnostics: [] })).content,
       [{ type: 'text', text: 'An image was dropped: the model takes PNG, JPEG, GIF and WebP.' }],
@@ -103,13 +102,6 @@ test('a result brings 20 images at most, of a type the model takes, and a chat h
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
-});
-
-test('an image the model would refuse gets a note, and one it takes gets none', async () => {
-  assert.equal(await withheldNote(realPng(3000, 2), 'image/png'), null);
-  assert.match((await withheldNote(realPng(3001, 1, BLACK), 'image/png')) ?? '', /3001x1.*3000/);
-  assert.match((await withheldNote(new Uint8Array(7_500_001), 'image/jpeg')) ?? '', /7\.5 MB/);
-  assert.match((await withheldNote(Buffer.from('not an image'), 'image/webp')) ?? '', /not a readable WEBP/);
 });
 
 test('a model request gets the newest images that fit, and a note for each one left out', async () => {
@@ -244,11 +236,11 @@ async function databaseFiles(dataDir: string) {
   return Buffer.concat(await Promise.all(names.map((name) => readFile(join(dataDir, name))))).toString('latin1');
 }
 
-test('the images `read` returns become attachments: the model gets their bytes or a note, the app references, and nothing else holds them', async () => {
+test('the images `read` returns become attachments: the model gets them, a large one smaller, or a note, the app references, and nothing else holds them', async () => {
   await using rig = await lifecycleRig();
 
-  // The model refuses the wide one.
-  const images = { shot: realPng(3, 2), wide: realPng(3001, 1, BLACK) };
+  // The model refuses the wide one as it is, and the cut one in any way.
+  const images = { shot: realPng(3, 2), wide: realPng(3001, 2, BLACK), cut: realPng(90, 90).subarray(0, 20_000) };
 
   const payloads: string[] = [];
 
@@ -275,7 +267,7 @@ test('the images `read` returns become attachments: the model gets their bytes o
     const session = await rig.create();
     const stream = await rig.events(session.id);
 
-    for (const name of ['shot', 'wide'] as const) {
+    for (const name of ['shot', 'wide', 'cut'] as const) {
       const written = await sandboxRun(
         session.workspace.id,
         `printf %s ${images[name].toString('base64')} | base64 -d > ${name}.png`,
@@ -284,10 +276,12 @@ test('the images `read` returns become attachments: the model gets their bytes o
       assert.equal(written.code, 0);
     }
 
-    await rig.run(session.id, 'Look at them', [readFile('shot'), readFile('wide')]);
+    await rig.run(session.id, 'Look at them', [readFile('shot'), readFile('wide'), readFile('cut')]);
     assert.deepEqual(sentImages('call-shot'), [source(images.shot)]);
-    const refused = JSON.stringify(resultContent(rig.bodies.at(-1) ?? '', 'call-wide'));
-    assert.match(refused, /3001x1.*3000/);
+    const [smaller] = sentImages('call-wide');
+    assert.match(JSON.stringify(smaller), /image\/webp/);
+    const refused = JSON.stringify(resultContent(rig.bodies.at(-1) ?? '', 'call-cut'));
+    assert.match(refused, /could not be read/);
     assert.equal(refused.includes('base64'), false);
 
     const history = HistoryResponse.parse(JSON.parse(await read(rig.conversation(session.id) + '/history?limit=100')));
@@ -295,25 +289,23 @@ test('the images `read` returns become attachments: the model gets their bytes o
     const listed = (callId: string) =>
       history.entries.flatMap((entry) => (entry.kind === 'tool' && entry.toolCallId === callId ? entry.images : []));
 
-    // The app gets every one, those the model refused included.
-    const expected = [
-      [listed('call-shot'), [images.shot]],
-      [listed('call-wide'), [images.wide]],
-    ] as const;
-
-    for (const [shown, files] of expected) {
-      assert.equal(shown.length, files.length);
-
-      for (const [index, bytes] of files.entries()) {
-        assert.equal(shown[index]?.mediaType, 'image/png');
-        const response = await rig.api(`/v1/sessions/${session.id}/attachments/${shown[index].attachmentId}`);
-        assert.equal(response.status, 200);
-        assert.equal(response.headers.get('Content-Type'), 'image/png');
-        assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes), 'the image comes back unchanged');
-      }
+    // The app gets every one as the model does, and the one that it can't be shown as it is.
+    for (const [callId, mediaType, bytes] of [
+      ['call-shot', 'image/png', images.shot],
+      ['call-wide', 'image/webp', undefined],
+      ['call-cut', 'image/png', images.cut],
+    ] as const) {
+      const [shown, ...others] = listed(callId);
+      assert.deepEqual(others, []);
+      assert.equal(shown?.mediaType, mediaType);
+      const response = await rig.api(`/v1/sessions/${session.id}/attachments/${shown.attachmentId}`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('Content-Type'), mediaType);
+      const got = Buffer.from(await response.arrayBuffer());
+      if (bytes) assert.ok(got.equals(bytes), 'the image comes back unchanged');
     }
 
-    const attached = ['call-shot', 'call-wide'].flatMap(listed);
+    const attached = ['call-shot', 'call-wide', 'call-cut'].flatMap(listed);
 
     // One wait for them all: the entries can arrive in one event, and a second wait would never see another.
     await stream.until(({ history: { entries } }) =>
@@ -324,7 +316,7 @@ test('the images `read` returns become attachments: the model gets their bytes o
       ),
     );
 
-    assert.equal((await readdir(join(rig.dataDir, 'attachments', session.id))).length, 2);
+    assert.equal((await readdir(join(rig.dataDir, 'attachments', session.id))).length, 3);
     payloads.push(JSON.stringify(await rig.snapshot(session.id)));
     await read(`/v1/sessions/${session.id}`);
     await read('/v1/sessions');

@@ -46,7 +46,9 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-31. That a creation notes whether a script began the chat changes no step. Looking at a subagent's model before its sandbox is made writes nothing.
+  Last confirmed against the code on 2026-12-31. That a creation notes whether a script began the chat changes no step.
+  Putting attached files into a parent before it is copied changes no row of a sandbox. Looking at a subagent's model
+  before its sandbox is made writes nothing.
   Sleeping with Effect in provision.ts and removing the vm provider from store.ts and lifecycle.ts change no step.
 *)
 EXTENDS Naturals, FiniteSets

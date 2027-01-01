@@ -7,6 +7,7 @@ import {
 } from '@cloud-swe/protocol';
 
 import { sameRequest } from '../db/state.ts';
+import { saidOrNamed } from '../harness/attached.ts';
 import type { Input } from '../harness/inputs.ts';
 import { isPersons, type Sender } from '../harness/said.ts';
 import { type Delivery, take } from '../harness/threads.ts';
@@ -89,7 +90,7 @@ export function admitMessage(
 ): Result<Admitted> {
   const { store, inputs, attachments } = host;
 
-  return store.transaction((): Result<Admitted> => {
+  const admitted = store.transaction((): Result<Admitted> => {
     if (!store.session()) return failure('session_not_found');
     const repeated = repeatedMessage(host, conversation, request);
 
@@ -98,9 +99,9 @@ export function admitMessage(
 
     if (refused) return refused;
     // It writes nothing when one of them is missing, so nothing has been written yet when this refuses.
-    const images = attachments.markSent(request.attachments ?? []);
+    const files = attachments.take(request.attachments ?? []);
 
-    if (!images) return failure('attachment_not_found');
+    if (!files) return failure('attachment_not_found');
     // A stop can have taken it back since it was looked up.
     if (delivery && !take(store.db, delivery)) return failure('operation_not_found');
     const { operationId, mode, text } = request;
@@ -111,16 +112,20 @@ export function admitMessage(
       mode,
       ...sender,
       text,
-      attachments: images,
+      attachments: files,
       hops: delivery?.hops,
     });
 
     if (inputs.running(conversation).length === 0) inputs.placeNext(conversation);
     store.messageAdmitted(
       operationId,
-      isPersons(sender) ? sessionTitle(redactSecrets(text, host.secrets())) : undefined,
+      isPersons(sender) ? sessionTitle(redactSecrets(saidOrNamed(input), host.secrets())) : undefined,
     );
 
     return success({ receipt: receiptOf(host, input), replay: false });
   });
+
+  if (admitted.ok) attachments.taken(request.attachments ?? []);
+
+  return admitted;
 }

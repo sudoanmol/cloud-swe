@@ -9,7 +9,10 @@ import { MIGRATIONS } from '../../src/db/migrations.ts';
 import { StateDb } from '../../src/db/state.ts';
 import { Vault } from '../../src/db/vault.ts';
 import { readEnv } from '../../src/env.ts';
+import { Inputs } from '../../src/harness/inputs.ts';
 import { SessionStore } from '../../src/harness/session-store.ts';
+import { Transcript } from '../../src/harness/store.ts';
+import { Attachments } from '../../src/images/attachments.ts';
 import { Services } from '../../src/services.ts';
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { settings } from '../support/server.ts';
@@ -94,6 +97,67 @@ test('a chat that was archived before the change of name is settled since then, 
     assert.deepEqual(new SessionStore(db, archived.id).session(), { ...archived, settledAt: at });
     assert.deepEqual(new SessionStore(db, open.id).session(), open);
     assert.deepEqual(db.sql.query('SELECT id FROM sessions WHERE settled_at IS NOT NULL').all(), [{ id: archived.id }]);
+    db.close();
+  }));
+
+test('images of messages from before files had names get one, and an upload no message named goes', () =>
+  withFolder((folder) => {
+    const path = join(folder, 'state.db');
+    const session = fakeSession();
+    const id = () => crypto.randomUUID();
+    const [one, two, tool, unsent] = [id(), id(), id(), id()];
+    const old = new Database(path);
+
+    for (const [index, change] of MIGRATIONS.slice(0, 3).entries()) {
+      old.run(change);
+      old.run(`PRAGMA user_version = ${index + 1}`);
+    }
+
+    const sha256 = 'a'.repeat(64);
+    const model = { mediaType: 'image/jpeg', bytes: 10, sha256 };
+    old
+      .query("INSERT INTO sessions (id, record, repos, activity, usage_json) VALUES (?, ?, '{}', ?, '{}')")
+      .run(session.id, JSON.stringify(session), JSON.stringify({ updatedAt: session.createdAt }));
+    old
+      .query(
+        "INSERT INTO conversations (id, session_id, provider, model_id, effort, created_at) VALUES (1, ?, 'anthropic', 'm', 'low', '')",
+      )
+      .run(session.id);
+    const file = old.query('INSERT INTO attachments (session_id, id, record, unsent_order) VALUES (?, ?, ?, ?)');
+    const withOriginal = { original: { mediaType: 'image/png', bytes: 99, sha256 }, model, sent: true, withheld: null };
+    file.run(session.id, one, JSON.stringify(withOriginal), null);
+    file.run(session.id, two, JSON.stringify({ model, sent: true, withheld: null }), null);
+    file.run(session.id, tool, JSON.stringify({ model, sent: true, withheld: 'Too wide' }), null);
+    file.run(session.id, unsent, JSON.stringify({ model, sent: false, withheld: null }), 1);
+    const named = [two, one].map((id) => ({ id, mediaType: 'image/jpeg' }));
+    const user = { from: { kind: 'person' }, text: 'Look', attachments: named, operationId: one, steered: false };
+    old
+      .query(
+        "INSERT INTO entries (id, session_id, conversation_id, kind, content_json, created_at) VALUES (1, ?, 1, 'user', ?, ?)",
+      )
+      .run(session.id, JSON.stringify(user), session.createdAt);
+    old
+      .query(
+        `INSERT INTO inputs (session_id, conversation_id, operation_id, run_id, mode, status, sender_json, text, attachments_json, created_at)
+         VALUES (?, 1, ?, ?, 'reject', 'done', '{"from":{"kind":"person"}}', 'Look', ?, ?)`,
+      )
+      .run(session.id, one, two, JSON.stringify(named), session.createdAt);
+    old.close();
+
+    const db = new StateDb(path, KEY);
+    const files = [
+      { id: two, kind: 'image', name: 'image.jpg', mediaType: 'image/jpeg', bytes: 10 },
+      { id: one, kind: 'image', name: 'image.png', mediaType: 'image/png', bytes: 99 },
+    ];
+    const transcript = new Transcript(db, session.id, () => []);
+    const [entry] = transcript.entries(1, {});
+    assert.deepEqual(entry?.kind === 'user' && entry.user.attachments, files);
+    assert.deepEqual(new Inputs(db, session.id, transcript).find(one)?.attachments, files);
+
+    const attachments = new Attachments(db, folder, session.id);
+    assert.deepEqual(attachments.take([two, one]), files, 'a message can name them again');
+    assert.equal(attachments.take([tool]), undefined, 'what a tool returned is no file of the person');
+    assert.deepEqual(db.sql.query('SELECT id FROM attachments WHERE id = ?').all(unsent), []);
     db.close();
   }));
 

@@ -1,74 +1,113 @@
-import { ATTACHMENT_LIMITS, Attachment, AttachmentParams, ImageMediaType } from '@cloud-swe/protocol/attachments';
+import {
+  type Attachment,
+  ATTACHMENT_LIMITS,
+  AttachmentParams,
+  UploadParams,
+  UploadQuery,
+} from '@cloud-swe/protocol/attachments';
 
-import { apiError, parse, refusal, respond } from '../lib/errors.ts';
-import { type Handler, readBody, type Routes } from '../lib/http.ts';
+import { parse, refusal, respond } from '../lib/errors.ts';
+import { type Handler, queryOf, type Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
-import { type AttachmentFile, Attachments } from './attachments.ts';
-import { imageSize } from './image-size.ts';
+import { Attachments } from './attachments.ts';
+import { type AttachmentFile, attachmentOf } from './uploads.ts';
 
-const PATH = '/v1/sessions/:sessionId/attachments/:attachmentId';
+const UPLOAD = '/v1/attachments/:attachmentId';
+const SENT = '/v1/sessions/:sessionId/attachments/:attachmentId';
 
-const FILES = [
-  { path: PATH, file: 'model', maxSize: ATTACHMENT_LIMITS.modelBytes },
-  { path: `${PATH}/original`, file: 'original', maxSize: ATTACHMENT_LIMITS.originalBytes },
-] as const satisfies { path: string; file: AttachmentFile; maxSize: number }[];
+/** For the marks that `encodeURIComponent` leaves and a header may not have. */
+const encoded = (mark: string) => `%${mark.charCodeAt(0).toString(16).toUpperCase()}`;
 
-export function attachmentRoutes({ env, db }: Services): Routes {
-  /** An unknown session is 404 before any refusal of the upload, and nothing is written for one. */
-  const named = (params: unknown) => {
-    const { sessionId, attachmentId } = parse(AttachmentParams, params);
+/** The body, piece by piece. One that breaks off is the client's going away. */
+async function* bodyOf(request: Request): AsyncGenerator<Uint8Array> {
+  const body: AsyncIterable<Uint8Array> | null = request.body;
 
-    if (!db.sql.query('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)) throw refusal('session_not_found');
+  try {
+    yield* body ?? [];
+  } catch {
+    throw refusal('invalid_request');
+  }
+}
 
-    return { attachmentId, attachments: new Attachments(db, env.DATA_DIR, sessionId) };
+/**
+ * A stored file. Only the types that the app shows as images are named. Any other is for the browser to save and never to
+ * open: a page or an SVG of the owner's would run as a part of the app.
+ */
+function serve(
+  path: string,
+  { mediaType, name, isImage }: { mediaType: string; name: string | null; isImage: boolean },
+): Response {
+  const asName = name === null ? '' : `; filename*=UTF-8''${encodeURIComponent(name).replaceAll(/['()*]/g, encoded)}`;
+
+  return new Response(Bun.file(path), {
+    headers: {
+      'Content-Type': isImage ? mediaType : 'application/octet-stream',
+      'Content-Disposition': `${isImage ? 'inline' : 'attachment'}${asName}`,
+      // The bytes never change under an ID.
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+export function attachmentRoutes({ env, db, uploads }: Services): Routes {
+  const upload: Handler = async (request) => {
+    const { attachmentId } = parse(UploadParams, request.params);
+    const { name } = parse(UploadQuery, queryOf(request));
+    // Before any of it is read.
+    if (Number(request.headers.get('Content-Length')) > ATTACHMENT_LIMITS.fileBytes)
+      throw refusal('attachment_too_large');
+
+    const mediaType = request.headers.get('Content-Type') ?? undefined;
+    const stored = await uploads.add(attachmentId, { name, mediaType, body: bodyOf(request) });
+
+    if (!stored.ok) return respond(stored);
+
+    return Response.json(stored.value.attachment, { status: stored.value.created ? 201 : 200 });
   };
 
-  const upload =
-    (file: AttachmentFile, maxSize: number): Handler =>
-    async (request) => {
-      const { attachmentId, attachments } = named(request.params);
-      const bytes = await readBody(request, maxSize, 'attachment_too_large');
-      const contentType = request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
-      const mediaType = parse(ImageMediaType, contentType, 'attachment_type_unsupported');
+  const waiting = (params: unknown) => {
+    const { attachmentId } = parse(UploadParams, params);
+    const found = uploads.get(attachmentId);
+    if (!found) throw refusal('attachment_not_found');
 
-      if (bytes.length === 0) return apiError('invalid_request');
+    return { id: attachmentId, found };
+  };
 
-      if (file === 'model') {
-        const size = await imageSize(bytes, mediaType);
-
-        if (!size) return apiError('attachment_type_unsupported');
-
-        if (Math.max(size.width, size.height) > ATTACHMENT_LIMITS.modelEdge)
-          return apiError('attachment_dimensions_too_large');
-      }
-
-      const stored = await attachments.upload(attachmentId, file, { mediaType, bytes });
-
-      if (!stored.ok) return respond(stored);
-      const { created, ...attachment } = stored.value;
-
-      return Response.json(Attachment.parse({ id: attachmentId, ...attachment }), { status: created ? 201 : 200 });
-    };
-
-  const download =
+  const sent =
     (file: AttachmentFile): Handler =>
     ({ params }) => {
-      const { attachmentId, attachments } = named(params);
-      const found = attachments.file(attachmentId, file);
+      const { sessionId, attachmentId } = parse(AttachmentParams, params);
+      if (!db.sql.query('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)) throw refusal('session_not_found');
+      const found = new Attachments(db, env.DATA_DIR, sessionId).file(attachmentId, file);
 
-      if (!found.ok) return respond(found);
-
-      // The bytes never change under an ID.
-      return new Response(Bun.file(found.value.path), {
-        headers: {
-          'Content-Type': found.value.mediaType,
-          'Cache-Control': 'private, max-age=31536000, immutable',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      return found.ok ? serve(found.value.path, found.value) : respond(found);
     };
 
-  return Object.fromEntries(
-    FILES.map(({ path, file, maxSize }) => [path, { GET: download(file), PUT: upload(file, maxSize) }]),
-  );
+  return {
+    [UPLOAD]: {
+      PUT: upload,
+      GET: ({ params }) => {
+        const { id, found } = waiting(params);
+
+        return Response.json(attachmentOf(id, found) satisfies Attachment);
+      },
+      DELETE: ({ params }) => {
+        uploads.remove(parse(UploadParams, params).attachmentId);
+
+        return new Response(null, { status: 204 });
+      },
+    },
+    [`${UPLOAD}/image`]: {
+      GET: ({ params }) => {
+        const { id, found } = waiting(params);
+        if (!found.model) throw refusal('attachment_not_found');
+
+        return serve(uploads.path(id, 'model'), { ...found.model, name: found.name, isImage: true });
+      },
+    },
+    [SENT]: { GET: sent('model') },
+    [`${SENT}/original`]: { GET: sent('original') },
+  };
 }

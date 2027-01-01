@@ -4,24 +4,24 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 
 ## Where things go
 
-| Path                             | Holds                                                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `src/main.tsx`                   | The start: the live socket, the router's settings                                                              |
-| `src/routes/`                    | One file per page. `routeTree.gen.ts` is written from them by the build                                        |
-| `src/live/`                      | The one connection to the server (`socket.ts`), and a file per topic that puts what arrives in the query cache |
-| `src/data/`                      | What is asked for: requests, queries, what a page's loader starts, and the choices this browser remembers      |
-| `src/sidebar/`                   | The chats: how they are grouped (`groups.ts`), their rows, the search and deleting one                         |
-| `src/home/`, `src/composer/`     | The page of a new chat; the field a message is written in, with its pickers and its draft                      |
-| `src/environments/`              | The form of an environment, and reading a pasted `.env` file                                                   |
-| `src/setup/`                     | What has to be there before the first chat: GitHub and a model                                                 |
-| `src/art/`                       | The clouds and the agent as small drawings, by day and by night                                                |
-| `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)              |
-| `src/ui/`                        | Parts that several pages use                                                                                   |
-| `src/tokens.stylex.ts`           | Colours, light and dark, fonts, curves and the stepped corner                                                  |
-| `src/base.css`                   | The font and the reset, and nothing else: the rest is StyleX                                                   |
-| `src/updates.ts`, `worker/sw.ts` | The installed app: opening without a network, moving to a new build                                            |
-| `scripts/`                       | The end of the build (`finish-build.ts`) and its limits (`budget.ts`)                                          |
-| `test/`, `e2e/`                  | Unit tests on Bun; Playwright on the built app and a real server (`server/test/support/browser-server.ts`)     |
+| Path                             | Holds                                                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `src/main.tsx`                   | The start: the live socket, the router's settings                                                                   |
+| `src/routes/`                    | One file per page. `routeTree.gen.ts` is written from them by the build                                             |
+| `src/live/`                      | The one connection to the server (`socket.ts`), and a file per topic that puts what arrives in the query cache      |
+| `src/data/`                      | What is asked for: requests, queries, what a page's loader starts, and the choices this browser remembers           |
+| `src/sidebar/`                   | The chats: how they are grouped (`groups.ts`), their rows, the search and deleting one                              |
+| `src/home/`, `src/composer/`     | The page of a new chat; the field a message is written in, with its pickers, its draft and the uploads of its files |
+| `src/environments/`              | The form of an environment, and reading a pasted `.env` file                                                        |
+| `src/setup/`                     | What has to be there before the first chat: GitHub and a model                                                      |
+| `src/art/`                       | The clouds and the agent as small drawings, by day and by night                                                     |
+| `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)                   |
+| `src/ui/`                        | Parts that several pages use                                                                                        |
+| `src/tokens.stylex.ts`           | Colours, light and dark, fonts, curves and the stepped corner                                                       |
+| `src/base.css`                   | The font and the reset, and nothing else: the rest is StyleX                                                        |
+| `src/updates.ts`, `worker/sw.ts` | The installed app: opening without a network, moving to a new build                                                 |
+| `scripts/`                       | The end of the build (`finish-build.ts`) and its limits (`budget.ts`)                                               |
+| `test/`, `e2e/`                  | Unit tests on Bun; Playwright on the built app and a real server (`server/test/support/browser-server.ts`)          |
 
 ## Commands
 
@@ -50,6 +50,8 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
 
+- **Files upload as soon as they are attached,** in `src/composer/uploads.ts`, outside React: they go on when the page changes. A message may name only files whose `upload` is `ready`.
+
 ## Lessons
 
 - React Compiler leaves out a component it can't take without a word. Here that fails the build (`panicThreshold`).
@@ -57,6 +59,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - A route's limits count the code of the routes around it too (`scripts/budget.ts`).
 - Playwright clears `web/.playwright` at each run, so keep nothing there.
 - WebKit lets no test answer a request that goes through a service worker: block those in such a test.
+- An effect's arrow function has braces when it calls into the page: Chromium's `scrollIntoView` returns a promise, which React then calls as the clean-up, and the page crashes.
 - React Compiler can't take an `import()` inside a component: put it in a function outside.
 - The file of Geist Pixel holds ASCII, curly quotes, dashes, `…` and `·`, at 3 kB of the original's 28. For more, cut it again from the `geist` package: `pyftsubset GeistPixel-Square.woff2 --unicodes=… --layout-features=kern --no-hinting --flavor=woff2` (`uv run --with fonttools --with brotli`).
 - In an app on the home screen `100dvh` is too short on a cold start. Use `var(--screen)`.

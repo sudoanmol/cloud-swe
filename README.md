@@ -6,7 +6,7 @@ A personal coding agent you can run from anywhere. Each chat is an agent on a sm
 flowchart TD
     Client["Web app"]
     Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
-    Disk["SQLite and image files<br/>chats, history, encrypted keys"]
+    Disk["SQLite and attached files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google, OpenAI or OpenCode"]
     Sandbox["A sandbox per chat<br/>at Boat (cloud VM)"]
     GitHub["GitHub"]

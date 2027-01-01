@@ -1,6 +1,7 @@
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate';
 
 import { cutText } from '../lib/text.ts';
+import { attachedLines } from './attached.ts';
 import type { Entry } from './entries.ts';
 import { asRead, isFromPerson, type Sender } from './said.ts';
 import { through } from './tool-call.ts';
@@ -22,7 +23,6 @@ const isTold = ({ from }: Sender, parent: string | null) =>
 
 /** A message with its number, between marks that it can't write itself, of at most about `most` characters. */
 function asKept({ id, createdAt, user }: UserEntry, most: number): string {
-  const { length } = user.attachments;
   const text = asRead(user);
   const half = Math.floor(most / 2);
   const left = text.length - 2 * half;
@@ -36,10 +36,13 @@ function asKept({ id, createdAt, user }: UserEntry, most: number): string {
           cutText(text, half, text.length - half),
         ].join('\n');
 
-  const pictures =
-    length > 0 ? `\n[${length} ${length === 1 ? 'picture' : 'pictures'} came with it, not shown here]` : '';
+  const hasPictures = user.attachments.some(({ kind }) => kind === 'image');
+  const files = [attachedLines(user.attachments), ...(hasPictures ? ['[Its pictures are not shown here]'] : [])];
 
-  return `<message entry="${id}" at="${createdAt.slice(0, 16)}Z">\n${words.replaceAll(/<(?=\s*\/\s*message)/gi, '&lt;')}${pictures}\n</message>`;
+  return `<message entry="${id}" at="${createdAt.slice(0, 16)}Z">\n${[words, ...files]
+    .filter(Boolean)
+    .join('\n')
+    .replaceAll(/<(?=\s*\/\s*message)/gi, '&lt;')}\n</message>`;
 }
 
 /**

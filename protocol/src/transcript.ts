@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { ImageMediaType } from './attachments.ts';
+import { Attachment, ImageMediaType } from './attachments.ts';
 import { AttachmentId, Cursor, EntryId, OperationId, Timestamp, ToolCallId, ToolName } from './primitives.ts';
 import { MessageFrom } from './senders.ts';
 
@@ -13,8 +13,8 @@ export const ContentBlock = z.discriminatedUnion('kind', [
     name: ToolName,
     arguments: z.record(z.string(), z.json()),
   }),
-  // The bytes are fetched from GET /v1/sessions/:sessionId/attachments/:attachmentId.
-  z.strictObject({ kind: z.literal('image'), attachmentId: AttachmentId, mediaType: ImageMediaType }),
+  // Only in a message of the person's. How its bytes are fetched: see `AttachmentParams`.
+  z.strictObject({ kind: z.literal('attachment'), attachment: Attachment }),
 ]);
 
 export type ContentBlock = z.infer<typeof ContentBlock>;

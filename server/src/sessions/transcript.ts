@@ -150,8 +150,8 @@ function projectEntry(entry: StoredEntry, answerOf: (ref: CallRef) => StoredEntr
         kind: 'message',
         role: 'user',
         content: [
-          { kind: 'text', text },
-          ...attachments.map(({ id, mediaType }) => ({ kind: 'image', attachmentId: id, mediaType })),
+          ...(text || attachments.length === 0 ? [{ kind: 'text', text }] : []),
+          ...attachments.map((attachment) => ({ kind: 'attachment', attachment })),
         ],
         status: 'committed',
         from,

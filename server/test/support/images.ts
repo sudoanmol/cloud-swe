@@ -5,52 +5,32 @@ import { headers } from './rig.ts';
 
 const auth = { Authorization: headers.Authorization };
 
+/** Where a file the person attached is until a message names it. */
+export const uploadPath = (id: string, name?: string) =>
+  `/v1/attachments/${id}${name === undefined ? '' : `?${new URLSearchParams({ name }).toString()}`}`;
+
 export const attachmentPath = (sessionId: string, id: string, original = false) =>
   `/v1/sessions/${sessionId}/attachments/${id}${original ? '/original' : ''}`;
 
-/** Uploads an image to the server at `base`. */
+/** Attaches a file, on the server at `base`. */
 export const upload = (
   base: string,
-  sessionId: string,
   id: string,
   body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>,
-  type = 'image/png',
-  original = false,
-) =>
-  fetch(new URL(attachmentPath(sessionId, id, original), base), {
-    method: 'PUT',
-    headers: { ...auth, 'Content-Type': type },
-    body,
-  });
+  { name = 'picture.png', type = 'image/png' }: { name?: string; type?: string } = {},
+) => fetch(new URL(uploadPath(id, name), base), { method: 'PUT', headers: { ...auth, 'Content-Type': type }, body });
+
+/** A file that was attached and not sent: what the server says of it, or its picture, or that it is dropped. */
+export const waiting = (base: string, id: string, { part = '', method = 'GET' } = {}) =>
+  fetch(new URL(uploadPath(id) + part, base), { method, headers: auth });
 
 export const download = (base: string, sessionId: string, id: string, original = false) =>
   fetch(new URL(attachmentPath(sessionId, id, original), base), { headers: auth });
-
-export function png(width: number, height: number, padding = 1000) {
-  const header = Buffer.alloc(33);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(header);
-  header.writeUInt32BE(13, 8);
-  header.write('IHDR', 12, 'latin1');
-  header.writeUInt32BE(width, 16);
-  header.writeUInt32BE(height, 20);
-
-  return Buffer.concat([header, randomBytes(padding)]);
-}
 
 /** Random colours, `width` by `height`, for an encoder to take. */
 const picture = (width: number, height: number) => new Bun.Image(realPng(64, 64)).resize(width, height);
 export const jpeg = async (width: number, height: number) => Buffer.from(await picture(width, height).jpeg().bytes());
 export const webp = async (width: number, height: number) => Buffer.from(await picture(width, height).webp().bytes());
-
-export function gif(width: number, height: number, padding = 1000) {
-  const header = Buffer.alloc(13);
-  header.write('GIF89a', 0, 'latin1');
-  header.writeUInt16LE(width, 6);
-  header.writeUInt16LE(height, 8);
-
-  // `;` ends the file, or the random bytes would sometimes begin a picture of some other size.
-  return Buffer.concat([header, Buffer.from(';'), randomBytes(padding)]);
-}
 
 /** A PNG that decodes: every pixel `rgb`, or random ones, so each image's base64 is its own. */
 export function realPng(width: number, height: number, rgb?: readonly [number, number, number]) {

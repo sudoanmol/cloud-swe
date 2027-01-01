@@ -65,7 +65,7 @@ The address must be on the internet or on the machine itself: `cloud-swe.service
 
 ## Backups
 
-`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy, the images and the keys of the tunnels to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
+`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy, the files of the chats and the keys of the tunnels to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
 
 - **Did it run?** `ssh my-server systemctl list-timers cloud-swe-backup.timer` and `ssh my-server sudo journalctl -u cloud-swe-backup -n 20`
 - **Run one now:** `ssh my-server sudo systemctl start cloud-swe-backup`

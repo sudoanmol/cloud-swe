@@ -24,6 +24,8 @@ export type ToolHost = {
   threads: Threads;
   // Stops commands no tool call owns any more (commands/interrupt.ts).
   reconciler: Job;
+  /** Puts what the person attached into the sandbox made for the chat `owner`. Throws only once the signal aborts. */
+  placeAttachments: (owner: string, sandbox: Sandbox, signal: AbortSignal) => Promise<void>;
   /** Called once a tool has woken the sandbox, which has the keep-alive look after it at once. */
   woken: () => void;
 };
@@ -43,6 +45,18 @@ export async function toolWorkspace(
   const slept = readWorkspace(store.db, workspaceId)?.state === 'stopped';
   const sandbox = await workspaces.binding(sessionId, workspaceId, signal);
   if (slept) woken();
+
+  return sandbox;
+}
+
+/** The same for a call that may open any file, which then finds those that came with the person's messages. */
+export async function workspaceWithFiles(
+  host: Pick<ToolHost, 'store' | 'workspaces' | 'placeAttachments' | 'woken'>,
+  signal: AbortSignal,
+): Promise<Sandbox> {
+  const sandbox = await toolWorkspace(host, signal);
+  const owner = host.store.place()?.sessionId;
+  if (owner) await host.placeAttachments(owner, sandbox, signal);
 
   return sandbox;
 }
