@@ -98,6 +98,32 @@ test('words taken back from a server that doesn’t answer come back with its an
   await expect(reply(page)).toHaveValue('And then this');
 });
 
+for (const kind of ['listed', 'settled'] as const)
+  test(`a ${kind} chat opened while the server is gone is there once it is back`, async ({ page }) => {
+    await signIn(page);
+    const chat = await say(page, `${mark()} be quick`);
+    if (kind === 'settled')
+      await expect
+        .poll(async () => (await change(page, 'POST', `/v1/sessions/${chat}/settle`)).status)
+        .toBeLessThan(300);
+
+    let isUp = false;
+    await page.routeWebSocket('**/v1/live', (socket) => void (isUp ? socket.connectToServer() : socket.close()));
+    await page.route(`**/v1/sessions/${chat}`, (route) => (isUp ? route.continue() : route.abort()));
+    await page.goto(`/chats/${chat}`);
+    await expect(page.getByText('Can’t reach your server')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('There is no page here.')).toHaveCount(0);
+    isUp = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(transcript(page).getByText('All done.')).toBeVisible();
+  });
+
+test('a chat that the server doesn’t have says so', async ({ page }) => {
+  await signIn(page);
+  await page.goto(`/chats/${crypto.randomUUID()}`);
+  await expect(page.getByText('There is no page here.')).toBeVisible();
+});
+
 test('older messages that can’t be loaded are asked for once, and again with a press', async ({ page }) => {
   await signIn(page);
   const chat = await say(page, 'turn 0 be quick');

@@ -7,7 +7,7 @@ const LATE_AFTER = 2;
 
 const asleep = new Set<() => void>();
 
-/** Until some time has passed, or the page is shown again or has its network back: a phone stops a page it puts away. */
+/** Until some time has passed, or `askAgain`. */
 const nap = (ms: number) =>
   new Promise<void>((resolve) => {
     const wake = () => {
@@ -20,13 +20,16 @@ const nap = (ms: number) =>
     asleep.add(wake);
   });
 
-function wakeAll() {
-  if (document.visibilityState !== 'visible') return;
+/** For when the server may be back: nobody waits for the next attempt then. */
+export function askAgain() {
   for (const wake of asleep) wake();
 }
 
-window.addEventListener('online', wakeAll);
-document.addEventListener('visibilitychange', wakeAll);
+window.addEventListener('online', askAgain);
+// A phone stops a page that it puts away.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') askAgain();
+});
 
 type Options = {
   /** After this many attempts the last one's error is thrown. Without it there is no end. */
@@ -36,8 +39,8 @@ type Options = {
 };
 
 /**
- * Asks until the server has answered, and throws only its no. For a request that the server knows by its ID, so that
- * asking again never does it twice.
+ * Asks until the server has answered, and throws only its no. For what asking again never does twice: a question, or a
+ * request that the server knows by its ID.
  */
 export async function untilAnswered<T>(ask: () => Promise<T>, { most, onLate }: Options = {}, attempt = 1): Promise<T> {
   try {

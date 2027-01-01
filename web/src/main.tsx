@@ -8,6 +8,7 @@ import { type ReactNode, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { ApiError } from './data/api.ts';
+import { askAgain } from './data/until-answered.ts';
 import { followSessions } from './live/sessions.ts';
 import { keepSignedIn } from './live/signed-in.ts';
 import { LiveSocket } from './live/socket.ts';
@@ -39,9 +40,14 @@ const queryClient = new QueryClient({
   },
 });
 
-// A deploy ends every connection, so a new one is when there may be a new build.
+const checkForBuild = keepUpdated();
+
 const live = new LiveSocket(new URL('/v1/live', location.href).href.replace(/^http/, 'ws'), {
-  opened: keepUpdated(),
+  opened() {
+    // A deploy ends every connection, so a new one is when there may be a new build.
+    checkForBuild();
+    askAgain();
+  },
   signedIn: keepSignedIn(queryClient),
   reachable: showReachable,
 });
