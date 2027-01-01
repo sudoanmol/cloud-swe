@@ -3,6 +3,7 @@ import type { z } from 'zod';
 
 import { api, ApiError } from '../data/api.ts';
 import { sendFile } from '../data/send-file.ts';
+import { stayWhile } from '../updates.ts';
 import { type Attached, pictureOf, readDraft, writeDraft, writeFile } from './draft.ts';
 import { asShown, isPhoto, plainName } from './file.ts';
 
@@ -32,6 +33,8 @@ type Job = {
   chat: string;
   /** Has the file on the server, or finds it there. */
   attempt: (signal: AbortSignal) => Promise<Attachment>;
+  /** Only this page has the file. */
+  isOnlyHere: boolean;
   attempts: number;
   /** The attempt under way. */
   running?: AbortController;
@@ -43,6 +46,7 @@ type Job = {
 
 /** One for each file that isn't ready and still can be, oldest first. */
 const jobs = new Map<string, Job>();
+stayWhile(() => [...jobs.values()].some(({ isOnlyHere }) => isOnlyHere));
 
 const mayPass = (error: unknown) =>
   !(error instanceof Final) &&
@@ -123,8 +127,8 @@ function wake() {
 window.addEventListener('online', wake);
 document.addEventListener('visibilitychange', wake);
 
-function start(id: string, chat: string, attempt: Job['attempt']) {
-  jobs.set(id, { chat, attempt, attempts: 0 });
+function start(id: string, { chat, attempt, isOnlyHere }: Pick<Job, 'chat' | 'attempt' | 'isOnlyHere'>) {
+  jobs.set(id, { chat, attempt, isOnlyHere, attempts: 0 });
   startWaiting();
 }
 
@@ -133,7 +137,7 @@ export function checkKept(chat: string) {
   for (const { id, upload } of readDraft(chat).files) {
     if (upload.kind !== 'busy' || jobs.has(id)) continue;
 
-    start(id, chat, (signal) => look(id, signal));
+    start(id, { chat, attempt: (signal) => look(id, signal), isOnlyHere: false });
   }
 }
 
@@ -180,7 +184,7 @@ export function attach(chat: string, files: readonly File[]): string[] {
 
   // Before anything is waited for, so they keep their order and their places.
   writeDraft(chat, { files: [...readDraft(chat).files, ...added.map(({ item }) => item)] });
-  for (const { file, item } of added) start(item.id, chat, upload(chat, item, file));
+  for (const { file, item } of added) start(item.id, { chat, attempt: upload(chat, item, file), isOnlyHere: true });
 
   const names = (some: readonly File[]) => some.map(({ name }) => name).join(', ');
 

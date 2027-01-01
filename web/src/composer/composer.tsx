@@ -219,6 +219,7 @@ export function Composer(props: Props) {
           placeholder={placeholder}
           rows={isLow ? 1 : 2}
           value={draft.text}
+          data-kept=""
           // oxlint-disable-next-line jsx-a11y/no-autofocus -- writing is what the page is for. Only set where no keyboard slides in.
           autoFocus={isFocused === true && hasKeyboard()}
           onChange={({ target }) => writeDraft(chat, { text: target.value })}

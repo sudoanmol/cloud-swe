@@ -70,7 +70,13 @@ const styles = stylex.create({
 
 function List() {
   return Toast.useToastManager().toasts.map((toast) => (
-    <Toast.Root key={toast.id} toast={toast} swipeDirection={['down', 'right']} {...stylex.props(styles.toast)}>
+    <Toast.Root
+      key={toast.id}
+      toast={toast}
+      swipeDirection={['down', 'right']}
+      data-toast=""
+      {...stylex.props(styles.toast)}
+    >
       <div {...stylex.props(styles.words)}>
         <Toast.Title {...stylex.props(styles.title)} />
         <Toast.Description {...stylex.props(styles.description)} />

@@ -43,6 +43,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Import only types from `@cloud-swe/protocol`,** and code only from its `apply.ts`. A schema brings zod into the first load.
 - **No inline script, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`). Styles in the page are let in for libraries only.
 - **The service worker keeps the app's own files only,** never an answer of the API.
+- **A page moves to a new build while it is hidden, and only when nothing would be lost** (2027-01-01, `src/updates.ts`). A dialog, a picked answer and a filled field hold it by themselves, so a field needs a `placeholder`, and `data-kept` if its text outlives the page. What else a person has begun has `data-begun`, such as a sign-in that goes on in another tab. What the page doesn't show says so with `stayWhile`, as the uploads do.
 - **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the name and the headings of pages, at the sizes of `pixelSize` only.
 - **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).

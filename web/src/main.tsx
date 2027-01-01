@@ -17,7 +17,7 @@ import { routeTree } from './routeTree.gen.ts';
 import { stayAboveKeyboard } from './ui/keyboard.ts';
 import { loadAhead, part } from './ui/part.ts';
 import { showError, showReachable } from './ui/toast.ts';
-import { keepUpdated } from './updates.ts';
+import { keepUpdated, stayWhile } from './updates.ts';
 
 // Safari on iOS zooms the page into a field whose text is smaller than 16 pixels, unless the page has a largest scale.
 // Two fingers still zoom there. Elsewhere they wouldn't, so only iOS gets one.
@@ -40,6 +40,7 @@ const queryClient = new QueryClient({
   },
 });
 
+stayWhile(() => queryClient.isMutating() > 0);
 const checkForBuild = keepUpdated();
 
 const live = new LiveSocket(new URL('/v1/live', location.href).href.replace(/^http/, 'ws'), {

@@ -153,7 +153,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **The page's policy gives way to a library that needs it, where that lets no code in** (2026-12-31): styles written in the page, and WebAssembly from the build's own files. Scripts still come from the build only, and nothing comes from another host.
 - **Size limits fail the build, and speed targets fail the browser tests** (2026-12-30, the numbers are in [`web/AGENTS.md`](../web/AGENTS.md#fast-is-the-feature-2026-12-30)). An app gets slow one harmless addition at a time.
 - **Our own live client, about 150 lines, not socket.io** (2026-12-30). socket.io brings its own server and message format and more code to load, and going on from the last entry would still be ours to write.
-- **A new build takes over when nobody looks** (2026-12-30). The installed app opens from its own copy at once, asks for a new build whenever it connects, and moves to it while it is hidden, so nothing changes under a person's hands.
+- **A new build takes over when nobody looks** (2027-01-01). The installed app opens from its own copy at once, asks for a new build whenever it connects, and moves to it while it is hidden and nothing begun on it would be lost, so nothing changes under a person's hands.
 
 ## The code
 
