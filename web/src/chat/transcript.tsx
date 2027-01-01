@@ -77,15 +77,15 @@ const styles = stylex.create({
 /** From how far away what is older is asked for. */
 const AHEAD = '800px 0px 0px';
 
-type Older = { load: () => void; isPending: boolean };
+type Older = { load: () => void; isPending: boolean; isError: boolean };
 
-/** What is older comes as soon as somebody scrolls near it. */
-function OlderButton({ older: { load, isPending } }: { older: Older }) {
+/** What is older comes as soon as somebody scrolls near it. After an error it waits for a press, or it would ask without end. */
+function OlderButton({ older: { load, isPending, isError } }: { older: Older }) {
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const element = box.current;
-    if (!element || isPending) return undefined;
+    if (!element || isPending || isError) return undefined;
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -97,7 +97,7 @@ function OlderButton({ older: { load, isPending } }: { older: Older }) {
     observer.observe(element);
 
     return () => observer.disconnect();
-  }, [load, isPending]);
+  }, [load, isPending, isError]);
 
   return (
     <div ref={box} {...stylex.props(styles.older)}>

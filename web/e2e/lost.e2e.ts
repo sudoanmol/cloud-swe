@@ -97,3 +97,33 @@ test('words taken back from a server that doesn’t answer come back with its an
   await page.reload();
   await expect(reply(page)).toHaveValue('And then this');
 });
+
+test('older messages that can’t be loaded are asked for once, and again with a press', async ({ page }) => {
+  await signIn(page);
+  const chat = await say(page, 'turn 0 be quick');
+  const { activeConversationId } = JSON.parse((await change(page, 'GET', `/v1/sessions/${chat}`)).text);
+  const conversation = `/v1/sessions/${chat}/conversations/${activeConversationId}`;
+  for (let turn = 1; turn < 60; turn++)
+    await change(page, 'POST', `${conversation}/messages`, {
+      operationId: crypto.randomUUID(),
+      mode: 'followUp',
+      text: `turn ${turn} be quick`,
+    });
+  let asked = 0;
+  await page.route(/\/history\?/, async (route) => {
+    asked++;
+    if (asked > 1) await route.continue();
+    else await route.abort();
+  });
+  await page.goto(`/chats/${chat}`);
+  await expect(transcript(page).getByText('turn 59 be quick')).toBeVisible();
+  const view = transcript(page);
+  await view.evaluate((element) => element.dispatchEvent(new WheelEvent('wheel', { bubbles: true })));
+  await view.evaluate((element) => (element.scrollTop = 0));
+  const more = page.getByRole('button', { name: 'Show earlier messages' });
+  await expect(page.getByText(/can’t be reached. Nothing was lost/).first()).toBeVisible();
+  await page.waitForTimeout(1_000);
+  expect(asked).toBe(1);
+  await more.click();
+  await expect(transcript(page).getByText('turn 0 be quick')).toBeAttached();
+});
