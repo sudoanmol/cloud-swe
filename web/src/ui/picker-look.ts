@@ -8,7 +8,7 @@ export const pickerLook = stylex.create({
     alignItems: 'center',
     gap: 7,
     minWidth: 0,
-    height: { default: 30, [screen.phone]: 36 },
+    height: 30,
     paddingInline: '8px 7px',
     backgroundColor: {
       default: 'transparent',
@@ -36,5 +36,5 @@ export const pickerLook = stylex.create({
     userSelect: 'none',
   },
   // Over the look of a button: as wide as what it is in, with its label.
-  row: { gap: 10, width: '100%', height: 48, paddingInline: 10, color: color.ink, fontSize: 14 },
+  row: { gap: 10, width: '100%', height: 42, paddingInline: 10, color: color.ink },
 });

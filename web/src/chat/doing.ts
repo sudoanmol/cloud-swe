@@ -28,7 +28,7 @@ export function doingOf({ run, compacting, workspace, model }: Session, isWritin
   // It thinks and writes without one.
   if (isWriting) return { words: 'Working', isWaiting: false };
   if (workspace.state === 'waiting') return { words: 'Waiting for a sandbox', isWaiting: true };
-  if (workspace.state === 'starting') return { words: 'Starting the sandbox', isWaiting: false };
+  if (workspace.state === 'starting') return { words: 'Getting the sandbox ready', isWaiting: false };
 
   return { words: 'Working', isWaiting: false };
 }

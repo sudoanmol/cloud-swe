@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { row, say, signIn } from './support.ts';
+import { change, row, say, signIn } from './support.ts';
 
 const transcript = (page: Page) => page.getByRole('region', { name: 'Transcript' });
 const reply = (page: Page) => page.getByRole('textbox', { name: 'Reply' });
@@ -134,4 +134,100 @@ test.describe('without a service worker', () => {
     await expect(reply(page)).toHaveValue('One more');
     await expect(transcript(page).getByText('One more')).toHaveCount(0);
   });
+});
+
+test('a reload shows a chat at its end at once, and it stays there while the rest of it loads', async ({ page }) => {
+  await signIn(page);
+  const chat = await say(page, 'Number one: report at once');
+  await page.goto(`/chats/${chat}`);
+  const transcript = page.getByRole('region', { name: 'Transcript' });
+  await expect(transcript.getByRole('heading', { name: 'What changed' })).toBeVisible();
+  await reply(page).fill('Now show me');
+  await send(page).click();
+  const shown = transcript.locator('iframe');
+  await expect(shown).toBeVisible();
+  await expect.poll(async () => (await shown.boundingBox())?.height).not.toBe(220);
+
+  await page.addInitScript(() => {
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+
+    const look = () => {
+      const view = document.querySelector('[aria-label=Transcript]');
+      // After the frame's own work, so it is what the person sees.
+      if (view && getComputedStyle(view).visibility === 'visible')
+        setTimeout(() => seen.push(Math.round(view.scrollHeight - view.clientHeight - view.scrollTop)));
+      requestAnimationFrame(look);
+    };
+
+    requestAnimationFrame(look);
+  });
+  await page.reload();
+  await expect(shown).toBeVisible();
+  await page.waitForTimeout(1_000);
+  const { seen, room } = await page.evaluate(() => {
+    const view = document.querySelector('[aria-label=Transcript]');
+
+    return {
+      seen: (window as unknown as { seen: number[] }).seen,
+      room: view ? view.scrollHeight - view.clientHeight : 0,
+    };
+  });
+  expect(room).toBeGreaterThan(200);
+  expect(Math.max(...seen)).toBeLessThanOrEqual(1);
+});
+
+test('a chat says where it works, and gets another environment from its menu', async ({ page }) => {
+  await signIn(page);
+  const name = `env-${crypto.randomUUID().slice(0, 8)}`;
+  expect((await change(page, 'PUT', `/v1/environments/${name}`, {})).status).toBeLessThan(300);
+  const chat = await say(page, 'Say hello', 'app');
+  await page.goto(`/chats/${chat}`);
+  await expect(page.getByTitle('Repository', { exact: true })).toHaveText('app');
+  const environment = page.getByRole('menuitem', { name: /^Environment/ });
+  const open = () => page.getByRole('button', { name: 'More', exact: true }).click();
+
+  await open();
+  await expect(environment).toContainText('None');
+  await environment.click();
+  await page.getByRole('menuitemradio', { name }).click();
+  await expect(environment).toHaveCount(0);
+  await open();
+  await expect(environment).toContainText(name);
+  await environment.click();
+  await page.getByRole('menuitem', { name: `Edit ${name}` }).click();
+  await expect(page.getByRole('dialog', { name: `Edit ${name}` })).toBeVisible();
+});
+
+test('the ring beside the model says how full the context is, and what the chat used so far', async ({
+  page,
+  isMobile,
+}) => {
+  await openChat(page, `${crypto.randomUUID().slice(0, 8)} report at once`);
+  const ring = page.getByRole('button', { name: /^Context: \d+%$/ });
+  if (isMobile) await ring.tap();
+  else await ring.hover();
+  const card = page.getByRole('dialog', { name: 'Context and cost' });
+  await expect(card).toContainText(/Context[\d.]+K? of \d+K/);
+  await expect(card).toContainText('Compactions0');
+  const lineOf = (name: string) => card.getByText(name, { exact: true }).locator('..');
+  const before = await lineOf('Output').innerText();
+  await expect(lineOf('Cache read')).toBeVisible();
+  await expect(lineOf('Total cost')).toContainText('$');
+
+  // It changes while it is open.
+  const { activeConversationId } = JSON.parse(
+    (await change(page, 'GET', `/v1/sessions/${page.url().split('/').at(-1)}`)).text,
+  );
+  await change(
+    page,
+    'POST',
+    `/v1/sessions/${page.url().split('/').at(-1)}/conversations/${activeConversationId}/messages`,
+    {
+      operationId: crypto.randomUUID(),
+      mode: 'followUp',
+      text: 'Again: report at once',
+    },
+  );
+  await expect(lineOf('Output')).not.toHaveText(before);
 });

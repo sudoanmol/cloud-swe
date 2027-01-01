@@ -25,7 +25,7 @@ const styles = stylex.create({
   },
   medium: {
     gap: 7,
-    height: { default: 34, [screen.phone]: 40 },
+    height: 34,
     paddingInline: 13,
     borderRadius: radius.medium,
     fontSize: 13,
@@ -42,10 +42,13 @@ const styles = stylex.create({
     transform: { default: 'none', ':active:not(:disabled)': 'scale(0.97)' },
   },
   icon: {
-    width: { default: 32, [screen.phone]: 40 },
-    height: { default: 32, [screen.phone]: 40 },
+    position: 'relative',
+    width: 32,
+    height: 32,
     borderRadius: radius.medium,
     transform: { default: 'none', ':active:not(:disabled)': 'scale(0.95)' },
+    // A finger needs more room than the button shows.
+    '::after': { content: { default: 'none', [screen.phone]: '""' }, position: 'absolute', inset: '-6px -3px' },
   },
   solid: {
     backgroundColor: { default: color.solid, ':disabled': color.active },

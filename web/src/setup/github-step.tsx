@@ -55,8 +55,11 @@ function Account({ name, repositories }: { name: string; repositories: readonly 
   );
 }
 
-/** Where the agents may work. GitHub's own page asks, in a tab of its own, and this one looks again when it is back in front. */
-export function GitHubStep({ onNext }: { onNext: () => void }) {
+/**
+ * Where the agents may work. GitHub's own page asks, in a tab of its own, and this one looks again when it is back in
+ * front. In the setup, `onNext` goes on.
+ */
+export function GitHubAccess({ onNext }: { onNext?: () => void }) {
   const {
     data: app,
     error,
@@ -72,10 +75,6 @@ export function GitHubStep({ onNext }: { onNext: () => void }) {
 
   return (
     <>
-      <h1 {...stylex.props(setup.title)}>Connect GitHub</h1>
-      <p {...stylex.props(setup.subtitle)}>
-        {isConnected ? 'Agents can work in these repositories.' : 'Choose the repositories that agents can work in.'}
-      </p>
       {error && (
         <p role="alert" {...stylex.props(field.error, setup.problem)}>
           {error.message}{' '}
@@ -99,9 +98,11 @@ export function GitHubStep({ onNext }: { onNext: () => void }) {
                 Change repositories on GitHub
                 <ExternalLink size={13} aria-hidden />
               </a>
-              <Button tone="solid" size="large" onClick={onNext}>
-                Continue
-              </Button>
+              {onNext && (
+                <Button tone="solid" size="large" onClick={onNext}>
+                  Continue
+                </Button>
+              )}
             </>
           ) : (
             <a
@@ -117,6 +118,23 @@ export function GitHubStep({ onNext }: { onNext: () => void }) {
           )}
         </div>
       )}
+    </>
+  );
+}
+
+/** The first step of the setup. */
+export function GitHubStep({ onNext }: { onNext: () => void }) {
+  const { data: app } = useQuery({ ...githubAppQuery, meta: { isShown: true } });
+
+  return (
+    <>
+      <h1 {...stylex.props(setup.title)}>Connect GitHub</h1>
+      <p {...stylex.props(setup.subtitle)}>
+        {app?.accounts.length
+          ? 'Agents can work in these repositories.'
+          : 'Choose the repositories that agents can work in.'}
+      </p>
+      <GitHubAccess onNext={onNext} />
     </>
   );
 }

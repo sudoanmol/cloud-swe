@@ -21,6 +21,8 @@ const GROUPS = [
 ] as const satisfies readonly { name: string; providers: readonly ModelProvider[] }[];
 
 const styles = stylex.create({
+  // The first one's heading begins where the section does.
+  group: { marginTop: { default: 22, ':first-child': 0 } },
   steps: { display: 'flex', flexDirection: 'column', gap: 6, paddingInlineStart: 18, listStyle: 'decimal' },
   link: { color: color.sky, textDecoration: 'underline', textUnderlineOffset: 2 },
 });
@@ -195,6 +197,20 @@ function ProviderRow({ provider }: { provider: ModelProvider }) {
 }
 
 /** Whose models the agents run on: a plan that is paid already, or a key that pays by use. */
+export function Providers() {
+  return GROUPS.map((group) => (
+    <section key={group.name} aria-label={group.name} {...stylex.props(styles.group)}>
+      <h2 {...stylex.props(setup.group)}>{group.name}</h2>
+      <ul {...stylex.props(setup.panel)}>
+        {group.providers.map((provider) => (
+          <ProviderRow key={provider} provider={provider} />
+        ))}
+      </ul>
+    </section>
+  ));
+}
+
+/** The second step of the setup. */
 export function ModelStep({ onBack }: { onBack: () => void }) {
   const { data: providers } = useQuery(modelsQuery);
   const navigate = useNavigate();
@@ -209,16 +225,7 @@ export function ModelStep({ onBack }: { onBack: () => void }) {
     <>
       <h1 {...stylex.props(setup.title)}>Connect a model</h1>
       <p {...stylex.props(setup.subtitle)}>One is enough to start.</p>
-      {GROUPS.map((group) => (
-        <section key={group.name} aria-label={group.name}>
-          <h2 {...stylex.props(setup.group)}>{group.name}</h2>
-          <ul {...stylex.props(setup.panel)}>
-            {group.providers.map((provider) => (
-              <ProviderRow key={provider} provider={provider} />
-            ))}
-          </ul>
-        </section>
-      ))}
+      <Providers />
       <div {...stylex.props(setup.actions)}>
         <Button size="large" onClick={onBack}>
           Back

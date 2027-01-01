@@ -2,19 +2,20 @@ import type { Session } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronLeft, Ellipsis } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { BookMarked, ChevronLeft, Ellipsis } from 'lucide-react';
+import { Suspense, useState } from 'react';
 
 import { useRemembered } from '../data/remembered.ts';
-import { DeleteDialog } from '../sidebar/acts.ts';
 import { sidebarOpen } from '../sidebar/choices.ts';
-import { screen } from '../tokens.stylex.ts';
+import { color, screen } from '../tokens.stylex.ts';
 import { buttonLook } from '../ui/button-look.ts';
 import { Button, IconButton } from '../ui/button.tsx';
+import { part } from '../ui/part.ts';
 import { baseOf, changesQuery } from './changes-query.ts';
 import { Lines } from './lines.tsx';
+import { repoName } from './names.ts';
 
-const ChatMenu = lazy(() => import('./chat-menu.tsx'));
+const ChatMenu = part(() => import('./chat-menu.tsx'));
 
 const styles = stylex.create({
   head: {
@@ -29,26 +30,47 @@ const styles = stylex.create({
   // Beside the buttons that are there while the sidebar is closed (routes/_in/_shell.tsx).
   apart: { paddingInlineStart: { default: 132, [screen.phone]: 6 } },
   back: { display: { default: 'none', [screen.phone]: 'inline-flex' } },
-  title: {
+  // A phone has no room for both in one line.
+  about: {
+    display: 'flex',
+    alignItems: { default: 'center', [screen.phone]: 'flex-start' },
+    flexDirection: { default: 'row', [screen.phone]: 'column' },
     flexGrow: 1,
+    columnGap: 12,
+    minWidth: 0,
+  },
+  title: {
+    maxWidth: '100%',
     minWidth: 0,
     overflow: 'hidden',
-    fontSize: { default: 14, [screen.phone]: 15 },
+    fontSize: 14,
     fontWeight: 550,
-    lineHeight: '22px',
+    lineHeight: { default: '22px', [screen.phone]: '20px' },
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  repo: {
+    display: 'flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 6,
+    maxWidth: { default: '45%', [screen.phone]: '100%' },
+    color: color.inkMuted,
+    fontSize: { default: 13, [screen.phone]: 12 },
+    lineHeight: { default: '22px', [screen.phone]: '16px' },
+  },
+  icon: { flexShrink: 0 },
+  name: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   changes: { paddingInline: 8 },
 });
 
-type ChangesProps = { session: Session; onOpen: () => void; onIntent: () => void };
+type ChangesProps = { session: Session; onOpen: () => void };
 
 /**
  * Opens the changes, and says how many there are while that is free to ask. Reading them wakes a sleeping sandbox, which
  * then stays awake for minutes that somebody pays for.
  */
-function ChangesButton({ session, onOpen, onIntent }: ChangesProps) {
+function ChangesButton({ session, onOpen }: ChangesProps) {
   const isAwake = session.workspace.state === 'running';
   const { data } = useQuery({
     ...changesQuery(session, 'branch', false),
@@ -63,8 +85,6 @@ function ChangesButton({ session, onOpen, onIntent }: ChangesProps) {
       tone="ghost"
       aria-label={data && `Changes: ${data.totals.added} lines added, ${data.totals.removed} removed`}
       onClick={onOpen}
-      onPointerEnter={onIntent}
-      onFocus={onIntent}
       style={styles.changes}
     >
       {data ? <Lines added={data.totals.added} removed={data.totals.removed} /> : 'Changes'}
@@ -74,7 +94,6 @@ function ChangesButton({ session, onOpen, onIntent }: ChangesProps) {
 
 function More({ session }: { session: Session }) {
   const [isPressed, setPressed] = useState(false);
-  const [dialog, setDialog] = useState<'never' | 'open' | 'closed'>('never');
 
   const early = (
     <IconButton label="More" aria-haspopup="menu" onClick={() => setPressed(true)}>
@@ -83,21 +102,9 @@ function More({ session }: { session: Session }) {
   );
 
   return (
-    <>
-      <Suspense fallback={early}>
-        <ChatMenu session={session} isOpenFirst={isPressed} onDelete={() => setDialog('open')} />
-      </Suspense>
-      {dialog !== 'never' && (
-        <Suspense>
-          <DeleteDialog
-            id={session.id}
-            title={session.title}
-            isOpen={dialog === 'open'}
-            onClose={() => setDialog('closed')}
-          />
-        </Suspense>
-      )}
-    </>
+    <Suspense fallback={early}>
+      <ChatMenu session={session} isOpenFirst={isPressed} />
+    </Suspense>
   );
 }
 
@@ -106,22 +113,28 @@ type Props = {
   session: Session | undefined;
   isChangesOpen: boolean;
   onChanges: () => void;
-  onChangesIntent: () => void;
 };
 
 /** What the chat is about, and what can be done with all of it. */
-export function Head({ title, session, isChangesOpen, onChanges, onChangesIntent }: Props) {
+export function Head({ title, session, isChangesOpen, onChanges }: Props) {
   const [isOpen] = useRemembered(sidebarOpen);
+  const repo = session && baseOf(session);
 
   return (
     <header {...stylex.props(styles.head, !isOpen && styles.apart)}>
       <Link to="/" aria-label="All chats" {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }), styles.back)}>
-        <ChevronLeft size={22} aria-hidden />
+        <ChevronLeft size={20} aria-hidden />
       </Link>
-      <h1 {...stylex.props(styles.title)}>{title}</h1>
-      {session && baseOf(session) && !isChangesOpen && (
-        <ChangesButton session={session} onOpen={onChanges} onIntent={onChangesIntent} />
-      )}
+      <div {...stylex.props(styles.about)}>
+        <h1 {...stylex.props(styles.title)}>{title}</h1>
+        {repo && (
+          <span title="Repository" {...stylex.props(styles.repo)}>
+            <BookMarked size={13} aria-hidden {...stylex.props(styles.icon)} />
+            <span {...stylex.props(styles.name)}>{repoName(repo.url)}</span>
+          </span>
+        )}
+      </div>
+      {repo && !isChangesOpen && <ChangesButton session={session} onOpen={onChanges} />}
       {session && <More session={session} />}
     </header>
   );

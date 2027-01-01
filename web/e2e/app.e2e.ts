@@ -43,7 +43,7 @@ test('the button signs in, and the app is there once the login is gone', async (
   await expect(page.locator('canvas')).toHaveCount(0);
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('navigation', { name: 'Chats' })).toBeInViewport();
-  await expect(page.getByRole('button', { name: 'Sign out octo' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeInViewport({ ratio: 1 });
 
   // The next visit never shows the login, not even while it connects.
   await page.addInitScript(() => {
@@ -140,7 +140,7 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   const settled = shelf(page, 'Settled').getByText(`About ${mark} be quick`);
   await expect(settled).toBeVisible();
   await quick.hover();
-  await quick.getByRole('button', { name: 'Move back' }).click();
+  await quick.getByRole('button', { name: 'Reopen' }).click();
   await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
 
   await quick.hover();

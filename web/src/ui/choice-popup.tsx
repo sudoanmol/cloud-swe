@@ -58,13 +58,7 @@ export default function ChoicePopup({
               </Menu.RadioGroup>
               {actions && <Menu.Separator {...stylex.props(popup.line)} />}
               {actions?.map((action) => (
-                <Menu.Item
-                  key={action.label}
-                  onClick={action.onPick}
-                  onPointerEnter={action.onIntent}
-                  onFocus={action.onIntent}
-                  {...stylex.props(popup.item)}
-                >
+                <Menu.Item key={action.label} onClick={action.onPick} {...stylex.props(popup.item)}>
                   <span {...stylex.props(popup.icon)}>{action.icon}</span>
                   <span {...stylex.props(popup.text)}>{action.label}</span>
                 </Menu.Item>

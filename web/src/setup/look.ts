@@ -12,7 +12,7 @@ export const setup = stylex.create({
     lineHeight: { default: '40px', [screen.phone]: '32px' },
   },
   subtitle: { marginBottom: 26, color: color.inkMuted, fontSize: 15, lineHeight: '23px' },
-  group: { marginBlock: '22px 8px', color: color.inkMuted, fontSize: 13, fontWeight: 500 },
+  group: { marginBottom: 8, color: color.inkMuted, fontSize: 13, fontWeight: 500 },
   panel: {
     width: '100%',
     overflow: 'hidden',
@@ -52,7 +52,7 @@ export const setup = stylex.create({
   },
   form: { display: 'flex', gap: 8 },
   // As high as the field.
-  beside: { height: { default: 38, [screen.phone]: 44 } },
+  beside: { height: 38 },
   problem: { marginBottom: 14 },
   actions: {
     display: 'flex',

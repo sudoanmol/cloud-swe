@@ -13,7 +13,7 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: 3,
-    paddingBlock: { default: '7px 8px', [screen.phone]: '10px 11px' },
+    paddingBlock: '7px 8px',
     paddingInline: 10,
     backgroundColor: {
       default: 'transparent',
@@ -35,9 +35,9 @@ const styles = stylex.create({
     flexGrow: 1,
     minWidth: 0,
     overflow: 'hidden',
-    fontSize: { default: 13, [screen.phone]: 15 },
+    fontSize: 13,
     fontWeight: 450,
-    lineHeight: { default: '18px', [screen.phone]: '21px' },
+    lineHeight: '18px',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
@@ -50,8 +50,8 @@ const styles = stylex.create({
     gap: 8,
     minWidth: 0,
     color: color.inkFaint,
-    fontSize: { default: 12, [screen.phone]: 13 },
-    lineHeight: { default: '16px', [screen.phone]: '18px' },
+    fontSize: 12,
+    lineHeight: '16px',
     whiteSpace: 'nowrap',
   },
   status: { flexShrink: 0, fontWeight: 500 },
@@ -68,10 +68,34 @@ const styles = stylex.create({
     bottom: 0,
     display: { default: 'none', [screen.pointer]: 'flex' },
     alignItems: 'center',
-    opacity: { default: 0, ':focus-within': 1, [stylex.when.ancestor(':hover')]: 1 },
+    opacity: { default: 0, [stylex.when.ancestor(':has(:focus-visible)')]: 1, [stylex.when.ancestor(':hover')]: 1 },
   },
-  covered: { opacity: { default: 1, [screen.pointer]: { default: 1, [stylex.when.ancestor(':hover')]: 0 } } },
+  covered: {
+    opacity: {
+      default: 1,
+      [screen.pointer]: {
+        default: 1,
+        [stylex.when.ancestor(':hover')]: 0,
+        [stylex.when.ancestor(':has(:focus-visible)')]: 0,
+      },
+    },
+  },
+  // The words end softly before the buttons.
+  fades: (mask: string) => ({
+    maskImage: {
+      default: 'none',
+      [screen.pointer]: {
+        default: 'none',
+        [stylex.when.ancestor(':hover')]: mask,
+        [stylex.when.ancestor(':has(:focus-visible)')]: mask,
+      },
+    },
+  }),
 });
+
+/** Hides what is under so many buttons, each of them 32 wide. */
+const maskOf = (buttons: number) =>
+  `linear-gradient(to left, transparent ${buttons * 32 - 6}px, black ${buttons * 32 + 26}px)`;
 
 /** What a chat is at, in a word or two. */
 export function StatusText({ chat }: { chat: Pick<SessionSummary, 'run' | 'openRequests'> }) {
@@ -85,7 +109,7 @@ type Props = {
   isUnder?: boolean;
   /** What the heading over the row says already. */
   isSaid?: boolean;
-  actions?: ReactNode;
+  actions?: readonly ReactNode[] | undefined;
 };
 
 /** One chat of the sidebar: what it is, how it stands and where it works. It leads to the chat. */
@@ -98,6 +122,7 @@ export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
   });
   const isSettled = chat.settledAt !== null;
   const hasStatus = !isSettled && !isSaid;
+  const fades = actions && styles.fades(maskOf(actions.length));
 
   return (
     <li {...stylex.props(styles.row, stylex.defaultMarker())}>
@@ -106,16 +131,16 @@ export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
         params={{ id: chat.id }}
         {...stylex.props(styles.text, isUnder && styles.under, isCurrent && styles.current)}
       >
-        <span {...stylex.props(styles.first)}>
+        <span {...stylex.props(styles.first, fades)}>
           <span {...stylex.props(styles.title, chat.openRequests > 0 && styles.strong, isSettled && styles.settled)}>
             {chat.title ?? 'New chat'}
           </span>
-          <time dateTime={chat.updatedAt} {...stylex.props(styles.time, actions !== undefined && styles.covered)}>
+          <time dateTime={chat.updatedAt} {...stylex.props(styles.time, actions && styles.covered)}>
             {ago(chat.updatedAt, now)}
           </time>
         </span>
         {(hasStatus || chat.baseRepo) && (
-          <span {...stylex.props(styles.second)}>
+          <span {...stylex.props(styles.second, fades)}>
             {hasStatus && <StatusText chat={chat} />}
             {chat.baseRepo && <span {...stylex.props(styles.repo)}>{chat.baseRepo.name}</span>}
           </span>

@@ -32,6 +32,7 @@ export const popup = stylex.create({
     transitionTimingFunction: ease.out,
   },
   narrow: { width: 220 },
+  medium: { width: 256 },
   wide: { width: 288 },
   asButton: { width: 'var(--anchor-width)' },
   list: { overflowY: 'auto', overscrollBehaviorY: 'none', padding: 5, outline: 'none', scrollPaddingBlock: 5 },
@@ -39,7 +40,7 @@ export const popup = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: 9,
-    minHeight: { default: 34, [screen.phone]: 42 },
+    minHeight: { default: 34, [screen.phone]: 38 },
     paddingInline: 9,
     backgroundColor: { default: 'transparent', ':is([data-highlighted])': color.active },
     borderRadius: radius.medium,
@@ -50,6 +51,8 @@ export const popup = stylex.create({
     outline: 'none',
     userSelect: 'none',
   },
+  // What can't be undone.
+  danger: { color: color.danger },
   icon: { display: 'flex', flexShrink: 0, color: color.inkMuted },
   text: {
     flexGrow: 1,
@@ -74,13 +77,12 @@ export const popup = stylex.create({
   foot: { padding: 5, borderTopColor: color.line, borderTopStyle: 'solid', borderTopWidth: 1 },
   search: {
     flexShrink: 0,
-    height: { default: 40, [screen.phone]: 46 },
+    height: 40,
     paddingInline: 14,
     borderBottomColor: color.line,
     borderBottomStyle: 'solid',
     borderBottomWidth: 1,
-    // iOS zooms the page into a field with smaller text.
-    fontSize: { default: 13, [screen.phone]: 16 },
+    fontSize: 13,
     outline: 'none',
     '::placeholder': { color: color.inkFaint, opacity: 1 },
   },

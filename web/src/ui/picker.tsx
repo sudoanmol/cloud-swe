@@ -2,13 +2,14 @@
 // there the button looks the same, and a press on it is kept.
 
 import * as stylex from '@stylexjs/stylex';
-import { lazy, type ReactNode, Suspense, useState } from 'react';
+import { type ReactNode, Suspense, useState } from 'react';
 
+import { part } from './part.ts';
 import { Picked } from './picked.tsx';
 import { pickerLook } from './picker-look.ts';
 
-const PickerPopup = lazy(() => import('./picker-popup.tsx'));
-const ChoicePopup = lazy(() => import('./choice-popup.tsx'));
+const PickerPopup = part(() => import('./picker-popup.tsx'));
+const ChoicePopup = part(() => import('./choice-popup.tsx'));
 
 export type Option = { value: string; label: string; icon?: ReactNode; hint?: string };
 /** One of a few, with what it means when its name doesn't say. */
@@ -29,13 +30,14 @@ export type PickerProps = {
   /** Said when the list has nothing to pick, or nothing for the words. */
   nothing: string;
   placeholder: string;
-  foot?: ReactNode;
+  /** Below the list. What leads elsewhere closes it. */
+  foot?: (close: () => void) => ReactNode;
   /** The pointer or the focus is on it, so it may open soon. */
   onIntent?: () => void;
 };
 
 /** Something to do from the menu, under what can be picked. */
-type MenuAction = { label: string; icon: ReactNode; onPick: () => void; onIntent?: () => void };
+type MenuAction = { label: string; icon: ReactNode; onPick: () => void };
 
 export type ChoiceProps = {
   label: string;

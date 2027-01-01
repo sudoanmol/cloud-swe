@@ -1,7 +1,7 @@
 import type { HistoryResponse, Session, Snapshot } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import type { z } from 'zod';
 
 import { arrived, useOutgoing } from '../composer/send.ts';
@@ -12,15 +12,16 @@ import { sessionsQuery } from '../live/sessions.ts';
 import type { LiveSocket } from '../live/socket.ts';
 import { NotFound } from '../not-found.tsx';
 import { color, screen } from '../tokens.stylex.ts';
+import { part } from '../ui/part.ts';
 import type { Request } from './ask.tsx';
 import { ChatBox } from './chat-box.tsx';
 import { Head } from './head.tsx';
-import { loadAsk, loadChanges, loadTranscript, preloadChanges } from './parts.ts';
+import { loadTranscript } from './parts.ts';
 import { heldIn } from './pending.ts';
 
-const Transcript = lazy(loadTranscript);
-const Ask = lazy(loadAsk);
-const ChangesPanel = lazy(loadChanges);
+const Transcript = part(loadTranscript);
+const Ask = part(() => import('./ask.tsx'));
+const ChangesPanel = part(() => import('./changes.tsx'));
 
 const styles = stylex.create({
   page: { display: 'flex', height: '100%' },
@@ -144,7 +145,6 @@ export function Chat({ live, id, changes, onChanges }: Props) {
           session={session}
           isChangesOpen={changes !== undefined}
           onChanges={() => onChanges('beside')}
-          onChangesIntent={preloadChanges}
         />
         {snapshot && <Conversation snapshot={snapshot} />}
       </div>

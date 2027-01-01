@@ -51,9 +51,9 @@ const styles = stylex.create({
   value: {
     display: 'block',
     height: 'auto',
-    minHeight: { default: 38, [screen.phone]: 44 },
+    minHeight: 38,
     maxHeight: 120,
-    paddingBlock: { default: 9, [screen.phone]: 11 },
+    paddingBlock: 9,
     fieldSizing: 'content',
     gridArea: 'value',
     lineHeight: '18px',
@@ -61,9 +61,9 @@ const styles = stylex.create({
     resize: 'none',
   },
   hidden: { WebkitTextSecurity: 'disc' },
-  remove: { gridArea: 'remove', height: { default: 38, [screen.phone]: 44 } },
+  remove: { gridArea: 'remove', height: 38 },
   error: { gridArea: 'error', paddingBlock: 4, paddingInline: 12 },
-  kind: { gridArea: 'kind', height: { default: 38, [screen.phone]: 44 } },
+  kind: { gridArea: 'kind', height: 38 },
   add: { alignSelf: 'start', marginTop: 6 },
   delete: { marginRight: 'auto' },
 });

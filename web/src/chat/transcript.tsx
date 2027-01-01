@@ -2,13 +2,13 @@ import type { Snapshot } from '@cloud-swe/protocol';
 import { MessageScroller, useMessageScroller } from '@shadcn/react/message-scroller';
 import * as stylex from '@stylexjs/stylex';
 import { ArrowDown } from 'lucide-react';
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { memo, type PointerEvent, useEffect, useRef, useState } from 'react';
 
 import type { Outgoing } from '../composer/send.ts';
 import { color, screen } from '../tokens.stylex.ts';
 import { Button } from '../ui/button.tsx';
 import { hasProblem, isAtSomething } from './doing.ts';
-import { ItemView } from './items.tsx';
+import { type ItemProps, ItemView } from './items.tsx';
 import { Now } from './now.tsx';
 import { isBusy } from './pending.ts';
 import { Problem } from './problem.tsx';
@@ -53,9 +53,9 @@ const styles = stylex.create({
     left: '50%',
     display: 'inline-flex',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    width: 34,
     height: 34,
-    paddingInline: '12px 14px',
     backgroundColor: color.raised,
     borderColor: color.lineStrong,
     borderRadius: 17,
@@ -63,8 +63,6 @@ const styles = stylex.create({
     borderWidth: 1,
     boxShadow: `0 4px 14px -4px ${color.shadow}`,
     cursor: 'default',
-    fontSize: 13,
-    fontWeight: 500,
     opacity: { default: 1, ':is([data-active=false])': 0 },
     outlineColor: color.sky,
     outlineOffset: 2,
@@ -144,15 +142,25 @@ function Follow({ id }: { id: string | undefined }) {
 
 /**
  * The message that the scroller brings to the top: the newest. One sent into the work isn't, or what goes on above it
- * would leave the page. Nor is the one that the chat opened with, once it stands: the scroller would go to it again
- * whenever one row takes the place of another.
+ * would leave the page. Nor is the one that the chat opened with, because a chat opens at its end.
  */
-function useAnchor(snapshot: Snapshot, items: readonly Item[]) {
+function useAnchor(items: readonly Item[]) {
   const newest = items.findLast((item) => item.kind === 'said' && item.steer === undefined)?.key;
-  const [first] = useState({ snapshot, newest });
+  const [first] = useState(newest);
 
-  return snapshot !== first.snapshot && newest === first.newest ? undefined : newest;
+  return newest === first ? undefined : newest;
 }
+
+type LineProps = ItemProps & { space: ReturnType<typeof spaceOver>; isAnchor: boolean };
+
+/** One item in its place. `memo`: React Compiler keeps what is in a row, but would still call the row of every item. */
+const Line = memo(function Line({ space, isAnchor, ...shown }: LineProps) {
+  return (
+    <MessageScroller.Item messageId={shown.item.key} scrollAnchor={isAnchor} {...stylex.props(styles.item, space)}>
+      <ItemView {...shown} />
+    </MessageScroller.Item>
+  );
+});
 
 type Props = { snapshot: Snapshot; outgoing: readonly Outgoing[]; older: Older | undefined };
 
@@ -160,33 +168,26 @@ type Props = { snapshot: Snapshot; outgoing: readonly Outgoing[]; older: Older |
 export default function Transcript({ snapshot, outgoing, older }: Props) {
   const { session } = snapshot;
   const items = itemsIn(snapshot, outgoing);
-  const anchor = useAnchor(snapshot, items);
+  const anchor = useAnchor(items);
   const isOver = !isBusy(session);
-  const isAsking = [...session.questions, ...session.secretRequests].some(({ state }) => state === 'pending');
-  // Work that goes on shows where it is, a question what led to it, and an answer from the message on that it is to.
-  const [position] = useState<'last-anchor' | 'end'>(isOver && !isAsking ? 'last-anchor' : 'end');
 
   return (
-    <MessageScroller.Provider autoScroll defaultScrollPosition={position} scrollPreviousItemPeek={20}>
+    <MessageScroller.Provider autoScroll defaultScrollPosition="end" scrollPreviousItemPeek={20}>
       <Follow id={outgoing.findLast(({ mode }) => mode === 'steer')?.operationId} />
       <MessageScroller.Root {...stylex.props(styles.root)}>
         <MessageScroller.Viewport aria-label="Transcript" onPointerDown={letGo} {...stylex.props(styles.scroll)}>
           {older && <OlderButton older={older} />}
           <MessageScroller.Content {...stylex.props(styles.column)}>
             {items.map((item, index) => (
-              <MessageScroller.Item
+              <Line
                 key={item.key}
-                messageId={item.key}
-                scrollAnchor={item.key === anchor}
-                {...stylex.props(styles.item, spaceOver(item, items[index - 1]))}
-              >
-                <ItemView
-                  chat={session.id}
-                  item={item}
-                  isLast={index === items.length - 1}
-                  isAnswer={endsTurn(items, index, isOver)}
-                />
-              </MessageScroller.Item>
+                chat={session.id}
+                item={item}
+                space={spaceOver(item, items[index - 1])}
+                isAnchor={item.key === anchor}
+                isLast={index === items.length - 1}
+                isAnswer={endsTurn(items, index, isOver)}
+              />
             ))}
             {isAtSomething(session) && (
               <MessageScroller.Item key="now" messageId="now" {...stylex.props(styles.item, styles.below)}>
@@ -200,9 +201,8 @@ export default function Transcript({ snapshot, outgoing, older }: Props) {
             )}
           </MessageScroller.Content>
         </MessageScroller.Viewport>
-        <MessageScroller.Button behavior="smooth" {...stylex.props(styles.newest)}>
-          <ArrowDown size={14} aria-hidden />
-          Newest
+        <MessageScroller.Button behavior="smooth" aria-label="Newest" title="Newest" {...stylex.props(styles.newest)}>
+          <ArrowDown size={16} aria-hidden />
         </MessageScroller.Button>
       </MessageScroller.Root>
     </MessageScroller.Provider>

@@ -6,12 +6,14 @@ import { type ReactNode, Suspense } from 'react';
 import { sessionsQuery } from '../live/sessions.ts';
 import { isWorking } from '../sidebar/groups.ts';
 import { color, font, radius, screen } from '../tokens.stylex.ts';
+import { part } from '../ui/part.ts';
 import { ChatLink } from './chat-link.tsx';
 import { Output } from './output.tsx';
-import { Patch, preloadPatch } from './patch-loader.ts';
 import { Elapsed, Row } from './rows.tsx';
 import { lasted, outputOf, patchOf, viewOf } from './steps.ts';
 import type { Step } from './turns.ts';
+
+const Patch = part(() => import('./patch.tsx'));
 
 const styles = stylex.create({
   text: { color: color.inkMuted, fontSize: 13, lineHeight: '21px', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
@@ -136,12 +138,5 @@ export function StepRow({ chat, step }: { chat: string; step: Step }) {
   if (tool.name === 'delegate_task') return <SubagentRow tool={tool} />;
   const view = viewOf(tool);
 
-  return (
-    <Row
-      view={{ ...view, end: view.isRunning ? <Elapsed since={since} /> : view.end }}
-      onIntent={view.lines ? preloadPatch : undefined}
-    >
-      {bodyOf(chat, tool)}
-    </Row>
-  );
+  return <Row view={{ ...view, end: view.isRunning ? <Elapsed since={since} /> : view.end }}>{bodyOf(chat, tool)}</Row>;
 }

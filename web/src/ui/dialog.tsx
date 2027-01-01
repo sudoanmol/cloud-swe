@@ -56,6 +56,9 @@ const styles = stylex.create({
   },
   narrow: { maxWidth: { default: 420, [screen.phone]: 'none' } },
   wide: { maxWidth: { default: 720, [screen.phone]: 'none' } },
+  // As high whatever is in it, which lays itself out and scrolls.
+  tall: { maxWidth: { default: 760, [screen.phone]: 'none' }, height: { default: 560, [screen.phone]: '100%' } },
+  filled: { display: 'flex', flexGrow: 1, minHeight: 0 },
   head: {
     display: 'flex',
     alignItems: 'center',
@@ -91,7 +94,7 @@ type Props = {
   title: string;
   isOpen: boolean;
   onClose: () => void;
-  size?: 'narrow' | 'wide';
+  size?: 'narrow' | 'wide' | 'tall';
   foot?: ReactNode;
   children: ReactNode;
 };
@@ -109,7 +112,7 @@ export function Dialog({ title, isOpen, onClose, size, foot, children }: Props) 
               <X size={17} aria-hidden />
             </Base.Close>
           </div>
-          <div {...stylex.props(styles.body)}>{children}</div>
+          <div {...stylex.props(size === 'tall' ? styles.filled : styles.body)}>{children}</div>
           {foot && <div {...stylex.props(styles.foot)}>{foot}</div>}
         </Base.Popup>
       </Base.Portal>

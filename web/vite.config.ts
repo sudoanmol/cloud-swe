@@ -27,6 +27,10 @@ export default defineConfig({
     strictPort: true,
     // `tailscale serve` shows it to a phone on the tailnet, under the machine's name there.
     allowedHosts: ['.ts.net'],
+    // What the browser tests and a build write is no change to the page.
+    watch: { ignored: ['**/.playwright/**', '**/dist/**'] },
+    // Read before they are asked for, so that the first visit to a page doesn't wait for them either.
+    warmup: { clientFiles: ['src/**/*.tsx'] },
     proxy: { '/v1': { target: SERVER, ws: true } },
   },
   build: {

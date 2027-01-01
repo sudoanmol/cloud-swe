@@ -5,7 +5,6 @@ import { branchesQuery, environmentsQuery, repositoriesQuery } from '../data/que
 import { ChoiceMenu, Picker } from '../ui/picker.tsx';
 import { environmentChoice, repoChoice } from './choices.ts';
 import { useChosenEnvironment, useChosenRepo } from './chosen-places.ts';
-import { preloadEnvironmentForm } from './environment-form-loader.ts';
 
 const NONE = 'none';
 
@@ -95,7 +94,6 @@ export function EnvironmentPicker({ onForm, isRow }: { onForm: OnForm; isRow?: b
                 label: `Edit ${picked}`,
                 icon: <Pencil size={14} aria-hidden />,
                 onPick: () => onForm(picked),
-                onIntent: preloadEnvironmentForm,
               },
             ]
           : []),
@@ -103,7 +101,6 @@ export function EnvironmentPicker({ onForm, isRow }: { onForm: OnForm; isRow?: b
           label: 'New environment',
           icon: <Plus size={15} aria-hidden />,
           onPick: () => onForm(null),
-          onIntent: preloadEnvironmentForm,
         },
       ]}
       icon={<Box size={14} aria-hidden />}

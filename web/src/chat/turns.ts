@@ -38,9 +38,23 @@ export type Item =
   /** All of the work that led to an answer. None did when the answer itself was stopped. */
   | { kind: 'work'; key: string; items: readonly Item[]; ms: number; isStopped: boolean; isOpenFirst: boolean };
 
-/** A turn: what started it, and what came of it. */
-type Turn = { head: Item[]; parts: Part[]; from: string; to: string; isStopped: boolean };
+/** A turn: the entries it is made of, what started it, and what came of it. */
+type Turn = { entries: Entry[]; head: Item[]; parts: Part[]; from: string; to: string; isStopped: boolean };
 type Part = Extract<Item, { kind: 'text' | 'page' }> | { kind: 'loose'; step: Step };
+
+/**
+ * What was made from something, for as long as that is held. The chat changes many times a second while an answer comes
+ * in, and a row is drawn again only when it is another object.
+ */
+function keptIn<K extends object, V>(held: WeakMap<K, V>, key: K, make: () => V): V {
+  const value = held.get(key) ?? make();
+  held.set(key, value);
+
+  return value;
+}
+
+const isSame = (one: readonly unknown[], other: readonly unknown[]) =>
+  one.length === other.length && one.every((each, index) => each === other[index]);
 
 /** Calls that the person sees as the request itself, beside what they write. */
 const ASKS = new Set(['ask_user_question', 'request_network_secret']);
@@ -107,16 +121,28 @@ function liveParts(live: LiveState, done: ReadonlySet<string>, since: string): P
 const MOST_LOOSE = 2;
 const isRunning = (step: Step) => (step.kind === 'tool' ? viewOf(step.tool).isRunning : step.isLive);
 
+const singles = new WeakMap<Step, Item>();
+// By the first of them.
+const groups = new WeakMap<Step, Extract<Item, { kind: 'steps' }>>();
+
+const single = (step: Step) => keptIn(singles, step, (): Item => ({ kind: 'step', key: step.key, step }));
+
+function group(first: Step, steps: readonly Step[]): Item {
+  const held = groups.get(first);
+  if (held && isSame(held.steps, steps)) return held;
+  const made = { kind: 'steps' as const, key: `steps ${first.key}`, steps };
+  groups.set(first, made);
+
+  return made;
+}
+
 /** Steps that follow each other as one row that opens, unless they are few. What still runs stands by itself below. */
 function gathered(steps: readonly Step[]): Item[] {
   const done = steps.filter((step) => !isRunning(step));
-  const single = (step: Step): Item => ({ kind: 'step', key: step.key, step });
   const [first] = done;
 
   return [
-    ...(first && done.length > MOST_LOOSE
-      ? [{ kind: 'steps', key: `steps ${first.key}`, steps: done } satisfies Item]
-      : done.map(single)),
+    ...(first && done.length > MOST_LOOSE ? [group(first, done)] : done.map(single)),
     ...steps.filter(isRunning).map(single),
   ];
 }
@@ -166,15 +192,41 @@ function folded({ parts, from, to, isStopped }: Turn, isLast: boolean): Item[] {
   return [row, ...work.flatMap((part) => (part.kind === 'page' ? [part] : [])), ...itemsOf(rest)];
 }
 
+const headsHeld = new WeakMap<Entry, Item>();
+const partsHeld = new WeakMap<Entry, readonly Part[]>();
+// By its first entry.
+const turnHeld = new WeakMap<Entry, Turn>();
+
+/** The turn as it was held, when nothing came to it. */
+function keptTurn(turn: Turn): Turn {
+  const [first] = turn.entries;
+  if (!first) return turn;
+  const held = turnHeld.get(first);
+  if (held && isSame(held.entries, turn.entries)) return held;
+  turnHeld.set(first, turn);
+
+  return turn;
+}
+
 function turnsOf(entries: readonly Entry[]): Turn[] {
   const turns: Turn[] = [];
 
-  const current = (at: string) => {
-    const held = turns.at(-1) ?? { head: [], parts: [], from: at, to: at, isStopped: false };
-    if (turns.length === 0) turns.push(held);
-    held.to = at;
+  const begin = (entry: Entry, head: Item[]) => {
+    const { createdAt } = entry;
+    const turn = { entries: [entry], head, parts: [], from: createdAt, to: createdAt, isStopped: false };
+    turns.push(turn);
 
-    return held;
+    return turn;
+  };
+
+  /** Adds what came of an entry to the turn that goes on. */
+  const add = (entry: Entry, isStopped: boolean, make: () => Part[]) => {
+    const last = turns.at(-1);
+    const turn = last ?? begin(entry, []);
+    if (last) last.entries.push(entry);
+    turn.to = entry.createdAt;
+    turn.parts.push(...keptIn(partsHeld, entry, make));
+    turn.isStopped = isStopped;
   };
 
   let asked = '';
@@ -185,32 +237,31 @@ function turnsOf(entries: readonly Entry[]): Turn[] {
     if (entry.kind === 'message' && entry.role === 'user') {
       const { from = { kind: 'person' }, sent, content } = entry;
       const steer = sent?.steered ? 'read' : undefined;
-      const item = saidOf(sent?.operationId ?? id, from, textIn(content), filesIn(content), steer);
+
+      const item = keptIn(headsHeld, entry, () =>
+        saidOf(sent?.operationId ?? id, from, textIn(content), filesIn(content), steer),
+      );
+
       const last = turns.at(-1);
+
       // Several that came together are one turn's.
-      if (last && last.parts.length === 0) last.head.push(item);
-      else turns.push({ head: [item], parts: [], from: createdAt, to: createdAt, isStopped: false });
+      if (last && last.parts.length === 0) {
+        last.head.push(item);
+        last.entries.push(entry);
+      } else {
+        begin(entry, [item]);
+      }
     } else if (entry.kind === 'message') {
-      const turn = current(createdAt);
       asked = createdAt;
-      turn.parts.push(...partsOfAnswer(entry, false));
-      turn.isStopped = entry.status === 'interrupted';
+      add(entry, entry.status === 'interrupted', () => partsOfAnswer(entry, false));
     } else if (entry.kind === 'tool') {
-      const turn = current(createdAt);
-      turn.parts.push(...partOfTool(entry, entry.toolCallId, asked || createdAt));
-      turn.isStopped = entry.outcome.kind === 'interrupted';
+      add(entry, entry.outcome.kind === 'interrupted', () => partOfTool(entry, entry.toolCallId, asked || createdAt));
     } else if (entry.kind === 'compaction') {
-      turns.push({
-        head: [{ kind: 'compaction', key: id }],
-        parts: [],
-        from: createdAt,
-        to: createdAt,
-        isStopped: false,
-      });
+      begin(entry, [keptIn(headsHeld, entry, () => ({ kind: 'compaction', key: id }))]);
     }
   }
 
-  return turns;
+  return turns.map(keptTurn);
 }
 
 /** Messages that the agent hasn't read yet, but for those that wait for their turn (`queuedIn`). */
@@ -240,16 +291,9 @@ export function busySince({ history }: Snapshot) {
   return begun?.createdAt ?? history.entries[0]?.createdAt;
 }
 
-// While an answer comes in, all but the last turn stay as they are: the same objects, so that nothing of them is drawn again.
 const turnsHeld = new WeakMap<readonly Entry[], readonly Turn[]>();
 const foldedHeld = new WeakMap<Turn, readonly Item[]>();
-
-function keptIn<K extends object, V>(held: WeakMap<K, V>, key: K, make: () => V): V {
-  const value = held.get(key) ?? make();
-  held.set(key, value);
-
-  return value;
-}
+const lastHeld = new WeakMap<Turn, readonly Item[]>();
 
 /** All that the transcript shows, oldest first. */
 export function itemsIn(snapshot: Snapshot, outgoing: readonly Outgoing[]): Item[] {
@@ -267,7 +311,10 @@ export function itemsIn(snapshot: Snapshot, outgoing: readonly Outgoing[]): Item
     const isLast = index === turns.length - 1;
     if (!isLast) return [...turn.head, ...keptIn(foldedHeld, turn, () => folded(turn, false))];
 
-    return [...turn.head, ...(isOpen ? itemsOf([...turn.parts, ...now]) : folded(turn, true))];
+    return [
+      ...turn.head,
+      ...(isOpen ? itemsOf([...turn.parts, ...now]) : keptIn(lastHeld, turn, () => folded(turn, true))),
+    ];
   });
 
   return [...shown, ...(turns.length === 0 ? itemsOf(now) : []), ...unread(snapshot, outgoing)];

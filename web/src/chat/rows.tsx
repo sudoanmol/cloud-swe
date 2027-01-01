@@ -33,7 +33,7 @@ const styles = stylex.create({
     gap: 8,
     maxWidth: '100%',
     minWidth: 0,
-    minHeight: { default: 28, [screen.phone]: 34 },
+    minHeight: 28,
     borderRadius: radius.small,
     color: color.inkMuted,
     cursor: 'default',
@@ -64,7 +64,8 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   count: { flexShrink: 0, whiteSpace: 'nowrap' },
-  bad: { flexShrink: 1, color: color.danger },
+  // Why it failed is read before all of a long command.
+  bad: { flexShrink: 0, maxWidth: '50%', color: color.danger },
   chevron: {
     flexShrink: 0,
     color: color.inkFaint,
@@ -139,11 +140,10 @@ type RowProps = {
     Partial<Pick<StepView, 'isCode' | 'isRunning' | 'hasFailed' | 'lines'>> & { end?: ReactNode };
   /** What it opens, when there is more to see. */
   children?: (() => ReactNode) | undefined;
-  onIntent?: () => void;
 };
 
 /** One thing that was done. */
-export function Row({ view, children, onIntent }: RowProps) {
+export function Row({ view, children }: RowProps) {
   const [isOpen, setOpen] = useState(false);
   const { icon, verb, detail, isCode, isRunning, hasFailed, lines, end } = view;
   const Icon = ICONS[icon];
@@ -168,8 +168,6 @@ export function Row({ view, children, onIntent }: RowProps) {
         type="button"
         aria-expanded={isOpen}
         onClick={() => setOpen(!isOpen)}
-        onPointerEnter={onIntent}
-        onFocus={onIntent}
         {...stylex.props(styles.row, styles.opens, isOpen && styles.open)}
       >
         {words}

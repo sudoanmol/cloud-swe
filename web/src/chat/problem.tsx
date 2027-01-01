@@ -53,7 +53,7 @@ export function Problem({ session }: { session: Session }) {
       );
     if (run.code === 'auth' || run.code === 'billing')
       return (
-        <Link to="/setup" search={{ step: 'models' }} {...stylex.props(styles.act)}>
+        <Link to="." search={(held) => ({ ...held, settings: 'models' as const })} {...stylex.props(styles.act)}>
           {run.code === 'auth' ? 'Replace the key' : 'Use another key'}
         </Link>
       );

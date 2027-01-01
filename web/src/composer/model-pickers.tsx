@@ -61,14 +61,19 @@ export function ModelPicker({ value, onPick }: { value: ModelRef | null; onPick:
       }}
       placeholder="Find a model"
       nothing={isPending ? 'Loading models…' : 'No model found.'}
-      foot={
-        <Link to="/setup" search={{ step: 'models' }} {...stylex.props(popup.item)}>
+      foot={(close) => (
+        <Link
+          to="."
+          search={(held) => ({ ...held, settings: 'models' as const })}
+          onClick={close}
+          {...stylex.props(popup.item)}
+        >
           <span {...stylex.props(popup.icon)}>
             <Plus size={15} aria-hidden />
           </span>
           Subscriptions and API keys
         </Link>
-      }
+      )}
       icon={picked && <Mark brand={brandOf(picked.provider, picked.id)} size={15} />}
       shown={picked?.name ?? (isPending ? 'Model' : 'No model')}
     />

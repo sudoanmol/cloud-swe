@@ -1,11 +1,10 @@
 import type { SessionSummary } from '@cloud-swe/protocol';
 import * as stylex from '@stylexjs/stylex';
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronRight, ListFilter, LogOut, PanelLeft, Search, SquarePen } from 'lucide-react';
+import { ChevronRight, ListFilter, PanelLeft, Search, Settings, SquarePen } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-import { api } from '../data/api.ts';
 import { accountQuery } from '../data/queries.ts';
 import { type Remembered, useRemembered } from '../data/remembered.ts';
 import { sessionsQuery, settledQuery } from '../live/sessions.ts';
@@ -50,11 +49,11 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: 10,
-    height: { default: 34, [screen.phone]: 44 },
+    height: 34,
     paddingInline: 10,
-    backgroundColor: color.active,
+    backgroundColor: { default: 'transparent', [screen.pointer]: { default: 'transparent', ':hover': color.active } },
     borderRadius: radius.medium,
-    fontSize: { default: 13, [screen.phone]: 15 },
+    fontSize: 13,
     fontWeight: 500,
     outlineColor: color.sky,
     outlineOffset: -2,
@@ -120,7 +119,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: 10,
     width: '100%',
-    height: { default: 40, [screen.phone]: 46 },
+    height: 40,
     paddingInline: 8,
     backgroundColor: { default: 'transparent', [screen.pointer]: { default: 'transparent', ':hover': color.hover } },
     borderRadius: radius.medium,
@@ -137,7 +136,7 @@ const styles = stylex.create({
     minWidth: 0,
     overflow: 'hidden',
     color: color.ink,
-    fontSize: { default: 13, [screen.phone]: 15 },
+    fontSize: 13,
     fontWeight: 500,
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
@@ -185,7 +184,7 @@ function Families({ families, isBusy }: { families: readonly Family[]; isBusy?: 
             isUnder={one !== chat}
             // Done is what a chat under "Needs you" is, and working one under "Working", unless it says more.
             isSaid={one.openRequests === 0 && (one.run.kind === 'completed' || (isBusy && one.run.kind === 'running'))}
-            actions={isWorking(one) ? undefined : <SettleButton id={one.id} isSettled={false} />}
+            actions={isWorking(one) ? undefined : [<SettleButton key="settle" id={one.id} isSettled={false} />]}
           />
         )),
       )}
@@ -204,12 +203,10 @@ function Settled({ chats, hasMore, isLoading, onMore }: SettledProps) {
           <ChatRow
             key={chat.id}
             chat={chat}
-            actions={
-              <>
-                <SettleButton id={chat.id} isSettled />
-                <DeleteButton id={chat.id} title={chat.title} />
-              </>
-            }
+            actions={[
+              <SettleButton key="settle" id={chat.id} isSettled />,
+              <DeleteButton key="delete" id={chat.id} title={chat.title} />,
+            ]}
           />
         ))}
       </ul>
@@ -244,45 +241,36 @@ function Filter({ repos }: { repos: readonly { url: string; name: string }[] }) 
   );
 }
 
-const signOut = async () => {
-  await api('POST', '/auth/sign-out');
-  // Opens the app anew, with nothing of the account left in memory.
-  location.assign('/');
-};
-
+/** Who is signed in. It opens the settings. */
 function Person() {
   const { data: account } = useQuery(accountQuery);
-  // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the page opens anew.
-  const { mutate, isPending } = useMutation({ mutationFn: signOut });
-  const login = account?.login ?? '';
 
   return (
-    <button
-      type="button"
-      title="Sign out"
-      aria-label={`Sign out ${login}`}
-      disabled={isPending}
-      onClick={() => mutate()}
+    <Link
+      to="."
+      search={(held) => ({ ...held, settings: 'github' as const })}
+      title="Settings"
+      aria-label="Settings"
       {...stylex.props(styles.person)}
     >
       <img src="/v1/account/avatar" alt="" width={24} height={24} {...stylex.props(styles.face)} />
-      <span {...stylex.props(styles.login)}>{login}</span>
-      <LogOut size={15} aria-hidden />
-    </button>
+      <span {...stylex.props(styles.login)}>{account?.login}</span>
+      <Settings size={16} aria-hidden />
+    </Link>
   );
 }
 
-/** Finds a chat, and is loaded once somebody may press it. */
-export function SearchButton({ onSearch, onIntent }: { onSearch: () => void; onIntent: () => void }) {
+/** Finds a chat. */
+export function SearchButton({ onSearch }: { onSearch: () => void }) {
   return (
-    <IconButton label="Search (⌘K)" onClick={onSearch} onPointerEnter={onIntent} onFocus={onIntent}>
+    <IconButton label="Search (⌘K)" onClick={onSearch}>
       <Search size={17} aria-hidden />
     </IconButton>
   );
 }
 
 /** Every chat, by what it needs. A group with nothing in it isn't there. */
-export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; onSearchIntent: () => void }) {
+export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const { data } = useQuery(sessionsQuery);
   const [repo] = useRemembered(repoFilter);
   const [, setOpen] = useRemembered(sidebarOpen);
@@ -301,7 +289,7 @@ export function Sidebar({ onSearch, onSearchIntent }: { onSearch: () => void; on
         <Link to="/" {...stylex.props(styles.home)}>
           <AppName />
         </Link>
-        <SearchButton onSearch={onSearch} onIntent={onSearchIntent} />
+        <SearchButton onSearch={onSearch} />
         <IconButton label="Close the sidebar (⌘B)" onClick={() => setOpen(false)} style={styles.desk}>
           <PanelLeft size={17} aria-hidden />
         </IconButton>

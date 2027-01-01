@@ -255,3 +255,28 @@ test('lines of a change are counted without the names of the file', () => {
   assert.deepEqual(countLines(patch), { added: 2, removed: 1 });
   assert.deepEqual([41_000, 80_000, 120_000, 3_660_000].map(lasted), ['41s', '1m 20s', '2m', '1h 1m']);
 });
+
+test('what is done stays the same object while more comes in, so that it is not drawn again', () => {
+  const before = [
+    user('a'),
+    bash('one'),
+    says('first'),
+    user('b'),
+    bash('two'),
+    says('so'),
+    bash('3'),
+    bash('4'),
+    bash('5'),
+  ];
+  const live = (text: string) => ({ createdAt: at(900), content: [{ kind: 'text', text }] });
+  const now = itemsIn(chat(before, { run: 'running', live: live('It') }), []);
+  const changed = (next: readonly Item[]) => next.filter((item) => !now.includes(item)).map(({ kind }) => kind);
+
+  // Another word.
+  assert.deepEqual(changed(itemsIn(chat(before, { run: 'running', live: live('It is') }), [])), ['text']);
+  // A step that is done.
+  assert.deepEqual(changed(itemsIn(chat([...before, bash('6')], { run: 'running', live: live('It') }), [])), [
+    'steps',
+    'text',
+  ]);
+});

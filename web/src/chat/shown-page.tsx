@@ -1,10 +1,11 @@
 import type { PageMessage } from '@cloud-swe/protocol/pages';
 import * as stylex from '@stylexjs/stylex';
 import { Maximize2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 
 import { color, radius } from '../tokens.stylex.ts';
 import { IconButton } from '../ui/button.tsx';
+import { part } from '../ui/part.ts';
 
 const styles = stylex.create({
   box: {
@@ -35,35 +36,40 @@ const MOST_HEIGHT = 560;
 /** Its own policy locks it up the same way: it can't reach the app (server/src/tools/show-html.ts). */
 const LOCKS = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 
-const loadFull = () => import('./page-dialog.tsx');
-const preloadFull = () => void loadFull();
-const PageDialog = lazy(loadFull);
+const PageDialog = part(() => import('./page-dialog.tsx'));
 
 const isMessage = (data: unknown): data is PageMessage =>
   typeof data === 'object' && data !== null && 'height' in data && typeof data.height === 'number';
 
-/** As high as the page in it, up to a limit past which it scrolls. */
-function useHeight() {
+const placeOf = (id: string) => `page-height:${id}`;
+
+/**
+ * As high as the page in it, up to a limit past which it scrolls. The tab remembers it, so that a chat that is opened
+ * again stands still at its end while its pages load.
+ */
+function useHeight(id: string) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [height, setHeight] = useState(FIRST_HEIGHT);
+  const [height, setHeight] = useState(() => Number(sessionStorage.getItem(placeOf(id))) || FIRST_HEIGHT);
 
   useEffect(() => {
     const onMessage = ({ source, data }: MessageEvent) => {
       if (source === null || source !== frame.current?.contentWindow || !isMessage(data)) return;
-      setHeight(Math.min(MOST_HEIGHT, Math.max(1, Math.ceil(data.height))));
+      const next = Math.min(MOST_HEIGHT, Math.max(1, Math.ceil(data.height)));
+      sessionStorage.setItem(placeOf(id), String(next));
+      setHeight(next);
     };
 
     window.addEventListener('message', onMessage);
 
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [id]);
 
   return { frame, height };
 }
 
 /** A page that the agent made, in the chat. */
 export function ShownPage({ chat, id, title }: { chat: string; id: string; title: string }) {
-  const { frame, height } = useHeight();
+  const { frame, height } = useHeight(id);
   const [dialog, setDialog] = useState<'never' | 'open' | 'closed'>('never');
   const address = `/v1/sessions/${chat}/pages/${id}`;
 
@@ -71,12 +77,7 @@ export function ShownPage({ chat, id, title }: { chat: string; id: string; title
     <section aria-label={title} {...stylex.props(styles.box)}>
       <div {...stylex.props(styles.head)}>
         <h3 {...stylex.props(styles.title)}>{title}</h3>
-        <IconButton
-          label="Full screen"
-          onPointerEnter={preloadFull}
-          onFocus={preloadFull}
-          onClick={() => setDialog('open')}
-        >
+        <IconButton label="Full screen" onClick={() => setDialog('open')}>
           <Maximize2 size={15} aria-hidden />
         </IconButton>
       </div>

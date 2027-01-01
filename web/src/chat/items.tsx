@@ -61,10 +61,10 @@ function Steps({ chat, steps }: { chat: string; steps: readonly Step[] }) {
   );
 }
 
-type Props = { chat: string; item: Item; isLast?: boolean; isAnswer?: boolean };
+export type ItemProps = { chat: string; item: Item; isLast?: boolean; isAnswer?: boolean };
 
 /** One thing of the transcript. `isLast`: nothing is below it. `isAnswer`: the last words of a turn that is over. */
-export function ItemView({ chat, item, isLast, isAnswer }: Props) {
+export function ItemView({ chat, item, isLast, isAnswer }: ItemProps) {
   switch (item.kind) {
     case 'said':
       // Once for all that wait.

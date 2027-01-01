@@ -47,7 +47,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: 8,
     width: '100%',
-    minHeight: { default: 36, [screen.phone]: 44 },
+    minHeight: 36,
     paddingInline: 16,
     backgroundColor: color.ground,
     cursor: 'default',
@@ -174,7 +174,7 @@ export default function ChangesPanel({ session, isFull, onResize, onClose }: Pro
     <section aria-label="Changes" {...stylex.props(styles.panel)}>
       <header {...stylex.props(styles.head, !isSidebarOpen && (isFull ? styles.apartFull : styles.apart))}>
         <IconButton label="Back to the chat" onClick={onClose} style={styles.back}>
-          <ChevronLeft size={22} aria-hidden />
+          <ChevronLeft size={20} aria-hidden />
         </IconButton>
         <ChoiceMenu
           label="Changes"

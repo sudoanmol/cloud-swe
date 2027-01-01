@@ -63,7 +63,7 @@ const styles = stylex.create({
     minWidth: 0,
     height: '100%',
     color: color.ink,
-    fontSize: { default: 15, [screen.phone]: 16 },
+    fontSize: 15,
     outline: 'none',
     '::placeholder': { color: color.inkFaint, opacity: 1 },
   },

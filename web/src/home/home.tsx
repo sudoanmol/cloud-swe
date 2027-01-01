@@ -139,7 +139,7 @@ export function Home() {
         <Clouds of="home" />
       </div>
       <Link to="/" aria-label="All chats" {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }), styles.back)}>
-        <ChevronLeft size={22} aria-hidden />
+        <ChevronLeft size={20} aria-hidden />
       </Link>
       {isThere && (
         <div {...stylex.props(styles.column)}>

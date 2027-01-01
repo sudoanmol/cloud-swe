@@ -3,12 +3,12 @@ import { defaultUrlTransform, Markdown as Words } from '@pierre/words/react';
 import * as stylex from '@stylexjs/stylex';
 import type { MouseEvent } from 'react';
 
-import { color, font, screen } from '../tokens.stylex.ts';
+import { color, font } from '../tokens.stylex.ts';
 import { useHighlighter } from './highlighter.ts';
 
 const styles = stylex.create({
   text: {
-    fontSize: { default: 15, [screen.phone]: 16 },
+    fontSize: 15,
     lineHeight: '25px',
     // For markdown.css.
     '--ink': color.ink,

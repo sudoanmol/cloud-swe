@@ -1,8 +1,11 @@
 import { Toast } from '@base-ui/react/toast';
 import * as stylex from '@stylexjs/stylex';
+import { useEffect } from 'react';
 
 import { color, ease, font, shape } from '../tokens.stylex.ts';
-import { toasts } from './toast.ts';
+import { showToasts } from './toast.ts';
+
+const toasts = Toast.createToastManager();
 
 const WIDE = '@media (min-width: 700px)';
 const STILL = '@media (prefers-reduced-motion: reduce)';
@@ -80,7 +83,10 @@ function List() {
 }
 
 /** Short messages over the page, in the corner or along a phone's lower edge. */
-export function Toasts() {
+export default function Toasts() {
+  // After the provider's own effect, which listens to them.
+  useEffect(() => showToasts(toasts), []);
+
   return (
     <Toast.Provider toastManager={toasts}>
       <Toast.Portal>

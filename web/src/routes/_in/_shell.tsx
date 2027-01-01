@@ -1,24 +1,28 @@
 import * as stylex from '@stylexjs/stylex';
-import { createFileRoute, Link, Outlet, useLocation } from '@tanstack/react-router';
+import { createFileRoute, Link, Outlet, useLocation, useRouter } from '@tanstack/react-router';
 import { PanelLeft, SquarePen } from 'lucide-react';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 
 import { useRemembered } from '../../data/remembered.ts';
 import { askForAccount } from '../../data/start.ts';
+import { isSection, type Section } from '../../settings/sections.ts';
 import { sidebarOpen } from '../../sidebar/choices.ts';
 import { SearchButton, Sidebar } from '../../sidebar/sidebar.tsx';
 import { color, font, screen } from '../../tokens.stylex.ts';
 import { buttonLook } from '../../ui/button-look.ts';
 import { IconButton } from '../../ui/button.tsx';
+import { part } from '../../ui/part.ts';
 
 export const Route = createFileRoute('/_in/_shell')({
+  // Over whichever page is open. In the address, so that going back closes them.
+  validateSearch: ({ settings }: { settings?: unknown }): { settings?: Section } =>
+    isSection(settings) ? { settings } : {},
   loader: ({ context }) => askForAccount(context.queryClient),
   component: Shell,
 });
 
-const loadSearch = () => import('../../sidebar/search.tsx');
-const preloadSearch = () => void loadSearch();
-const SearchDialog = lazy(loadSearch);
+const SearchDialog = part(() => import('../../sidebar/search.tsx'));
+const Settings = part(() => import('../../settings/settings.tsx'));
 
 const styles = stylex.create({
   // The parts scroll, never the page.
@@ -43,6 +47,31 @@ const styles = stylex.create({
     display: { default: 'flex', [screen.phone]: 'none' },
   },
 });
+
+/** The settings, over the page. They stay as they were while they close. */
+function SettingsSlot() {
+  const { settings } = Route.useSearch();
+  const [section, setSection] = useState(settings);
+  if (settings && settings !== section) setSection(settings);
+  const { history } = useRouter();
+  const navigate = Route.useNavigate();
+  const go = (next?: Section) =>
+    void navigate({ to: '.', search: (held) => ({ ...held, settings: next }), replace: true });
+
+  return (
+    section && (
+      <Suspense>
+        <Settings
+          section={section}
+          isOpen={settings !== undefined}
+          onSection={go}
+          // Who came by their address has nothing to go back to.
+          onClose={() => (history.canGoBack() ? history.back() : go())}
+        />
+      </Suspense>
+    )
+  );
+}
 
 /** The sidebar and a page beside it. On a phone the start is the sidebar, and every other page has the screen to itself. */
 function Shell() {
@@ -74,13 +103,13 @@ function Shell() {
     <div {...stylex.props(styles.page)}>
       {(isOpen || isList) && (
         <aside {...stylex.props(styles.side, sideStyles)}>
-          <Sidebar onSearch={find} onSearchIntent={preloadSearch} />
+          <Sidebar onSearch={find} />
         </aside>
       )}
       <main {...stylex.props(styles.main, isList && styles.notOnPhone)}>
         {!isOpen && (
           <div {...stylex.props(styles.corner)}>
-            <SearchButton onSearch={find} onIntent={preloadSearch} />
+            <SearchButton onSearch={find} />
             <IconButton label="Open the sidebar (⌘B)" onClick={() => setOpen(true)}>
               <PanelLeft size={17} aria-hidden />
             </IconButton>
@@ -96,6 +125,7 @@ function Shell() {
         )}
         <Outlet />
       </main>
+      <SettingsSlot />
       {search !== 'never' && (
         <Suspense>
           <SearchDialog isOpen={search === 'open'} onClose={() => setSearch('closed')} />

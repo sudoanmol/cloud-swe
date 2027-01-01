@@ -15,6 +15,7 @@ For `web/`, the one client: a website that installs like an app. The root [`AGEN
 | `src/chat/`                      | An open chat. `turns.ts` says what the transcript shows and what is folded, `steps.ts` says a tool call in words    |
 | `src/environments/`              | The form of an environment, and reading a pasted `.env` file                                                        |
 | `src/setup/`                     | What has to be there before the first chat: GitHub and a model                                                      |
+| `src/settings/`                  | The dialog behind one's name: the setup's parts again, and the account                                              |
 | `src/art/`                       | The clouds and the agent as small drawings, by day and by night                                                     |
 | `src/login/`                     | The login: the page, and its sky, which is a shader (`shader.ts`) and small drawings (`agent.ts`)                   |
 | `src/ui/`                        | Parts that several pages use                                                                                        |
@@ -30,7 +31,8 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 
 ## Fast is the feature (2026-12-30)
 
-- **A page loads before it is asked for:** 50 ms after the pointer rests on its link, or on keyboard focus or touch. The router does that for every `Link`. Do the same by hand for a heavy part that isn't a page, such as an editor or a chart.
+- **Everything has its code before it is asked for** (2026-12-31). Once the first page is there, `loadAhead` (`src/ui/part.ts`) loads every other page and every part made with `part(() => import('./x.tsx'))`. Use `part` for whatever opens or is large, never `lazy`, which waits for the press.
+- **The page before never stays under the next one's address** (2026-12-31): if the code isn't there within 50 ms, its place is empty (`src/main.tsx`). `e2e/pages.e2e.ts` holds code back to see that, and walks between all pages.
 - **Data starts with the code.** What a page can't do without is asked for in its route's `loader`, which stays in the first file while the component is split off. A panel beside it gets its own `Suspense` boundary, and never holds the page up.
 - **Limits that fail the build** (`scripts/budget.ts`, Brotli): 150 kB of JS on a first visit, 50 kB of a route's own, 20 kB of CSS on a first visit.
 - **Targets for three of four visits:** the main content within 2.5 s (LCP), an answer to a tap within 200 ms (INP), a layout shift of 0.1 at most (CLS), and a page already loaded within 200 ms. `e2e/speed.e2e.ts` holds a slow phone to them, except for INP, which only real use shows.
@@ -44,9 +46,11 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the name and the headings of pages, at the sizes of `pixelSize` only.
 - **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
-- **What opens is loaded when somebody may open it:** a menu, a dialog, the search and the form are files of their own, asked for when the pointer or the focus comes near. Base UI's popups alone would take a third of the first visit's limit. A picker shows a button that looks the same until then, and keeps a press.
+- **What opens is a file of its own:** a menu, a dialog, the search, the form and the toasts. Base UI's popups alone would take a third of the first visit's limit. A picker shows a button that looks the same until its code is there, and keeps a press. What a toast says is kept too (`src/ui/toast.ts`).
 - **The sidebar leaves out no chat that isn't settled.** "Needs you" holds each one that isn't at work, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.
 - **A phone shows the list or a page, never both:** `/` is the list there, and a computer shows a new chat beside it.
+- **A phone has the computer's sizes of text, buttons and fields** (2026-12-31). A small button only takes a finger's touch a little around it (`src/ui/button-look.ts`), and the rows of a menu are 4 pixels higher. `src/main.tsx` keeps iOS from zooming into a field because of its small text.
+- **What can't be undone is red,** in a menu too (2026-12-31, `popup.danger`).
 - **Check every new or changed screen against the `deslop-ui` skill** (2026-12-31, `.agents/skills/`): no helper text that isn't needed to act, no separator characters, no status that repeats its heading, monospace only for code, keys and commands. Chosen against it: the clouds and the login's sky, and choices remembered in the browser instead of the address.
 - **The chat's frame is in the first load, and its transcript, questions and changes are not** (`src/chat/parts.ts`): they bring the libraries for Markdown and diffs. The loader asks for the transcript's code together with the data.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
@@ -58,7 +62,9 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - React Compiler leaves out a component it can't take without a word. Here that fails the build (`panicThreshold`).
 - React Compiler can't take a default value in destructured props: write `const { size } = props` and `size ?? 'small'`.
 - A route's limits count the code of the routes around it too (`scripts/budget.ts`).
-- Playwright clears `web/.playwright` at each run, so keep nothing there.
+- Playwright clears `web/.playwright` at each run, so keep nothing there. The dev server must not watch it, or each test reloads the page that somebody has open (`vite.config.ts`, 2026-12-31).
+- Rolldown splits what two files share into a third. A central list of `import()`s of parts made the first visit 2 kB larger that way, so each part is named where it is used (2026-12-31).
+- The router's `scrollRestoration` also puts back what scrolled inside a page, and moves an open chat away from its end. It is off (2026-12-31).
 - WebKit lets no test answer a request that goes through a service worker: block those in such a test.
 - An effect's arrow function has braces when it calls into the page: Chromium's `scrollIntoView` returns a promise, which React then calls as the clean-up, and the page crashes.
 - React Compiler can't take an `import()` inside a component: put it in a function outside.
@@ -72,3 +78,5 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - `Questionnaire` hides its first question until all have mounted, unless `defaultItem` names it. Focus set before that is lost.
 - In `MessageScroller`, what loads older messages stands outside `Content`: it knows that something came in above by the place of the first item.
 - The message scroller goes to every `scrollAnchor` that it hasn't been to as soon as one row takes the place of another, also to those that were there when the chat opened. So only the newest message is one (`useAnchor`, 2026-12-31).
+- `stylex.when.ancestor(…)` only works written out as a key inside `stylex.create`. Put in a constant first, it builds without a word and throws in the browser, which then shows nothing at all (2026-12-31).
+- React Compiler keeps what is inside a row, but calls the row of every item when the list changes. A long list needs `memo` on its row, and items that stay the same object (`chat/turns.ts`, 2026-12-31).

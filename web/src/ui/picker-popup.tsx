@@ -85,7 +85,7 @@ export default function PickerPopup({
                 </Combobox.Group>
               )}
             </Combobox.List>
-            {foot && <div {...stylex.props(popup.foot)}>{foot}</div>}
+            {foot && <div {...stylex.props(popup.foot)}>{foot(() => setOpen(false))}</div>}
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>

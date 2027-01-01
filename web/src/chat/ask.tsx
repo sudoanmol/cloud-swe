@@ -98,7 +98,7 @@ const styles = stylex.create({
     flexGrow: 1,
     minWidth: 0,
     height: 22,
-    fontSize: { default: 14, [screen.phone]: 16 },
+    fontSize: 14,
     outline: 'none',
     '::placeholder': { color: color.inkFaint, opacity: 1 },
   },

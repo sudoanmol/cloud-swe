@@ -5,7 +5,7 @@ import { Suspense, useState } from 'react';
 
 import type { SessionId } from '../data/ids.ts';
 import { IconButton } from '../ui/button.tsx';
-import { DeleteDialog, preloadDelete, settle, unsettle } from './acts.ts';
+import { DeleteDialog, settle, unsettle } from './acts.ts';
 
 /** Puts a chat away, or takes it back out. */
 export function SettleButton({ id, isSettled }: { id: SessionId; isSettled: boolean }) {
@@ -13,11 +13,7 @@ export function SettleButton({ id, isSettled }: { id: SessionId; isSettled: bool
   const { mutate, isPending } = useMutation({ mutationFn: isSettled ? unsettle : settle });
 
   return (
-    <IconButton
-      label={isSettled ? 'Move back to the open chats' : 'Settle'}
-      disabled={isPending}
-      onClick={() => mutate(id)}
-    >
+    <IconButton label={isSettled ? 'Reopen' : 'Settle'} disabled={isPending} onClick={() => mutate(id)}>
       {isSettled ? <Undo2 size={16} aria-hidden /> : <CircleCheck size={16} aria-hidden />}
     </IconButton>
   );
@@ -29,12 +25,7 @@ export function DeleteButton({ id, title }: Pick<SessionSummary, 'id' | 'title'>
 
   return (
     <>
-      <IconButton
-        label="Delete"
-        onPointerEnter={preloadDelete}
-        onFocus={preloadDelete}
-        onClick={() => setDialog('open')}
-      >
+      <IconButton label="Delete" onClick={() => setDialog('open')}>
         <Trash2 size={16} aria-hidden />
       </IconButton>
       {dialog !== 'never' && (

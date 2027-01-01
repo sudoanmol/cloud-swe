@@ -16,14 +16,14 @@ export async function signIn(page: Page) {
   await expect(page.locator('canvas')).toHaveCount(0);
 }
 
-export const change = (page: Page, method: 'POST' | 'PATCH', path: string, body: object) =>
+export const change = (page: Page, method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: object) =>
   page.evaluate(
     async ({ path, init }) => {
       const response = await fetch(path, init);
 
       return { status: response.status, text: await response.text() };
     },
-    { path, init: { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } },
+    { path, init: { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) } },
   );
 
 /** Makes a chat and says something to it, as another device would. */
