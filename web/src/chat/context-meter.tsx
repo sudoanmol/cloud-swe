@@ -71,11 +71,19 @@ const PARTS = [
   ['output', 'Output'],
 ] as const;
 
+/** How much of what went into the model came from its cache, which costs far less. */
+function cacheHits({ input, cacheRead, cacheWrite }: Session['usage']) {
+  const sent = input + cacheRead + cacheWrite;
+
+  return sent > 0 ? percent.format(cacheRead / sent) : undefined;
+}
+
 /** How full the model's context is, and behind it what the chat has used and cost. The live socket keeps it current. */
 export default function ContextMeter({ session: { context, usage } }: { session: Session }) {
   const { tokens, limit, compactions } = context;
   const share = limit ? Math.min(1, tokens / limit) : 0;
   const isNearlyFull = share >= NEARLY_FULL;
+  const hits = cacheHits(usage);
   const size = limit ? `${short.format(tokens)} of ${short.format(limit)}` : short.format(tokens);
 
   return (
@@ -114,6 +122,13 @@ export default function ContextMeter({ session: { context, usage } }: { session:
                   <span {...stylex.props(styles.price)}>{price(usage.cost[part])}</span>
                 </div>
               ))}
+              {hits && (
+                <div {...stylex.props(styles.line)}>
+                  <span {...stylex.props(styles.name)}>Cache hit rate</span>
+                  <span>{hits}</span>
+                  <span {...stylex.props(styles.price)} />
+                </div>
+              )}
             </div>
             <div {...stylex.props(styles.part)}>
               <div {...stylex.props(styles.line, styles.total)}>

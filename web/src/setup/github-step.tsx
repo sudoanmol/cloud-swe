@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 
 import { githubAppQuery, repositoriesQuery } from '../data/queries.ts';
+import { repoName } from '../data/repo-name.ts';
 import { color } from '../tokens.stylex.ts';
 import { buttonLook } from '../ui/button-look.ts';
 import { Button } from '../ui/button.tsx';
@@ -16,7 +17,7 @@ const SHOWN = 6;
 const styles = stylex.create({
   repos: {
     paddingBlock: '0 14px',
-    paddingInline: '50px 16px',
+    paddingInline: 'calc(34px + var(--inset, 0px)) var(--inset, 0px)',
     color: color.inkMuted,
     fontSize: 13,
     lineHeight: '22px',
@@ -43,9 +44,9 @@ function Account({ name, repositories }: { name: string; repositories: readonly 
       </div>
       {own && own.length > 0 && (
         <ul {...stylex.props(styles.repos)}>
-          {own.slice(0, SHOWN).map(({ url, name: repo }) => (
+          {own.slice(0, SHOWN).map(({ url }) => (
             <li key={url} {...stylex.props(styles.repo)}>
-              {repo}
+              {repoName(url)}
             </li>
           ))}
           {own.length > SHOWN && <li {...stylex.props(setup.detail)}>and {own.length - SHOWN} more</li>}
@@ -84,7 +85,7 @@ export function GitHubAccess({ onNext }: { onNext?: () => void }) {
         </p>
       )}
       {isConnected && (
-        <ul {...stylex.props(setup.panel)}>
+        <ul {...stylex.props(onNext && setup.card)}>
           {accounts.map((name) => (
             <Account key={name} name={name} repositories={repositories} />
           ))}

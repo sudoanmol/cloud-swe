@@ -6,6 +6,7 @@ import { BookMarked, ChevronLeft, Ellipsis } from 'lucide-react';
 import { Suspense, useState } from 'react';
 
 import { useRemembered } from '../data/remembered.ts';
+import { repoName } from '../data/repo-name.ts';
 import { sidebarOpen } from '../sidebar/choices.ts';
 import { color, screen } from '../tokens.stylex.ts';
 import { buttonLook } from '../ui/button-look.ts';
@@ -13,7 +14,6 @@ import { Button, IconButton } from '../ui/button.tsx';
 import { part } from '../ui/part.ts';
 import { baseOf, changesQuery } from './changes-query.ts';
 import { Lines } from './lines.tsx';
-import { repoName } from './names.ts';
 
 const ChatMenu = part(() => import('./chat-menu.tsx'));
 const SandboxState = part(() => import('./sandbox-state.tsx'));

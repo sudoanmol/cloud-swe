@@ -20,8 +20,7 @@ export function showToasts(toasts: ToastManager) {
 export const showError = (error: unknown) =>
   toast((toasts) =>
     toasts.add({
-      title: 'Something went wrong',
-      description: error instanceof Error ? error.message : undefined,
+      title: error instanceof Error ? error.message : 'Something went wrong.',
       priority: 'high',
     }),
   );

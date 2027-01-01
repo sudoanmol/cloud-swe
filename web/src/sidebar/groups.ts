@@ -18,10 +18,14 @@ export function isWorking({ run }: Pick<SessionSummary, 'run'>) {
   }
 }
 
+/** What a person has to answer or look at before it goes on. */
+const isStuck = (chat: SessionSummary) =>
+  chat.run.kind === 'uncertain' || (chat.run.kind === 'failed' && !isWorking(chat));
+
 type Status = { text: string; tone: 'attention' | 'working' | 'danger' | 'quiet' };
 
-/** What a chat's row says about it. */
-export function statusOf(chat: Pick<SessionSummary, 'run' | 'openRequests'>): Status {
+/** What a chat's row says about it: nothing when it is done, which most chats are. */
+export function statusOf(chat: Pick<SessionSummary, 'run' | 'openRequests'>): Status | undefined {
   const { run } = chat;
   if (chat.openRequests > 0) return { text: 'Question', tone: 'attention' };
 
@@ -43,7 +47,7 @@ export function statusOf(chat: Pick<SessionSummary, 'run' | 'openRequests'>): St
     case 'cancelled':
       return { text: 'Stopped', tone: 'quiet' };
     case 'completed':
-      return { text: 'Done', tone: 'quiet' };
+      return undefined;
     case 'idle':
       return { text: 'Not started', tone: 'quiet' };
   }
@@ -59,8 +63,8 @@ const isOfRepo = ({ baseRepo }: Pick<SessionSummary, 'baseRepo'>, repo: RepoFilt
   repo === null || (baseRepo?.url ?? 'none') === repo;
 
 /**
- * The chats that aren't settled, newest first: those that wait for the person, which is every one that isn't at work, and
- * those at work. A subagent is under the chat it works for, while it works or asks: otherwise its work is in that chat's
+ * The chats that aren't settled, newest first: those that can't go on without the person, those at work, and the rest,
+ * which are done or not begun. A subagent is under the chat it works for, while it works or asks: otherwise its work is in that chat's
  * hands. One whose chat isn't here stands alone.
  */
 export function groupsOf(sessions: readonly SessionSummary[], repo: RepoFilter) {
@@ -82,23 +86,30 @@ export function groupsOf(sessions: readonly SessionSummary[], repo: RepoFilter) 
     if (head === chat && chat.parentId && !isShown) families.delete(chat.id);
   }
 
-  const needsYou: Family[] = [];
-  const working: Family[] = [];
+  const groups = { needsYou: [] as Family[], rest: [] as Family[], working: [] as Family[] };
 
   for (const family of families.values()) {
     if (!isOfRepo(family.chat, repo)) continue;
     const all = [family.chat, ...family.subagents];
-    const isBusy = all.some(isWorking) && !all.some(({ openRequests }) => openRequests > 0);
-    (isBusy ? working : needsYou).push(family);
+    if (all.some(({ openRequests }) => openRequests > 0)) groups.needsYou.push(family);
+    else if (all.some(isWorking)) groups.working.push(family);
+    else if (all.some(isStuck)) groups.needsYou.push(family);
+    else groups.rest.push(family);
   }
 
-  return { needsYou, working };
+  return groups;
 }
 
-/** The repositories to filter by, by name: those of the chats, and the one chosen, even when its last chat is gone. */
-export function reposOf(sessions: readonly SessionSummary[], chosen: RepoFilter) {
+/**
+ * What there is to filter by: the repositories of the chats by name, and none. The chosen one is there even when its last
+ * chat is gone. Empty when it would change nothing.
+ */
+export function filtersOf(sessions: readonly SessionSummary[], chosen: RepoFilter) {
   const names = new Map(sessions.flatMap(({ baseRepo }) => (baseRepo ? [[baseRepo.url, baseRepo.name] as const] : [])));
   if (chosen && chosen !== 'none' && !names.has(chosen)) names.set(chosen, chosen.replace(/^https:\/\/[^/]+\//, ''));
+  const filters = [...names].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  if (chosen === 'none' || sessions.some(({ baseRepo }) => !baseRepo))
+    filters.push({ value: 'none', label: 'No repository' });
 
-  return [...names].map(([url, name]) => ({ url, name })).sort((a, b) => a.name.localeCompare(b.name));
+  return filters.length > 1 || chosen !== null ? filters : [];
 }

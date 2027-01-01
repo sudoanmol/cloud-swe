@@ -3,6 +3,7 @@ import * as stylex from '@stylexjs/stylex';
 import { Link, useMatch } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { repoName } from '../data/repo-name.ts';
 import { color, radius, screen } from '../tokens.stylex.ts';
 import { ago, useNow } from '../ui/time.ts';
 import { statusOf } from './groups.ts';
@@ -97,11 +98,11 @@ const styles = stylex.create({
 const maskOf = (buttons: number) =>
   `linear-gradient(to left, transparent ${buttons * 32 - 6}px, black ${buttons * 32 + 26}px)`;
 
-/** What a chat is at, in a word or two. */
-export function StatusText({ chat }: { chat: Pick<SessionSummary, 'run' | 'openRequests'> }) {
-  const { text, tone } = statusOf(chat);
+/** What a chat is at, in a word or two, if that is worth one. */
+export function StatusText({ chat }: { chat: SessionSummary }) {
+  const status = chat.settledAt === null ? statusOf(chat) : ({ text: 'Settled', tone: 'quiet' } as const);
 
-  return <span {...stylex.props(styles.status, styles[tone])}>{text}</span>;
+  return status && <span {...stylex.props(styles.status, styles[status.tone])}>{status.text}</span>;
 }
 
 type Props = {
@@ -121,7 +122,7 @@ export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
     select: ({ params }) => params.id === chat.id,
   });
   const isSettled = chat.settledAt !== null;
-  const hasStatus = !isSettled && !isSaid;
+  const hasStatus = !isSettled && !isSaid && statusOf(chat) !== undefined;
   const fades = actions && styles.fades(maskOf(actions.length));
 
   return (
@@ -142,7 +143,7 @@ export function ChatRow({ chat, isUnder, isSaid, actions }: Props) {
         {(hasStatus || chat.baseRepo) && (
           <span {...stylex.props(styles.second, fades)}>
             {hasStatus && <StatusText chat={chat} />}
-            {chat.baseRepo && <span {...stylex.props(styles.repo)}>{chat.baseRepo.name}</span>}
+            {chat.baseRepo && <span {...stylex.props(styles.repo)}>{repoName(chat.baseRepo.url)}</span>}
           </span>
         )}
       </Link>

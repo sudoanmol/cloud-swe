@@ -24,7 +24,7 @@ export function Account() {
   const { mutate, isPending } = useMutation({ mutationFn: signOut });
 
   return (
-    <div {...stylex.props(setup.panel, setup.line)}>
+    <div {...stylex.props(setup.line)}>
       <img src="/v1/account/avatar" alt="" width={36} height={36} {...stylex.props(styles.face)} />
       <div {...stylex.props(setup.about)}>
         <p {...stylex.props(setup.name)}>{account?.name || account?.login}</p>

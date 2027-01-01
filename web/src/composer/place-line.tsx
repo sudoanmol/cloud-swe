@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { BookMarked, Braces, ChevronDown, GitBranch } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { repoName } from '../data/repo-name.ts';
 import { pickerLook } from '../ui/picker-look.ts';
 import { useChosenEnvironment, useChosenRepo } from './chosen-places.ts';
 
@@ -33,7 +34,7 @@ export function PlaceLine({ isOpen, onPress }: { isOpen: boolean; onPress: () =>
   const repo = useChosenRepo();
   const environment = useChosenEnvironment();
   // Whose it is shows in the list, and here it would take the room of what tells one from another.
-  const name = repo ? repo.name.slice(repo.name.lastIndexOf('/') + 1) : 'No repository';
+  const name = repo ? repoName(repo.url) : 'No repository';
   const all = [name, repo?.branch, environment].filter(Boolean).join(', ');
 
   return (

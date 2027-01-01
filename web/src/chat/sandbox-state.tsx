@@ -59,7 +59,7 @@ export default function SandboxState(sandbox: SandboxFacts) {
         >
           <Popover.Popup aria-label="Sandbox" {...stylex.props(popup.box, popup.medium, styles.card)}>
             <span {...stylex.props(styles.name)}>{name}</span>
-            <span {...stylex.props(styles.about)}>{about}</span>
+            {about && <span {...stylex.props(styles.about)}>{about}</span>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

@@ -136,7 +136,7 @@ test('the settings open over the page, and going back closes them', async ({ pag
   if (!isMobile) await page.goto(path);
   const before = page.url();
   await open.click();
-  await expect(dialog.getByRole('tabpanel', { name: 'GitHub' })).toContainText('octo/payments-api');
+  await expect(dialog.getByRole('tabpanel', { name: 'GitHub' })).toContainText('payments-api');
   await dialog.getByRole('tab', { name: 'Models' }).click();
   await expect(page).toHaveURL(/settings=models/);
   await expect(dialog.getByRole('region', { name: 'API keys' })).toContainText('Anthropic');

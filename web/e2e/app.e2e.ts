@@ -98,7 +98,7 @@ test('an error without a place on the page is a message that can be put away', a
   await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeVisible();
   await page.evaluate(() => void Promise.reject(new Error('Nobody caught this')));
   // There is a second one, for screen readers only.
-  const message = page.locator('p', { hasText: 'Nobody caught this' });
+  const message = page.locator('h2', { hasText: 'Nobody caught this' });
   await expect(message).toBeInViewport({ ratio: 1 });
   await page.getByLabel('Dismiss').click();
   await expect(message).toHaveCount(0);
@@ -128,7 +128,7 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   await expect(row(page, `${mark} ask me`)).toContainText('Question');
   await expect(shelf(page, 'Working').getByText(`About ${mark} take long`)).toBeVisible();
   const quick = row(page, `${mark} be quick`);
-  await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
+  await expect(shelf(page, 'Other chats').getByText(`About ${mark} be quick`)).toBeVisible();
   // The buttons of a row are for who has a pointer.
   if (isMobile) return;
 
@@ -141,7 +141,7 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   await expect(settled).toBeVisible();
   await quick.hover();
   await quick.getByRole('button', { name: 'Reopen' }).click();
-  await expect(shelf(page, 'Needs you').getByText(`About ${mark} be quick`)).toBeVisible();
+  await expect(shelf(page, 'Other chats').getByText(`About ${mark} be quick`)).toBeVisible();
 
   await quick.hover();
   await quick.getByRole('button', { name: 'Settle' }).click();

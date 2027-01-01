@@ -149,7 +149,7 @@ test.describe('without a service worker', () => {
     await page.route('**/messages', (route) => route.fulfill({ status: 409, json: { error } }));
     await reply(page).fill('One more');
     await send(page).click();
-    await expect(page.locator('p', { hasText: error.message })).toBeVisible();
+    await expect(page.locator('h2', { hasText: error.message })).toBeVisible();
     await expect(reply(page)).toHaveValue('One more');
     await expect(transcript(page).getByText('One more')).toHaveCount(0);
   });

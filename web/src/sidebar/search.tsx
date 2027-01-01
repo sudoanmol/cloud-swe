@@ -8,6 +8,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { api } from '../data/api.ts';
+import { repoName } from '../data/repo-name.ts';
 import { sessionsQuery } from '../live/sessions.ts';
 import { color, radius, screen } from '../tokens.stylex.ts';
 import { popup } from '../ui/popup.ts';
@@ -184,8 +185,8 @@ export default function SearchDialog({ isOpen, onClose }: { isOpen: boolean; onC
                     <span {...stylex.props(popup.hint)}>{ago(session.updatedAt, now)}</span>
                   </span>
                   <span {...stylex.props(styles.second)}>
-                    {session.settledAt === null ? <StatusText chat={session} /> : <span>Settled</span>}
-                    {session.baseRepo && <span>{session.baseRepo.name}</span>}
+                    <StatusText chat={session} />
+                    {session.baseRepo && <span>{repoName(session.baseRepo.url)}</span>}
                     {match.field === 'preview' && <span {...stylex.props(popup.text)}>{match.snippet}</span>}
                   </span>
                 </Autocomplete.Item>

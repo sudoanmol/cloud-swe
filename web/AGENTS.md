@@ -47,7 +47,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
 - **What opens is a file of its own:** a menu, a dialog, the search, the form and the toasts. Base UI's popups alone would take a third of the first visit's limit. A picker shows a button that looks the same until its code is there, and keeps a press. What a toast says is kept too (`src/ui/toast.ts`).
-- **The sidebar leaves out no chat that isn't settled.** "Needs you" holds each one that isn't at work, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.
+- **The sidebar leaves out no chat that isn't settled.** "Needs you" holds those that can't go on without the person, the rest stand below it without a heading, "Working" and "Settled" lie at its bottom, and settled ones are asked for a page at a time.
 - **A phone shows the list or a page, never both:** `/` is the list there, and a computer shows a new chat beside it.
 - **A phone has the computer's sizes of text, buttons and fields** (2026-12-31). A small button only takes a finger's touch a little around it (`src/ui/button-look.ts`), and the rows of a menu are 4 pixels higher. `src/main.tsx` keeps iOS from zooming into a field because of its small text.
 - **What can't be undone is red,** in a menu too (2026-12-31, `popup.danger`).

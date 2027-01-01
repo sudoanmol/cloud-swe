@@ -22,9 +22,9 @@ test('an awake sandbox says when it falls asleep, if that is known', () => {
     return sandboxOf({ state: 'running', sleepsAt }, now).about;
   };
 
-  expect(about()).toBe('It falls asleep by itself when nothing needs it.');
-  expect(about(14.5)).toMatch(/^It falls asleep in 14 minutes, at .*\d:\d\d.*, unless something needs it\.$/);
-  expect(about(1)).toMatch(/^It falls asleep in a minute, at /);
-  expect(about(120)).toMatch(/^It falls asleep in 2 hours, at /);
-  expect(about(0.5)).toBe('It falls asleep any moment now.');
+  expect(about()).toBeUndefined();
+  expect(about(14.5)).toBe('Falls asleep in 14 minutes.');
+  expect(about(1)).toBe('Falls asleep in a minute.');
+  expect(about(120)).toBe('Falls asleep in 2 hours.');
+  expect(about(0.5)).toBe('Falls asleep any moment now.');
 });

@@ -197,11 +197,11 @@ function ProviderRow({ provider }: { provider: ModelProvider }) {
 }
 
 /** Whose models the agents run on: a plan that is paid already, or a key that pays by use. */
-export function Providers() {
+export function Providers({ isCard }: { isCard?: boolean }) {
   return GROUPS.map((group) => (
     <section key={group.name} aria-label={group.name} {...stylex.props(styles.group)}>
       <h2 {...stylex.props(setup.group)}>{group.name}</h2>
-      <ul {...stylex.props(setup.panel)}>
+      <ul {...stylex.props(isCard && setup.card)}>
         {group.providers.map((provider) => (
           <ProviderRow key={provider} provider={provider} />
         ))}
@@ -225,7 +225,7 @@ export function ModelStep({ onBack }: { onBack: () => void }) {
     <>
       <h1 {...stylex.props(setup.title)}>Connect a model</h1>
       <p {...stylex.props(setup.subtitle)}>One is enough to start.</p>
-      <Providers />
+      <Providers isCard />
       <div {...stylex.props(setup.actions)}>
         <Button size="large" onClick={onBack}>
           Back

@@ -73,7 +73,7 @@ const KINDS = [
   {
     value: 'network',
     label: 'Network',
-    about: 'For API keys. It is added to requests outside the sandbox, so the agent never sees it.',
+    about: 'For API keys. The agent never sees it.',
   },
 ] satisfies { value: Kind; label: string; about: string }[];
 const PATHS = { normal: 'variables', network: 'network-secrets' } satisfies Record<Kind, string>;

@@ -13,8 +13,9 @@ export const setup = stylex.create({
   },
   subtitle: { marginBottom: 26, color: color.inkMuted, fontSize: 15, lineHeight: '23px' },
   group: { marginBottom: 8, color: color.inkMuted, fontSize: 13, fontWeight: 500 },
-  panel: {
-    width: '100%',
+  // On the clouds. In the settings the window around them is enough, so there they have neither edge nor inset.
+  card: {
+    '--inset': '16px',
     overflow: 'hidden',
     backgroundColor: color.raised,
     borderColor: color.lineStrong,
@@ -28,7 +29,14 @@ export const setup = stylex.create({
     borderTopStyle: 'solid',
     borderTopWidth: { default: 1, ':first-child': 0 },
   },
-  line: { display: 'flex', alignItems: 'center', gap: 14, minHeight: 56, paddingBlock: 12, paddingInline: '16px 12px' },
+  line: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 56,
+    paddingBlock: 12,
+    paddingInline: 'var(--inset, 0px)',
+  },
   mark: { display: 'flex', flexShrink: 0, justifyContent: 'center', width: 20, color: color.ink },
   about: { flexGrow: 1, minWidth: 0 },
   name: { fontSize: 14, fontWeight: 500, lineHeight: '20px' },
@@ -38,7 +46,6 @@ export const setup = stylex.create({
     alignItems: 'center',
     flexShrink: 0,
     gap: 6,
-    paddingInlineEnd: 6,
     color: color.done,
     fontSize: 13,
     fontWeight: 500,
@@ -48,7 +55,10 @@ export const setup = stylex.create({
     flexDirection: 'column',
     gap: 10,
     paddingBlock: '0 16px',
-    paddingInline: { default: '50px 16px', [screen.phone]: 16 },
+    paddingInline: {
+      default: 'calc(34px + var(--inset, 0px)) var(--inset, 0px)',
+      [screen.phone]: 'var(--inset, 0px)',
+    },
   },
   form: { display: 'flex', gap: 8 },
   // As high as the field.

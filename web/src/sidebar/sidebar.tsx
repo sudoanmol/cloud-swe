@@ -16,7 +16,7 @@ import { ChoiceMenu } from '../ui/picker.tsx';
 import { DeleteButton, SettleButton } from './chat-actions.tsx';
 import { ChatRow } from './chat-row.tsx';
 import { repoFilter, settledOpen, sidebarOpen, workingOpen } from './choices.ts';
-import { type Family, groupsOf, isWorking, reposOf } from './groups.ts';
+import { type Family, filtersOf, groupsOf, isWorking } from './groups.ts';
 
 const styles = stylex.create({
   column: {
@@ -98,6 +98,8 @@ const styles = stylex.create({
     outlineWidth: 2,
     userSelect: 'none',
   },
+  // Without a name, so the space says that they are no part of what is above.
+  rest: { paddingTop: 18 },
   count: { fontVariantNumeric: 'tabular-nums', fontWeight: 400 },
   chevron: { marginLeft: 'auto', transitionDuration: '140ms', transitionProperty: 'transform' },
   turned: { transform: 'rotate(90deg)' },
@@ -185,8 +187,7 @@ function Families({ families, isBusy }: { families: readonly Family[]; isBusy?: 
             key={one.id}
             chat={one}
             isUnder={one !== chat}
-            // Done is what a chat under "Needs you" is, and working one under "Working", unless it says more.
-            isSaid={one.openRequests === 0 && (one.run.kind === 'completed' || (isBusy && one.run.kind === 'running'))}
+            isSaid={isBusy && one.run.kind === 'running'}
             actions={isWorking(one) ? undefined : [<SettleButton key="settle" id={one.id} isSettled={false} />]}
           />
         )),
@@ -222,14 +223,10 @@ function Settled({ chats, hasMore, isLoading, onMore }: SettledProps) {
   );
 }
 
-function Filter({ repos }: { repos: readonly { url: string; name: string }[] }) {
+function Filter({ filters }: { filters: readonly { value: string; label: string }[] }) {
   const [repo, setRepo] = useRemembered(repoFilter);
 
-  const options = [
-    { value: '', label: 'All repositories' },
-    ...repos.map(({ url, name }) => ({ value: url, label: name })),
-    { value: 'none', label: 'No repository' },
-  ];
+  const options = [{ value: '', label: 'All repositories' }, ...filters];
 
   return (
     <ChoiceMenu
@@ -274,13 +271,13 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
   const [repo] = useRemembered(repoFilter);
   const [, setOpen] = useRemembered(sidebarOpen);
   const sessions = data?.sessions ?? [];
-  const { needsYou, working } = groupsOf(sessions, repo);
+  const { needsYou, rest, working } = groupsOf(sessions, repo);
   // Asked for even while it is folded, to know whether there is anything to unfold. Another filter's stay until its own come.
   const settled = useInfiniteQuery({ ...settledQuery(repo), placeholderData: keepPreviousData });
   // One that was moved back is in the live list before this one has loaded again.
   const unsettled = new Set(sessions.map(({ id }) => id));
   const done = settled.data?.pages.flatMap((page) => page.sessions).filter(({ id }) => !unsettled.has(id)) ?? [];
-  const hasChats = sessions.length > 0 || done.length > 0;
+  const filters = filtersOf(sessions, repo);
 
   return (
     <div {...stylex.props(styles.column)}>
@@ -306,13 +303,18 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <SquarePen size={16} aria-hidden />
           New chat
         </Link>
-        {(hasChats || repo !== null) && <Filter repos={reposOf(sessions, repo)} />}
+        {filters.length > 0 && <Filter filters={filters} />}
       </div>
       <nav aria-label="Chats" {...stylex.props(styles.lists)}>
         {needsYou.length > 0 && (
           <section aria-label="Needs you">
             <h2 {...stylex.props(styles.label)}>Needs you</h2>
             <Families families={needsYou} />
+          </section>
+        )}
+        {rest.length > 0 && (
+          <section aria-label="Other chats" {...stylex.props(styles.rest)}>
+            <Families families={rest} />
           </section>
         )}
         {working.length > 0 && (
