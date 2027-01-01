@@ -3,17 +3,12 @@ import test from 'node:test';
 
 import { Account } from '../src/account.ts';
 
-const github = {
-  id: '42',
-  login: 'octo',
-  name: 'Octo Cat',
-  avatarUrl: 'https://avatars.githubusercontent.com/u/42?v=4',
-};
+const github = { id: '42', login: 'octo', name: 'Octo Cat' };
 
-test('an account names a numeric GitHub ID and an avatar URL', () => {
+test('an account names a numeric GitHub ID', () => {
   assert.ok(Account.safeParse({ github }).success);
 
-  for (const bad of [{ id: 'octo' }, { id: '' }, { avatarUrl: 'not a url' }, { name: '' }]) {
+  for (const bad of [{ id: 'octo' }, { id: '' }, { name: '' }]) {
     assert.equal(Account.safeParse({ github: { ...github, ...bad } }).success, false, JSON.stringify(bad));
   }
 

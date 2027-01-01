@@ -10,7 +10,7 @@ export type Scripted =
   | { do: 'background'; ms: number; wake: boolean }
   | { do: 'delegate'; wait: boolean; turns: Turn[] }
   | { do: 'message'; turns: Turn[] }
-  | { do: 'cancel task' | 'stop command' | 'ask' };
+  | { do: 'cancel task' | 'stop command' | 'ask' | 'show' };
 
 /** One answer of a scripted model. `isFull` says that the chat has no room for another. */
 export type Turn = { calls: Scripted[]; ms: number; isFull: boolean };
@@ -19,7 +19,7 @@ export type Step =
   | { kind: 'say'; chat: number; mode: 'reject' | 'steer' | 'followUp'; turns: Turn[] }
   /** To one at work, so that it waits there. */
   | { kind: 'say to subagent'; chat: number; mode: 'steer' | 'followUp'; turns: Turn[] }
-  | { kind: 'stop' | 'archive' | 'unarchive'; chat: number }
+  | { kind: 'stop' | 'settle' | 'unsettle'; chat: number }
   /** The person may be done with the chat then, though the agent hasn't read the answer. */
   | { kind: 'answer'; chat: number; isPutAway: boolean }
   /** Whoever sees it may stop the run before the server knows. */
@@ -58,6 +58,7 @@ const work = often<Scripted>(6, fc.record({ do: fc.constant('work'), ms: workMs,
 
 const ownCalls: Choice<Scripted>[] = [
   often(3, fc.constant({ do: 'ask' })),
+  often(1, fc.constant({ do: 'show' })),
   often(3, fc.record({ do: fc.constant('background'), ms: workMs, wake: fc.boolean() })),
   // Such as a dev server, which never ends.
   often(1, fc.constant({ do: 'background', ms: 100_000_000_000, wake: false })),
@@ -92,8 +93,8 @@ const waits = often<Step>(
 const others: Choice<Step>[] = [
   often(3, fc.record({ kind: fc.constant('answer'), chat, isPutAway: fc.boolean() })),
   often(3, fc.record({ kind: fc.constant('stop'), chat })),
-  often(3, fc.record({ kind: fc.constant('archive'), chat })),
-  often(1, fc.record({ kind: fc.constant('unarchive'), chat })),
+  often(3, fc.record({ kind: fc.constant('settle'), chat })),
+  often(1, fc.record({ kind: fc.constant('unsettle'), chat })),
   often(
     3,
     fc.record({

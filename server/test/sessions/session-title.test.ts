@@ -143,7 +143,7 @@ test(
       answer();
       const generated = generatedTitle(text);
       await stream.until((state) => state.session.title === generated);
-      await stream.close();
+      stream.close();
       assert.equal((await rig.snapshot(session.id)).session.title, generated);
       await waitFor(
         () => listed(session.id),

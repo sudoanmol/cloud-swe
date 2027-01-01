@@ -2,7 +2,7 @@
 
 How to deploy the server to a machine of your own, back it up and bring it back. How it starts and stops: [`architecture.md`](../docs/architecture.md#starting-and-stopping).
 
-**You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. The phone joins the same network. Below, `my-server` stands for the machine's SSH name.
+**You need** a Linux machine with systemd that you reach over SSH and that lets you use `sudo` without a password, with `curl`, `python3` and `restic` 0.17 or later installed (`apt install curl python3 restic`, on Debian 13 or Ubuntu 25.04 and newer), on a [Tailscale](https://tailscale.com) network that has HTTPS certificates turned on. Every device you use it from joins the same network. Below, `my-server` stands for the machine's SSH name.
 
 ## Deploy
 
@@ -11,16 +11,15 @@ deploy/deploy.sh my-server          # HEAD, which must be committed
 deploy/deploy.sh my-server 1a2b3c4  # any commit, such as the one before a bad deploy
 ```
 
-It sends the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start. So does one that doesn't know the `WORKSPACE_BACKEND` in the settings, so change that first. Run a [backup](#backups) before such a deploy. A server that can't read its database leaves it as it is and stops, and the deploy ends with its log and "does not answer".
+It builds the web app on your machine, which needs Bun, sends it with the commit to `/opt/cloud-swe/releases/<commit>`, installs the Bun version from `.bun-version` and the locked dependencies, restarts the service and waits until it answers. The three newest releases stay. Chats that were running go on after the restart. A database never goes back to an older layout: after a deploy with a new migration, an older commit refuses to start. So does one that doesn't know the `WORKSPACE_BACKEND` in the settings, so change that first. Run a [backup](#backups) before such a deploy. A server that can't read its database leaves it as it is and stops, and the deploy ends with its log and "does not answer".
 
 That answer says nothing about sandboxes. So before a deploy that changes how they are made or reached, run the [live tests](../server/AGENTS.md#test-flags) of the provider in use, and after it have a new chat clone a repository.
 
 The first run stops before starting anything, because the settings below don't exist yet. Create them, then deploy again.
 
-- **Address:** `https://<machine>.<tailnet>.ts.net:8787`, on the tailnet only. Funnel can't make this port public.
+- **Address:** `https://<machine>.<tailnet>.ts.net:8787`, for the web app and the API, on the tailnet only. Funnel can't make this port public. Any device there can open the page, and only your GitHub account gets further.
 - **Log:** `deploy/logs.sh my-server` shows the last hour, and more with its options.
 - **Stop, start:** `ssh my-server sudo systemctl stop cloud-swe`, then `start`
-- **The app:** put the address in `ios/.server-url`, which Git ignores, and run `ios/scripts/install-on-phone.sh`.
 
 ## Settings
 
@@ -43,7 +42,7 @@ The deploy then needs Go and [rustup](https://rustup.rs) on your machine, and do
 - It makes that service's keys once, in `/var/lib/cloud-swe-tunnels`. The backup has them. On a new machine there are new ones until you restore those, and a sandbox made before then can't use its network secrets.
 - It saves the snapshot that sandboxes start from, `BOAT_SNAPSHOT`, whenever something in it has changed, or its name or the key. That takes a start and about a minute. If it fails, the server and the tunnels stay as they were. To have it made again, for a newer image of Boat's, delete `/opt/cloud-swe/boat-snapshot` and deploy.
 
-Two servers on one account need a `BOAT_SNAPSHOT` each.
+Two servers on one account need a `BOAT_SNAPSHOT` each. A local server, on a Mac or Linux, can be one of them: [`scripts/dev-boat.sh`](../scripts/dev-boat.sh) runs the service and saves the snapshot.
 
 ## Your own skills
 
@@ -66,7 +65,7 @@ The address must be on the internet or on the machine itself: `cloud-swe.service
 
 ## Backups
 
-`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy, the images and the keys of the tunnels to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
+`cloud-swe-backup.timer` runs `backup.py` every hour. It copies the database while the server runs, and sends the copy, the files of the chats and the keys of the tunnels to an encrypted restic repository. It keeps 48 hourly, 30 daily and 12 weekly backups, so a deleted chat is gone from the last of them after 12 weeks.
 
 - **Did it run?** `ssh my-server systemctl list-timers cloud-swe-backup.timer` and `ssh my-server sudo journalctl -u cloud-swe-backup -n 20`
 - **Run one now:** `ssh my-server sudo systemctl start cloud-swe-backup`
@@ -105,7 +104,7 @@ A backup with a `sessions` folder beside its `state.db` has an older layout, whi
 
 With another `MASTER_KEY` than the one the backup was made under, the chats are all there, but every model key, environment and MCP server has to be entered again.
 
-## A lost phone
+## A lost device
 
 Remove it from the tailnet first, in Tailscale's admin console: without the tailnet its sign-in reaches nothing. Then sign every device out, as root on the server:
 

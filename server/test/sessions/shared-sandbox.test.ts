@@ -12,6 +12,7 @@ import {
   setNetworkSecret,
   setVariable,
 } from '../../src/environments/environments.ts';
+import { knownSecrets } from '../../src/sessions/session-host.ts';
 import { background, commands, FAST_COMMANDS } from '../support/background-rig.ts';
 import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
@@ -431,29 +432,27 @@ test('when the sandbox is replaced for one chat, another that waits for a comman
   }
 });
 
-test('a chat is not deleted while its subagent is in use, which then can still answer without a sandbox', async () => {
-  const old = new Date(0).toISOString();
-  const rests = (rig: Rig, chat: string) =>
-    rig
-      .services()
-      .db.sql.query("UPDATE sessions SET activity = json_set(activity, '$.updatedAt', ?) WHERE id = ?")
-      .run(old, chat);
+test('a chat is deleted with its subagents, and not while one of them works', async () => {
+  await using rig = await family();
+  const letGo = await thinking(rig, rig.child);
+  assert.deepEqual(await rig.removeRefusal(rig.id), { status: 409, code: 'session_not_idle' });
+  assert.equal(await rig.boxState(rig.workspace.id), 'running');
+  await letGo();
 
-  for (const leaves of [(rig: Rig, chat: string) => rig.archive(chat), rests]) {
-    await using rig = await family();
-    await rig.retire(rig.id);
-    await rig.services().sweep();
-    // Not while the subagent is in use: the sandbox would go, with what is only there.
-    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 200);
-    // Nor when it came into use after the sweep had made its list.
-    assert.equal(await rig.services().sessions.get(rig.id)?.remove(old), false);
-    await leaves(rig, rig.child);
-    await rig.services().sweep();
-    assert.equal((await rig.api(`/v1/sessions/${rig.id}`)).status, 404);
-    assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
-    assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
-    assert.equal(rig.creates().length, 1);
-  }
+  await rig.remove(rig.id);
+  await rig.services().sweep();
+  for (const one of [rig.id, rig.child]) assert.equal((await rig.api(`/v1/sessions/${one}`)).status, 404);
+  assert.equal(await rig.boxState(rig.workspace.id), 'deleted');
+});
+
+test('a subagent whose chat is gone still answers, without a sandbox', async () => {
+  await using rig = await family();
+  // No client can do it: a chat takes its subagents along.
+  rig.services().sessions.get(rig.id)?.deleteRow();
+  await rig.services().sweep();
+  assert.match(await rig.sh(rig.child, 'true'), /was deleted/);
+  assert.equal((await refusal(await rig.api(`/v1/sessions/${rig.child}/files`))).code, 'sandbox_deleted');
+  assert.equal(rig.creates().length, 1);
 });
 
 /** Has a chat work until `letGo`, without a command. */
@@ -505,6 +504,39 @@ test('a subagent at work brings the keys of the sandbox up to date', async () =>
   deleteNetworkSecret(db, 'dev', 'KEY');
   await waitFor(() => !sent().at(-1)?.includes('api.example.test'), Boolean);
   await letGo();
+});
+
+test('a chat that gets another environment has its variables and keys at once, and its subagents have too', async () => {
+  await using rig = await family();
+  const { db } = rig.services();
+  const place = { header: 'Authorization', format: 'Bearer {key}' };
+  putEnvironment(db, 'dev');
+  setVariable(db, 'dev', 'PLACE', 'the old place', { kind: 'client' });
+  setNetworkSecret(db, 'dev', 'KEY', { value: 'old', hosts: ['old.example.test'], ...place });
+  putEnvironment(db, 'live');
+  setVariable(db, 'live', 'PLACE', 'the new place', { kind: 'client' });
+  setNetworkSecret(db, 'live', 'KEY', { value: 'new', hosts: ['new.example.test'], ...place });
+  const change = (environment: string | null) => rig.update(rig.id, { environment });
+  const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).at(-1)?.body ?? '';
+
+  await change('dev');
+  assert.match(await rig.sh(rig.id, 'echo $PLACE'), /the old place/);
+  assert.match(sent(), /old\.example\.test/);
+
+  // With no command starting.
+  await change('live');
+  await waitFor(() => /new\.example\.test/.test(sent()) && !/old\.example\.test/.test(sent()), Boolean);
+  assert.match(await rig.sh(rig.child, 'echo $PLACE'), /the new place/);
+  assert.match(rig.bodies.at(-1) ?? '', /uses the environment `live`/);
+  assert.match(await rig.sh(rig.id, 'echo $PLACE'), /the new place/);
+  assert.match(rig.bodies.at(-1) ?? '', /The environment changed\. It is now/);
+  // The transcript still has a value of the one before.
+  assert.ok(knownSecrets(rig.services(), rig.id).includes('the old place'));
+
+  await change(null);
+  await waitFor(() => !/example\.test/.test(sent()), Boolean);
+  assert.match(await rig.sh(rig.id, 'echo "[$PLACE]"'), /\[\]/);
+  assert.match(rig.bodies.at(-1) ?? '', /has no environment any more/);
 });
 
 test('only so many subagents work in a sandbox at once, however they are started', async () => {

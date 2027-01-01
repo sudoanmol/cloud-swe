@@ -1,0 +1,40 @@
+{
+  "name": "web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun x --bun vite",
+    "build": "bun x --bun vite build && bun scripts/budget.ts",
+    "typecheck": "bun check && bun check --project worker",
+    "e2e": "bun x --bun playwright test",
+    "doctor": "bun x --bun react-doctor --no-score --no-supply-chain --yes --blocking warning"
+  },
+  "devDependencies": {
+    "@babel/core": "8.1.9",
+    "@base-ui/react": "1.10.0",
+    "@cloud-swe/protocol": "workspace:*",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@pierre/diffs": "1.7.3",
+    "@pierre/highlights": "0.7.0",
+    "@pierre/trees": "1.5.0",
+    "@pierre/words": "0.3.0",
+    "@playwright/test": "1.66.1",
+    "@rolldown/plugin-babel": "0.3.2",
+    "@shadcn/react": "0.3.1",
+    "@stylexjs/stylex": "0.19.2",
+    "@stylexjs/unplugin": "0.19.2",
+    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/router-plugin": "1.170.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "babel-plugin-react-compiler": "1.0.0",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-doctor": "0.9.23",
+    "react-dom": "19.3.1",
+    "vite": "8.4.5"
+  }
+}

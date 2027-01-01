@@ -4,7 +4,7 @@ For `server/` and its models in `specs/`. The root [`AGENTS.md`](../AGENTS.md) a
 
 ## Where things go
 
-One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The loose files wire them together, and `telemetry.ts` traces what they do; any folder may import it.
+One folder per feature in `server/src/`, and a folder imports only from the ones above it in this list (`scripts/check-folders.mjs`, run by `bun run lint`). The loose files wire them together, `web-app.ts` serves what `web/` built, and `telemetry.ts` traces what they do; any folder may import it.
 
 | Folder          | Holds                                                                        |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -18,11 +18,11 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 | `guidance/`     | `AGENTS.md` files and skills: what the agent is told as it goes              |
 | `git/`          | Cloning, a chat's repositories                                               |
 | `files/`        | The app's file and changes views                                             |
-| `images/`       | Uploads, tool images, what the model gets                                    |
+| `attachments/`  | Uploads of any file, tool images, what the model and the sandbox get         |
 | `prompts/`      | Text the model reads                                                         |
 | `mcp/`          | MCP servers: connections, sign-in, their tools' calls, the catalog           |
 | `tools/`        | Files, `bash`, questions, `web/`, and the list of all tools                  |
-| `sessions/`     | The chat itself: messages, cancel, rewind, stream, list, search, title       |
+| `sessions/`     | The chat itself: messages, cancel, rewind, live socket, list, search, title  |
 
 ## Working rules
 
@@ -32,7 +32,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **API errors** are added only to `API_ERRORS` in `server/src/lib/errors.ts`, in plain words, with no internals or upstream text.
 - **Storage:** never `await` inside `db.transaction`, and never write a value read before an `await`. A `record` column goes through its schema on every read and write. A deployed migration is never edited: add one at the end.
 - **Stored records** are defined beside the code that writes them. A `z.object` drops a key it no longer knows. A `z.strictObject` refuses the whole row, so removing a field from one needs a migration.
-- **Effect is the only tool for concurrency primitives:** use Effect (or the helpers in `lib/concurrency.ts` and `lib/job.ts`) for all timers, sleeps, polling, retries, timeouts, races, streams, TTL caches, keyed locks, and single-flight coordination — never `setTimeout`, `setInterval`, `Bun.sleep`, or hand-rolled promise chains. Keep Hono routes and single-shot `async`/`await` calls (with `AbortSignal`) plain, and keep database code plain and synchronous. What must survive a restart is a row in `state.db`, never a fiber. An aborted call may still have happened: look it up by its ID.
+- **Effect is the only tool for concurrency primitives:** use Effect (or the helpers in `lib/concurrency.ts` and `lib/job.ts`) for all timers, sleeps, polling, retries, timeouts, races, streams, TTL caches, keyed locks, and single-flight coordination — never `setTimeout`, `setInterval`, `Bun.sleep`, or hand-rolled promise chains. Keep routes and single-shot `async`/`await` calls (with `AbortSignal`) plain, and keep database code plain and synchronous. What must survive a restart is a row in `state.db`, never a fiber. An aborted call may still have happened: look it up by its ID.
 - **Log** through `logFault` and `logEvent`, one line of JSON each.
 - **Text the model reads** isn't tested by `bun run test`, whose model is scripted. Say when a change there wasn't tried on a real one.
 
@@ -73,7 +73,7 @@ Each swaps one double for the real service and needs its variables: `bun --env-f
 | `--anthropic`, `--google`, `--openai`, `--opencode`, `--opencode-go` | That provider's models                                            | Cents       |
 | `--github --anthropic`                                               | Also a real model in a sandbox with real GitHub, secrets included | About $0.05 |
 
-Boat has no flag: its test must run beside the service that holds the tunnels, on Linux. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
+Boat has no flag: its test must run beside the service that holds the tunnels: a deployed one, or `scripts/dev-boat.sh` with its `TUNNELS_SOCKET` and `BOAT_SNAPSHOT`. In `server/`: `BOAT_API_KEY=… bun test --timeout 300000 ./test/live/boat-live.test.ts`. It takes six of the plan's starts.
 
 Run the last after changing `prompts/environment.md` or the `request_network_secret` tool.
 

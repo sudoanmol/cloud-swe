@@ -68,5 +68,5 @@ export const pendingMessages = ({ inputs }: Pick<RunHost, 'inputs'>, conversatio
       status: status === 'queued' ? 'queued' : 'running',
       from,
       text,
-      attachments: attachments.map(({ id }) => id),
+      attachments,
     }));

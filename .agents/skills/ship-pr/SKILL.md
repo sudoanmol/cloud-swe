@@ -29,7 +29,7 @@ If the task is an issue in Linear's Backlog, ask before starting: it was parked 
 
 ## 3. Implement
 
-Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`, `ios/`), and what `docs/decisions.md` says about the area, then make the change. Keep to the task.
+Read `AGENTS.md`, the `AGENTS.md` of each folder you touch (`protocol/`, `server/`), and what `docs/decisions.md` says about the area, then make the change. Keep to the task.
 
 Keep notes for the PR description as you go, because they are hard to rebuild at the end: each decision and the options you rejected, anything out of scope you noticed (for **Still to do**), limits you chose to accept, and anything the owner must do before merging. For a visible change, capture the before state now, ahead of your first edit.
 
@@ -71,7 +71,7 @@ gh pr create --base main --title "<commit-style title>" --body-file <file>
 - Write **In short** last, then reread it as the owner would, who hasn't seen the code: what is different for them, in two to four plain sentences.
 - **Before you merge** lists only what the owner must do or decide. Write `None.` rather than padding it.
 - **How it was checked** names the exact commands and what they showed, and what only Docker covered.
-- **Before / after**: for an iOS screen, take it with `agent-device screenshot <png>` (see [`ios/AGENTS.md`](../../../ios/AGENTS.md)). Upload images to the PR; never commit them.
+- **Before / after**: for a screen, take it in a headless browser, at a phone's and a computer's width. Upload images to the PR; never commit them.
 
 ## 7. Watch CI
 

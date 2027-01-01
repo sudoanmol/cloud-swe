@@ -16,10 +16,11 @@ import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 import { refusedChoice } from '../account/models.ts';
 import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
+import { hasEnvironment } from '../environments/environments.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
-import { startInitialClone } from '../git/clone.ts';
+import { firstClone } from '../git/clone.ts';
 import { bringCommits, leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
@@ -31,7 +32,6 @@ import {
   closeTask,
   type Delivery,
   dropMessages,
-  expired,
   heldReports,
   isHeld,
   type NewTask,
@@ -49,7 +49,7 @@ import { releaseSession, type SessionCreation, sessionCreation } from '../sandbo
 import { answerQuestion, questions } from '../tools/questions.ts';
 import { admitCancellation, dismissWork, executeCancellation } from './cancellation.ts';
 import { setUpSession } from './create.ts';
-import { events } from './events.ts';
+import type { ConversationSource } from './events.ts';
 import { keepAlive } from './keep-alive.ts';
 import { admitMessage, isShut, repeatedMessage } from './messages.ts';
 import { changeModel, readyProvider } from './pi-models.ts';
@@ -76,7 +76,8 @@ const CLOSE_WITHIN_MS = 10_000;
 export class SessionController {
   private readonly host: SessionHost;
   private readonly store: SessionHost['store'];
-  // Ends the open streams, and a wait for room.
+  private readonly sessions: SessionDeps['sessions'];
+  // Ends what clients follow here, and a wait for room.
   private readonly closing = new AbortController();
 
   private readonly keepAlive: Job;
@@ -91,6 +92,7 @@ export class SessionController {
     const changed = () => this.publish();
     this.host = sessionHost(deps, id, changed, () => this.keepAlive.watch());
     this.store = this.host.store;
+    this.sessions = deps.sessions;
     const { host, store } = this;
 
     this.followUps = {
@@ -112,7 +114,7 @@ export class SessionController {
     this.delivery = new Job({
       name: 'follow-up-delivery',
       step: async () => {
-        if (store.session()?.archivedAt) return false;
+        if (store.session()?.settledAt) return false;
         const owed = [await questions.deliverAll(this.followUps), await secretRequests.deliverAll(this.followUps)];
 
         return owed.some(Boolean);
@@ -147,7 +149,7 @@ export class SessionController {
     this.publish();
   }
 
-  /** Goes on with what is on its way to the session. In the archive nothing is taken in, so it is looked for again after that. */
+  /** Goes on with what is on its way to the session. A settled one takes nothing in, so it is looked for again after that. */
   private takeWaiting() {
     this.delivery.watch();
     this.arrivals.watch();
@@ -166,26 +168,21 @@ export class SessionController {
     await waitAtMost(CLOSE_WITHIN_MS, () => Promise.all([...jobs.map((job) => job.stop()), this.host.runner.close()]));
   }
 
-  /**
-   * Deletes the session for good if it is still to be deleted for `cutoff`; returns whether it did. Its row goes
-   * first, so every request answers 404 from then on, and its sandboxes pass to the sweep.
-   */
-  async remove(cutoff: string): Promise<boolean> {
-    const { store } = this;
+  /** Whether the session works, or will again without anyone writing to it. */
+  get isWorking(): boolean {
+    return isWorking(this.host, this.store.requireSession().conversationId);
+  }
 
-    const claimed = store.transaction(() => {
-      if (!expired(store.db, cutoff).includes(store.id)) return false;
-      releaseSession(store.db, store.id);
-      store.deleteSession();
+  /** Deletes the session's row, so every request answers 404 from then on, and passes its sandboxes to the sweep. */
+  deleteRow() {
+    releaseSession(this.store.db, this.store.id);
+    this.store.deleteSession();
+  }
 
-      return true;
-    });
-
-    if (!claimed) return false;
+  /** Stops what a deleted session still does, and deletes its images. */
+  async clear(): Promise<void> {
     await this.close();
     await this.host.attachments.removeAll();
-
-    return true;
   }
 
   /** Runs one request. A session deleted before or during it is that request's 404. */
@@ -212,7 +209,7 @@ export class SessionController {
     });
   }
 
-  /** Something a client sees may have changed: the list row is brought up to date, and every stream looks again. */
+  /** Something a client sees may have changed: the list row is brought up to date, and whoever follows it looks again. */
   publish() {
     try {
       if (this.store.session()) saveActivity(this.host);
@@ -244,13 +241,13 @@ export class SessionController {
   }
 
   /**
-   * Sets up the session's new sandbox before anything else uses it: it has its environment, and the clone of its
-   * repository is under way.
+   * Sets up the session's new sandbox before anything else uses it: it has its environment and the clone
+   * of its repository.
    */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
     await syncSandbox(this.host, sandbox);
 
-    if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
+    if (repo) await firstClone(this.host, sandbox, repo, this.closing.signal);
   }
 
   /** Makes the worktree that a subagent of this session works in. */
@@ -354,19 +351,17 @@ export class SessionController {
       conversationState(host, sessionProjection(host, workspace), conversation, window.read());
   }
 
-  /** The conversation's event stream, resumed after the entry `after` names when it can be. */
-  events(conversationId: string, after?: string): Promise<Result<Response>> {
-    return this.useConversation(conversationId, (conversation) => {
-      const source = {
+  /** What a client that follows the conversation is told from. */
+  follow(conversationId: string): Promise<Result<ConversationSource>> {
+    return this.useConversation(conversationId, (conversation) =>
+      success({
         read: this.reader(conversation),
         workspace: () => this.workspaceState(),
         waitsForRoom: () => this.host.workspaces.waitOf(this.store.place()?.workspaceId ?? '') !== undefined,
         subscribe: (listener: () => void) => this.host.live.subscribe(listener),
         closed: this.closing.signal,
-      };
-
-      return success(events(source, after, this.host.env.SSE_HEARTBEAT_MS));
-    });
+      }),
+    );
   }
 
   rewind(conversationId: string, request: RewindRequest) {
@@ -428,7 +423,7 @@ export class SessionController {
   private async takeArrivals(): Promise<boolean> {
     const { store, transcript } = this.host;
     let isLeft = false;
-    if (store.requireSession().archivedAt) return false;
+    if (store.requireSession().settledAt) return false;
 
     for (const delivery of arriving(store.db, store.id)) {
       if (delivery.isAwaited) {
@@ -491,25 +486,38 @@ export class SessionController {
     return this.use(() => sandboxRead(this.host, read));
   }
 
-  /** Renames, archives or unarchives the session, or picks its model; repeating a change changes nothing. */
-  update({ title, model, archived }: UpdateSessionRequest & { archived?: boolean }): Promise<Result<Session>> {
+  /**
+   * Renames, settles or unsettles the session, or picks its model or its environment; repeating a change changes nothing.
+   */
+  update({
+    title,
+    model,
+    environment,
+    settled,
+  }: UpdateSessionRequest & { settled?: boolean }): Promise<Result<Session>> {
     return this.use(async () => {
       const refused = model && refusedChoice(model);
       if (refused) return failure(refused);
       const { store, host } = this;
+      if (environment && !hasEnvironment(store.db, environment)) return failure('unknown_environment');
+      let others: string[] = [];
 
       const isChanged = store.transaction(() => {
-        if (archived && isWorking(host, store.requireSession().conversationId)) return false;
-        store.changeSession({ title, archived });
-        // A message from another agent would take it out of the archive.
-        if (archived) dropMessages(store.db, store.id);
+        if (settled && this.isWorking) return false;
+        store.changeSession({ title, settled });
+        // A message from another agent would unsettle it.
+        if (settled) dropMessages(store.db, store.id);
         if (model) changeModel(host, model);
+        if (environment !== undefined) others = store.changeEnvironment(environment);
 
         return true;
       });
 
       if (!isChanged) return failure('session_not_idle');
-      if (archived === false) this.takeWaiting();
+      if (settled === false) this.takeWaiting();
+      // The sandboxes get the keys at once, and lose the old ones, also with no command starting.
+      if (environment !== undefined) store.db.environmentChanged();
+      for (const id of others) this.sessions.changed(id);
       this.publish();
 
       return success(await this.view());

@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import { Account } from '@cloud-swe/protocol/account';
-import { APP_REDIRECT_URI, AuthToken } from '@cloud-swe/protocol/credentials';
+import { AuthToken } from '@cloud-swe/protocol/credentials';
+import { LIVE_CLOSED } from '@cloud-swe/protocol/live';
 
+import { liveSocket } from '../support/live-client.ts';
 import { refusal, storedText } from '../support/rig.ts';
 import { type TestServer, testServer, token as clientToken } from '../support/server.ts';
 
 const CALLBACK = 'https://cloud-swe.test/v1/auth/callback/github';
-
-/** A PKCE verifier and its S256 challenge, as the app makes them. */
-function pkce() {
-  const verifier = randomBytes(32).toString('base64url');
-
-  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
-}
 
 /** GitHub's code exchange and its API; the user token says which account signed in. */
 function github() {
@@ -56,8 +51,8 @@ function github() {
 type GitHub = ReturnType<typeof github>;
 
 /** Follows a browser through /login and back from GitHub with `code`; `changed` alters GitHub's answer. */
-async function signIn(server: TestServer, { seen }: GitHub, code: string, query = '', changed = { state: '' }) {
-  const login = await fetch(server.url(`/v1/auth/login${query}`), { redirect: 'manual' });
+async function signIn(server: TestServer, { seen }: GitHub, code: string, { state = '', show = '?show=token' } = {}) {
+  const login = await fetch(server.url(`/v1/auth/login${show}`), { redirect: 'manual' });
   assert.equal(login.status, 302);
   const authorize = new URL(login.headers.get('Location') ?? '');
   assert.equal(authorize.origin + authorize.pathname, 'https://github.com/login/oauth/authorize');
@@ -67,10 +62,10 @@ async function signIn(server: TestServer, { seen }: GitHub, code: string, query 
   seen.challenge = authorize.searchParams.get('code_challenge') ?? '';
 
   const cookie = login.headers.getSetCookie()[0] ?? '';
-  assert.match(cookie, /^__Host-.*; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
-  const state = changed.state || (authorize.searchParams.get('state') ?? '');
+  assert.match(cookie, /^__Host-.*; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/);
+  const answer = new URLSearchParams({ code, state: state || (authorize.searchParams.get('state') ?? '') });
 
-  const callback = await fetch(server.url(`/v1/auth/callback/github?${new URLSearchParams({ code, state })}`), {
+  const callback = await fetch(server.url(`/v1/auth/callback/github?${answer}`), {
     redirect: 'manual',
     headers: { Cookie: cookie.split(';')[0] ?? '' },
   });
@@ -83,14 +78,14 @@ async function signIn(server: TestServer, { seen }: GitHub, code: string, query 
 const list = (server: TestServer, token: string) =>
   fetch(server.url('/v1/environments'), { headers: { Authorization: `Bearer ${token}` } });
 
-const appQuery = (challenge: string, redirect = APP_REDIRECT_URI) =>
-  '?' + new URLSearchParams({ redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256' });
-
 test('a server on localhost, without https, sets a cookie Safari takes', async () => {
   await using server = await testServer({ APP_URL: 'http://localhost:8787' });
 
   const login = await fetch(server.url('/v1/auth/login'), { redirect: 'manual' });
-  assert.match(login.headers.getSetCookie()[0] ?? '', /^cloud-swe-sign-in=.*; Path=\/; HttpOnly; SameSite=Lax$/);
+  assert.match(
+    login.headers.getSetCookie()[0] ?? '',
+    /^cloud-swe-sign-in=.*; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax$/,
+  );
 });
 
 test('only the allowed GitHub account can sign in and reach the API', async () => {
@@ -111,16 +106,13 @@ test('only the allowed GitHub account can sign in and reach the API', async () =
   assert.equal(server.services().credentials.githubIdentity()?.email, email);
   const stored = await storedText(server.dataDir);
   assert.ok(stored.includes(email));
-  assert.equal(stored.includes('user-octo'), false);
+
+  for (const secret of [token, clientToken, 'user-octo']) assert.equal(stored.includes(secret), false);
   const { token: revocable } = AuthToken.parse(await (await signIn(server, account, 'octo')).json());
 
   // GitHub's answer counts only for the sign-in this browser started, and only while GitHub takes the code.
-  assert.equal((await signIn(server, account, 'octo', '', { state: 'forged' })).status, 401);
+  assert.equal((await signIn(server, account, 'octo', { state: 'forged' })).status, 401);
   assert.equal((await signIn(server, account, 'spent')).status, 401);
-  const bare = await fetch(server.url('/v1/auth/callback/github?code=octo&state=x'));
-  assert.equal(bare.status, 401);
-  const declined = await fetch(server.url('/v1/auth/callback/github?error=access_denied'));
-  assert.equal(declined.status, 401);
 
   const before = account.seen.exchanges;
   const limited = await signIn(server, account, 'limited');
@@ -147,6 +139,66 @@ test('only the allowed GitHub account can sign in and reach the API', async () =
   assert.equal((await list(server, token)).status, 401);
 });
 
+test('a browser that could not sign in is back in the app, which is told why', async () => {
+  const account = github();
+  await using server = await testServer({}, account.answer);
+  const from = (code: string, state?: string) => signIn(server, account, code, { show: '', state });
+  const open = (query: string) => fetch(server.url(`/v1/auth/callback/github?${query}`), { redirect: 'manual' });
+
+  const outcomes = {
+    refused: [await from('intruder')],
+    expired: [await from('octo', 'forged'), await from('spent'), await open('code=octo&state=x'), await open('')],
+    unavailable: [await from('limited')],
+    cancelled: [await open('error=access_denied')],
+  };
+
+  for (const [outcome, answers] of Object.entries(outcomes)) {
+    for (const answer of answers) {
+      assert.deepEqual([answer.status, answer.headers.get('Location')], [302, `/?sign-in=${outcome}`]);
+      assert.equal(answer.headers.getSetCookie().join().includes('cloud-swe-session'), false);
+    }
+  }
+});
+
+test('a browser is signed in by a cookie, which counts only from our own page', async () => {
+  const account = github();
+  await using server = await testServer({}, account.answer);
+  const back = await signIn(server, account, 'octo', { show: '' });
+  assert.deepEqual([back.status, back.headers.get('Location'), await back.text()], [302, '/?sign-in=done', '']);
+  const set = back.headers.getSetCookie().find((cookie) => cookie.startsWith('__Host-cloud-swe-session='));
+  assert.match(set ?? '', /^[^=]+=[\w-]{43}; Path=\/; Max-Age=34560000; Secure; HttpOnly; SameSite=Lax$/);
+  const Cookie = set?.split(';')[0] ?? '';
+  const send = (
+    path: string,
+    { headers, ...init }: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ) => fetch(server.url(path), { ...init, headers: { Cookie, ...headers } });
+
+  assert.equal((await send('/v1/environments')).status, 200);
+  const signOut = { method: 'POST', headers: { Origin: 'https://evil.test' } };
+
+  const elsewhere: Record<string, string>[] = [{}, { Origin: 'https://evil.test' }];
+
+  for (const headers of elsewhere) {
+    const refused = await send('/v1/sessions', { method: 'POST', headers, body: '{}' });
+    assert.deepEqual(await refusal(refused), { status: 401, code: 'unauthorized' });
+    const socket = await liveSocket(server.url('/'), { Cookie, ...headers });
+    assert.equal(await socket.closed(), LIVE_CLOSED.signedOut);
+  }
+
+  assert.deepEqual((await send('/v1/auth/sign-out', signOut)).headers.getSetCookie(), []);
+  const Origin = 'https://cloud-swe.test';
+  const taken = await send('/v1/sessions', { method: 'POST', headers: { Origin }, body: '{}' });
+  assert.deepEqual(await refusal(taken), { status: 400, code: 'invalid_request' });
+  const socket = await liveSocket(server.url('/'), { Cookie, Origin });
+  socket.follow({ kind: 'sessions' });
+  assert.equal((await socket.read()).kind, 'sessions');
+  socket.close();
+
+  const signedOut = await send('/v1/auth/sign-out', { method: 'POST', headers: { Origin } });
+  assert.match(signedOut.headers.getSetCookie()[0] ?? '', /^__Host-cloud-swe-session=; Path=\/; Max-Age=0; Secure;/);
+  assert.equal((await send('/v1/environments')).status, 401);
+});
+
 test('a session lasts 30 days from its last use', async () => {
   await using server = await testServer();
   const { sql } = server.services().db;
@@ -159,79 +211,4 @@ test('a session lasts 30 days from its last use', async () => {
 
   sql.query('UPDATE auth_sessions SET expires_at = ?').run(Date.now() - 1);
   assert.equal((await list(server, clientToken)).status, 401);
-});
-
-test('the app signs in with PKCE, one exchange per code', async () => {
-  const account = github();
-  await using server = await testServer({}, account.answer);
-
-  const exchange = (code: string, codeVerifier: string) =>
-    fetch(server.url('/v1/auth/exchange'), { method: 'POST', body: JSON.stringify({ code, codeVerifier }) });
-
-  const { verifier, challenge } = pkce();
-
-  /** Signs the app in; returns the code the server sent to it. */
-  const appCode = async () => {
-    const sent = await signIn(server, account, 'octo', appQuery(challenge));
-    assert.equal(sent.status, 302);
-    const location = new URL(sent.headers.get('Location') ?? '');
-    assert.equal(location.protocol + location.pathname, APP_REDIRECT_URI);
-    const code = location.searchParams.get('code') ?? '';
-    assert.match(code, /^[A-Za-z0-9_-]{43}$/);
-
-    return code;
-  };
-
-  // Refused before anything goes to GitHub.
-  const elsewhere = await fetch(server.url(`/v1/auth/login${appQuery(challenge, 'evil:/sign-in')}`), {
-    redirect: 'manual',
-  });
-
-  assert.equal(elsewhere.headers.get('Location'), null);
-  assert.deepEqual(await refusal(elsewhere), { status: 400, code: 'invalid_redirect' });
-  const plain = await fetch(server.url(`/v1/auth/login${appQuery(challenge).replace('S256', 'plain')}`));
-  assert.deepEqual(await refusal(plain), { status: 400, code: 'invalid_request' });
-
-  // A wrong verifier is refused and spends the code; an unknown code looks the same.
-  const guessed = await appCode();
-  assert.deepEqual(await refusal(await exchange(guessed, pkce().verifier)), {
-    status: 400,
-    code: 'invalid_sign_in_code',
-  });
-  assert.deepEqual(await refusal(await exchange(guessed, verifier)), { status: 400, code: 'invalid_sign_in_code' });
-  assert.deepEqual(await refusal(await exchange(pkce().verifier, verifier)), {
-    status: 400,
-    code: 'invalid_sign_in_code',
-  });
-  const malformed = await fetch(server.url('/v1/auth/exchange'), { method: 'POST', body: 'not json' });
-  assert.deepEqual(await refusal(malformed), { status: 400, code: 'invalid_request' });
-
-  const code = await appCode();
-  const both = await Promise.all([exchange(code, verifier), exchange(code, verifier)]);
-  assert.deepEqual(both.map(({ status }) => status).toSorted(), [200, 400], 'two exchanges, one token');
-  const traded = both.find(({ ok }) => ok);
-  assert.equal(traded?.headers.get('Cache-Control'), 'no-store');
-  const { token } = AuthToken.parse(await traded?.json());
-  assert.equal((await list(server, token)).status, 200);
-
-  const intruder = await signIn(server, account, 'intruder', appQuery(challenge));
-  assert.equal(intruder.status, 401);
-  assert.equal(intruder.headers.get('Location'), null);
-
-  // A code is refused once it is too old.
-  const late = await appCode();
-  server
-    .services()
-    .db.sql.query('UPDATE sign_in_codes SET expires_at = ?')
-    .run(Date.now() - 1);
-  assert.deepEqual(await refusal(await exchange(late, verifier)), { status: 400, code: 'invalid_sign_in_code' });
-
-  // Neither a token nor an unused code is stored as it is.
-  const unused = await appCode();
-  const stored = await storedText(server.dataDir);
-  assert.ok(stored.includes(challenge), 'the scan reads the stored rows');
-
-  for (const secret of [token, clientToken, unused, 'user-octo']) {
-    assert.equal(stored.includes(secret), false);
-  }
 });

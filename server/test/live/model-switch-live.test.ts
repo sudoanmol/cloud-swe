@@ -3,9 +3,8 @@ import test from 'node:test';
 
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
-import { realPng } from '../support/images.ts';
+import { realPng, upload } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { headers } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 import { realFetch } from '../support/server.ts';
 
@@ -36,11 +35,7 @@ test(
     assert.equal((await sandboxRun(session.workspace.id, files)).code, 0);
 
     const image = crypto.randomUUID();
-    const uploaded = await fetch(new URL(`/v1/sessions/${session.id}/attachments/${image}`, rig.base()), {
-      method: 'PUT',
-      headers: { Authorization: headers.Authorization, 'Content-Type': 'image/png' },
-      body: realPng(64, 64, [220, 20, 20]),
-    });
+    const uploaded = await upload(rig.base(), image, realPng(64, 64, [220, 20, 20]));
     assert.equal(uploaded.status, 201);
 
     /** Sends a message, and gives back what was said and used in the run it started. */

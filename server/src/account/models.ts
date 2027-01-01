@@ -170,6 +170,9 @@ type ModelName = Pick<ModelChoice, 'provider' | 'id'>;
 const modelOf = ({ provider, id }: ModelName): Model<Api> | undefined =>
   PROVIDERS[provider].getModels().find((model) => model.id === id);
 
+/** How many tokens a session may fill, or null for a model that the catalog no longer has. */
+export const contextLimit = (model: ModelName): number | null => modelOf(model)?.contextWindow ?? null;
+
 /** Why a session can't run at a choice, or undefined when it can. One that names no effort fits any model. */
 export function refusedChoice(choice: ModelChoice): ApiErrorCode | undefined {
   const model = modelOf(choice);

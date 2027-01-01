@@ -102,7 +102,7 @@ test('a secret the server knows is not shown, even one it learned after the mess
 test('pages run newest first across both lists, ties by ID, and each row appears once', () => {
   const db = memoryDb();
   writeRow(db, 1, { title: 'deploy one' });
-  writeRow(db, 3, { title: 'deploy three', archivedAt: '2026-12-04T00:00:00.000Z' });
+  writeRow(db, 3, { title: 'deploy three', settledAt: '2026-12-04T00:00:00.000Z' });
   writeRow(db, 2, { title: 'deploy two' });
   writeRow(db, 4, { title: 'other' });
   writeRow(db, 5, { title: 'deploy tie', updatedAt: '2026-12-02T00:00:00.000Z' });
@@ -121,7 +121,7 @@ test('pages run newest first across both lists, ties by ID, and each row appears
   db.close();
 });
 
-test('the route searches every session, archived ones and older messages too, and forgets what a rewind cut', async () => {
+test('the route searches every session, settled ones and older messages too, and forgets what a rewind cut', async () => {
   await using rig = await lifecycleRig();
 
   const search = async (query: string) => {
@@ -157,16 +157,16 @@ test('the route searches every session, archived ones and older messages too, an
     snippet: 'Rotated the signing key for staging',
   });
 
-  await rig.archive(a.id);
+  await rig.putAway(a.id);
 
   const staging = await waitFor(async () => {
     const found = await search('query=STAGING');
 
-    return found.results.some(({ session }) => session.archivedAt !== null) ? found : undefined;
+    return found.results.some(({ session }) => session.settledAt !== null) ? found : undefined;
   });
 
   assert.deepEqual(
-    staging.results.map(({ session, match }) => [session.id, match.field, session.archivedAt !== null]),
+    staging.results.map(({ session, match }) => [session.id, match.field, session.settledAt !== null]),
     [
       [b.id, 'preview', false],
       [a.id, 'title', true],

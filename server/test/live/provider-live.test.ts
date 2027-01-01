@@ -9,11 +9,10 @@ import { Inputs } from '../../src/harness/inputs.ts';
 import { sessionModels } from '../../src/sessions/pi-models.ts';
 import { writeTitle } from '../../src/sessions/title.ts';
 import { fakeSession, noImages, storedSession, transcriptOf } from '../support/fakes.ts';
-import { realPng } from '../support/images.ts';
+import { realPng, upload } from '../support/images.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { CHEAPEST, keyOf, LIVE } from '../support/live.ts';
 import { paying } from '../support/prompt-cache.ts';
-import { headers } from '../support/rig.ts';
 import { sandboxRun } from '../support/sandbox-reader.ts';
 import { DOCKER, realFetch, settings } from '../support/server.ts';
 
@@ -47,11 +46,7 @@ for (const { provider, key, host } of LIVE) {
       assert.equal((await sandboxRun(session.workspace.id, `printf %s ${token} > live-check.txt`)).code, 0);
       const image = crypto.randomUUID();
 
-      const uploaded = await fetch(new URL(`/v1/sessions/${session.id}/attachments/${image}`, rig.base()), {
-        method: 'PUT',
-        headers: { Authorization: headers.Authorization, 'Content-Type': 'image/png' },
-        body: realPng(64, 64, [220, 20, 20]),
-      });
+      const uploaded = await upload(rig.base(), image, realPng(64, 64, [220, 20, 20]));
 
       assert.equal(uploaded.status, 201);
 

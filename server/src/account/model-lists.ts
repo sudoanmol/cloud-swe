@@ -3,10 +3,10 @@
 import { ListModelsResponse, ModelProvider } from '@cloud-swe/protocol';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { Cache, Effect, Exit } from 'effect';
-import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { logCallFailed } from '../lib/errors.ts';
+import type { Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
 import type { Credentials } from './credentials.ts';
 import { currentModels } from './current-models.ts';
@@ -152,21 +152,21 @@ export class ModelLists {
   }
 }
 
-export function modelRoutes(app: Hono, { credentials, modelLists }: Services) {
-  app.get('/v1/models', async (c) => {
-    c.header('Cache-Control', 'no-store');
+export const modelRoutes = ({ credentials, modelLists }: Services): Routes => ({
+  '/v1/models': {
+    async GET() {
+      const providers = ModelProvider.options.map(async (provider) => ({
+        provider,
+        configured: credentials.modelStatus(provider).configured,
+        models: (await modelLists.of(provider)).map((model) => ({
+          id: model.id,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          efforts: effortsOf(model),
+        })),
+      }));
 
-    const providers = ModelProvider.options.map(async (provider) => ({
-      provider,
-      configured: credentials.modelStatus(provider).configured,
-      models: (await modelLists.of(provider)).map((model) => ({
-        id: model.id,
-        name: model.name,
-        contextWindow: model.contextWindow,
-        efforts: effortsOf(model),
-      })),
-    }));
-
-    return c.json(ListModelsResponse.parse({ providers: await Promise.all(providers) }));
-  });
-}
+      return Response.json(ListModelsResponse.parse({ providers: await Promise.all(providers) }));
+    },
+  },
+});

@@ -193,7 +193,7 @@ function wanted({ store }: Pick<ToolHost, 'store'>) {
     ownToken,
     content,
     keys: environment ? networkHeaders(store.db, environment) : {},
-    secrets: sha256(JSON.stringify({ revision, ownToken })),
+    secrets: sha256(JSON.stringify({ environment, revision, ownToken })),
   };
 }
 

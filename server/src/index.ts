@@ -8,14 +8,12 @@ import { startTelemetry, stopTelemetry } from './telemetry.ts';
 process.umask(0o077);
 
 const env = readEnv(process.env);
-startTelemetry(env);
 const services = new Services(env);
-const app = createApp(services);
+startTelemetry(env, services.db);
 
 // Loopback only: Tailscale terminates https and forwards to it, so nothing outside the tailnet can reach the API.
-// No idle limit: a request may wait minutes for a sandbox to start.
 // Listening comes before any session's work, so a server that nobody can reach does none.
-const server = Bun.serve({ hostname: '127.0.0.1', port: env.PORT, fetch: app.fetch, idleTimeout: 0 });
+const server = Bun.serve({ hostname: '127.0.0.1', port: env.PORT, ...createApp(services) });
 
 // deploy/deploy.sh unpacks each release into a folder named after its commit.
 const version = /\/releases\/([^/]+)\//.exec(process.cwd())?.[1] ?? 'unreleased';
@@ -28,7 +26,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   logEvent('Server stopping', { version });
-  // Takes no new connection, then closes the sessions, which ends their event streams, then whatever is still open.
+  // Takes no new connection, then closes the live sockets and the sessions, then whatever is still open.
   void server.stop();
   await services.close();
   await stopTelemetry();

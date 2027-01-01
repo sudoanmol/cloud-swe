@@ -1,13 +1,13 @@
 import { MessageMode, OperationId, RunFailureCode, RunId, Timestamp } from '@cloud-swe/protocol';
+import { Attachment } from '@cloud-swe/protocol/attachments';
 import { z } from 'zod';
 
 import { decode, type StateDb } from '../db/state.ts';
 import { logEvent } from '../lib/errors.ts';
-import { StoredAttachment } from './entries.ts';
 import { isFromPerson, type Said, Sender } from './said.ts';
 import type { Transcript } from './store.ts';
 
-const Attachments = z.array(StoredAttachment);
+const Attachments = z.array(Attachment);
 
 /** Why a run failed, in the words a client shows. */
 const Failure = z.object({ code: RunFailureCode, message: z.string().min(1) });

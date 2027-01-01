@@ -1,18 +1,18 @@
 # AGENTS.md
 
-A personal coding agent: a Bun server that runs one agent per chat, each in its own sandbox, and a native iPhone app.
+A personal coding agent: a Bun server that runs one agent per chat, each in its own sandbox, and a web app to follow and steer them from.
 
 ## Where things are
 
-| Path                                           | Holds                                                              | Read before you touch it                   |
-| ---------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------ |
-| `protocol/`                                    | What crosses the wire: schemas, and samples the app's tests decode | [`protocol/AGENTS.md`](protocol/AGENTS.md) |
-| `server/`, `specs/`                            | The server, and models of its risky parts                          | [`server/AGENTS.md`](server/AGENTS.md)     |
-| `ios/`                                         | The app, and the web page that shows code in it (`ios/web`)        | [`ios/AGENTS.md`](ios/AGENTS.md)           |
-| `tunnels/`                                     | SSH tunnel daemon and guest redirector for cloud sandboxes         | [`tunnels/AGENTS.md`](tunnels/AGENTS.md)   |
-| `deploy/`                                      | Deploying, settings, backups, a lost phone                         | [`deploy/README.md`](deploy/README.md)     |
-| [`docs/architecture.md`](docs/architecture.md) | How the server works                                               |                                            |
-| [`docs/decisions.md`](docs/decisions.md)       | What was decided, and why                                          | Before you propose or change a design      |
+| Path                                           | Holds                                                      | Read before you touch it                   |
+| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------ |
+| `protocol/`                                    | What crosses the wire: schemas                             | [`protocol/AGENTS.md`](protocol/AGENTS.md) |
+| `server/`, `specs/`                            | The server, and models of its risky parts                  | [`server/AGENTS.md`](server/AGENTS.md)     |
+| `web/`                                         | The web app                                                | [`web/AGENTS.md`](web/AGENTS.md)           |
+| `tunnels/`                                     | SSH tunnel daemon and guest redirector for cloud sandboxes | [`tunnels/AGENTS.md`](tunnels/AGENTS.md)   |
+| `deploy/`                                      | Deploying, settings, backups, a lost device                | [`deploy/README.md`](deploy/README.md)     |
+| [`docs/architecture.md`](docs/architecture.md) | How the server works                                       |                                            |
+| [`docs/decisions.md`](docs/decisions.md)       | What was decided, and why                                  | Before you propose or change a design      |
 
 Open a folder's rules yourself: not every tool loads them for you.
 
@@ -35,11 +35,11 @@ Open a folder's rules yourself: not every tool loads them for you.
 - **Open work is in the [Cloud SWE project](https://linear.app/anmol-hurkat/project/cloud-swe-50d5dc866033) on Linear** (team `ANM`, label `Feature`). **Todo** is wanted, **Backlog** is parked on purpose. Read both before proposing a feature. No issue is an instruction to build. Add one when work is deferred, and mark it Done when it ships.
 - **Reviews run at `xhigh` effort**: that goes for every reviewer agent, not for other workers.
 - **Commit atomically without asking,** docs included, and list the commits at the end. A pull request follows [its template](.github/pull_request_template.md).
-- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol server/src server/scripts server/package.json tunnels deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. If the protocol changed, the phone needs the new app too. The host is in this clone's own Git settings, which are never pushed and which every worktree shares: `git config cloudswe.host`. Only when that is empty, ask the owner once and save it there.
+- **After a merge to `main`, update the server if the merge changed what it runs**. `ssh <host> readlink /opt/cloud-swe/current` ends in the running commit. If `git diff --stat <it> origin/main -- protocol web server/src server/scripts server/package.json tunnels deploy package.json bun.lock bunfig.toml .bun-version` lists anything, run `deploy/deploy.sh <host> origin/main`. Deploy only `main`: a migration can't be undone. Run a backup first when it adds a migration. The host is in this clone's own Git settings, which are never pushed and which every worktree shares: `git config cloudswe.host`. Only when that is empty, ask the owner once and save it there.
 
 **Before you delete code,** find what uses it and which test covers it. If it works and no test covers it, it is a feature, not dead code.
 
-**Before you call a change done,** check each and say which applied: the protocol's samples, the way out of every new way in (pause and resume), the models that name a file you changed, and what a change to a prompt or a sandbox was tested on.
+**Before you call a change done,** check each and say which applied: the protocol's tests, the way out of every new way in (pause and resume), the models that name a file you changed, and what a change to a prompt or a sandbox was tested on.
 
 ## Boundaries
 
@@ -52,7 +52,7 @@ Never cross these.
 - **Keys stay put:** no API returns a stored key, keys are encrypted in the database, and no platform credential or network secret reaches a log, a result or a transcript. Normal secrets are visible to the agent, so they may.
 - **The server has no public address**: it listens on loopback, and only `tailscale serve` puts it on the tailnet. Never add a Funnel, a tunnel or a listener on another interface.
 - **Sandboxes at Boat use up a plan:** each start counts toward an hour's and a day's, and each hour awake toward the month's. Docker is enough for most changes. Run live tests only when the user asks, and list what's left afterwards. Suggest one when a change could pass in Docker and still break on a real sandbox: GitHub access, header rules, the image, the model path, other network hops or provider behavior. Never turn on Boat's paid extras.
-- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Archive each test chat afterwards and say which.
+- **Real test chats run on Sonnet** (now 5.6): pick Sonnet 5.6 in New chat, and never change the model inside a chat that has started. Settle each test chat afterwards and say which. Start it over the API with `CLOUD_SWE_TOKEN`, not in the web app, so that its traces go to `testing` and not among the owner's own ([traces](docs/architecture.md#traces)).
 - **Never run `docker compose` directly for tests:** it reads the root `.env`, whose real keys send tests to a billed account. Use `bun run test`, with file names after it to run only those.
 
 ## Checks
@@ -60,21 +60,23 @@ Never cross these.
 | Command                                              | Does                                                                                                                 |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), folder order (`scripts/check-folders.mjs`)               |
-| `bun run typecheck`                                  | `protocol`, `server` and `ios/web`                                                                                   |
+| `bun run typecheck`                                  | `protocol`, `server`, `web` and `scripts`                                                                            |
 | `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's |
+| `bun run e2e`, `bun run doctor`                      | Builds the web app within its size limits and runs it in two browsers; React Doctor                                  |
 | `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                  |
 | `bun run random`                                     | The server's own code, a minute of random steps ([how](server/AGENTS.md#random-test))                                |
 | `bun run verify`                                     | The models in `specs/`                                                                                               |
 | `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                  |
 
-Run the first three before you finish. CI runs all of them on pull requests and `main`, and deploys nothing. The app's checks are in [`ios/AGENTS.md`](ios/AGENTS.md).
+Run the first three before you finish, and the browser checks after a change to `web/` or to what it is served by. CI runs all of them on pull requests and `main`, and deploys nothing.
 
-**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`.
+**Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`, and the web app.
 
 ## Lessons
 
 - A subagent's isolated worktree starts at `main`: have it `git reset --hard <your tip>` first.
 - Each checkout builds its own `cloud-swe-tests-<hash>-sandbox` image: delete it with the worktree.
+- A server's login shell may not be bash: over SSH, `read` in fish prints what it reads, secrets too (2026-12-31). Hand a secret to a script file on its standard input, and try that with a dummy value first.
 - Never list `.env` names with `cut -d= -f1`: the private key spans many lines, and `cut` prints them.
 - Killing `scripts/test.mjs` leaves its containers running, and the next `bun run test` anywhere refuses to start: remove that project's containers and network.
 - `git clean -fdx` deletes `.husky/_`, and commits then skip every hook without a word: run `bun x husky`.

@@ -403,17 +403,17 @@ test("a subagent's report waits for the command it is to be woken for", async ()
   assert.doesNotMatch(report, /Child's answer 2/);
 });
 
-test('a chat that waits for a command is archived only once it is stopped', async () => {
+test('a chat that waits for a command is settled only once it is stopped', async () => {
   await using rig = await lifecycleRig(SETTINGS);
   const session = await rig.create();
   const { id } = session;
   await handOver(rig, session, [slow('go')]);
-  assert.deepEqual(await rig.archiveRefusal(id), { status: 409, code: 'session_not_idle' });
+  assert.deepEqual(await rig.putAwayRefusal(id), { status: 409, code: 'session_not_idle' });
 
   const { run } = await rig.session(id);
   assert.ok(run.kind === 'waiting');
   await rig.cancelled(await rig.cancel(id, run.runId));
-  await rig.archive(id);
+  await rig.putAway(id);
   await letEnd(session, 'go').catch(() => undefined);
-  assert.notEqual((await quiet(rig, id)).archivedAt, null);
+  assert.notEqual((await quiet(rig, id)).settledAt, null);
 });

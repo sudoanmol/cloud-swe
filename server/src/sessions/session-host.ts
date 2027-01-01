@@ -1,5 +1,9 @@
 import type { Credentials } from '../account/credentials.ts';
 import type { ModelLists } from '../account/model-lists.ts';
+import { Attachments } from '../attachments/attachments.ts';
+import { keepImages } from '../attachments/capture.ts';
+import { type Images, imagesLeftOut } from '../attachments/image-refs.ts';
+import { placeAttachments } from '../attachments/placing.ts';
 import { commandReconciler } from '../commands/reconciler.ts';
 import { stillRunningDue } from '../commands/still-running.ts';
 import type { StateDb } from '../db/state.ts';
@@ -14,9 +18,6 @@ import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
 import { taskEnded, type Threads } from '../harness/threads.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
-import { Attachments } from '../images/attachments.ts';
-import { keepImages } from '../images/capture.ts';
-import { type Images, imagesLeftOut } from '../images/image-refs.ts';
 import type { Mcp } from '../mcp/index.ts';
 import { mcpSecrets } from '../mcp/servers.ts';
 import { environmentDue, systemPrompt } from '../prompts/index.ts';
@@ -51,18 +52,19 @@ export type SessionHost = ToolHost & {
 /** What knows the account's secrets, the environments' and the MCP servers'. */
 export type SecretsHost = { db: StateDb; credentials: Pick<Credentials, 'secrets'> };
 
-/** Every value the server knows that belongs in no trace and no search result of a session in this environment. */
-export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: string | null) => [
-  ...credentials.secrets(),
-  ...mcpSecrets(db),
-  ...(environment ? secretValues(db, environment) : []),
-];
+/** Every value the server knows that belongs in no trace and no search result of the session. */
+export function knownSecrets({ db, credentials }: SecretsHost, id: string) {
+  const session = new SessionStore(db, id).session();
+  const environments = session ? [session.environment ?? [], session.earlierEnvironments].flat() : [];
+
+  return [...credentials.secrets(), ...mcpSecrets(db), ...environments.flatMap((name) => secretValues(db, name))];
+}
 
 /** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
 export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
   const { env, db, credentials, modelLists, mcp, workspaces, sessions: threads } = deps;
   const store = new SessionStore(db, id);
-  const secrets = () => knownSecrets(deps, store.session()?.environment);
+  const secrets = () => knownSecrets(deps, id);
   const transcript = new Transcript(db, id, secrets);
   const inputs = new Inputs(db, id, transcript);
   const attachments = new Attachments(db, env.DATA_DIR, id);
@@ -84,6 +86,7 @@ export function sessionHost(deps: SessionDeps, id: string, changed: () => void, 
     mcp,
     threads,
     reconciler,
+    placeAttachments: (owner, sandbox, signal) => placeAttachments(deps, owner, sandbox, signal),
     woken,
   };
   const guidance = new Guidance(tools);

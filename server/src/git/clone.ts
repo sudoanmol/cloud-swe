@@ -2,7 +2,7 @@ import { defaultRepoPath, type InitialRepo } from '@cloud-swe/protocol/git';
 import type { z } from 'zod';
 
 import type { GitIdentity } from '../account/github.ts';
-import { learnFirstRepo } from '../guidance/repo-files.ts';
+import { learnRepo } from '../guidance/repo-files.ts';
 import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { quote } from '../lib/text.ts';
@@ -133,23 +133,31 @@ function directory(repo: Repo): string {
 export const initialRepos = (repo: Repo | undefined): StoredRepos =>
   repo ? { baseUrl: repo.url, repos: [{ url: repo.url, path: directory(repo) }] } : { baseUrl: null, repos: [] };
 
+/** As long as a `git_clone` gets. */
+export const CLONE_TIMEOUT_SECONDS = 600;
+
 /**
- * The clone in a chat's new sandbox, started before any tool gets that sandbox, and once it has the GitHub App's token,
- * which a private repository needs. It is a detached, unreconciled command,
- * because no tool call waits for it: if it does not finish, the agent's git_clone is idempotent and completes it. What the
- * repository tells the agent is read once it is there, until `closing` aborts.
+ * The clone in a chat's new sandbox, which is part of its set-up: an agent's first command goes into the repository. It
+ * runs once the sandbox has the GitHub App's token, which a private repository needs. It is a detached, unreconciled
+ * command, because no tool call owns it. One that fails, or takes longer than `CLONE_TIMEOUT_SECONDS`, is left to the
+ * agent's git_clone, which is idempotent. Throws only once `closing` aborts, so that the set-up is done again later.
  */
-export async function startInitialClone(
-  host: ToolHost,
-  sandbox: Sandbox,
-  repo: Repo,
-  closing: AbortSignal,
-): Promise<void> {
+export async function firstClone(host: ToolHost, sandbox: Sandbox, repo: Repo, closing: AbortSignal): Promise<void> {
+  const path = directory(repo);
+
   try {
-    const clone = await prepareClone(host, sandbox, { url: repo.url, path: directory(repo), branch: repo.branch });
-    await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, AbortSignal.timeout(10_000));
-    void learnFirstRepo(host.store, sandbox, directory(repo), closing);
+    const clone = await prepareClone(host, sandbox, { url: repo.url, path, branch: repo.branch });
+    const { promise, resolve: ended } = Promise.withResolvers<void>();
+
+    await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, AbortSignal.timeout(10_000), {
+      ended,
+      signal: AbortSignal.any([closing, AbortSignal.timeout(CLONE_TIMEOUT_SECONDS * 1000)]),
+    });
+    await promise;
+    closing.throwIfAborted();
+    await learnRepo(host.store, sandbox, path);
   } catch {
-    // The repo stays registered; the agent can clone it with git_clone.
+    // The repository stays registered, so the agent knows what to clone.
+    closing.throwIfAborted();
   }
 }

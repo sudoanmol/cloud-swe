@@ -118,7 +118,7 @@ test('nothing a model writes can keep a chat from being shown', () => {
     transcript,
     inputs: new Inputs(store.db, store.id, transcript),
     live,
-    workspaces: { waitOf: () => undefined },
+    workspaces: { waitOf: () => undefined, sleepsAt: () => undefined },
   };
   const { tools } = conversationState(host, sessionProjection(host, 'running'), conversationId, []).snapshot().live;
   assert.deepEqual(

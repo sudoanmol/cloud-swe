@@ -1,0 +1,94 @@
+/* The only plain stylesheet: the start page's font, a reset and the page's own background. The rest is StyleX. Only bare
+   elements are named here, so any StyleX class wins. */
+
+@font-face {
+  font-family: 'Geist Pixel';
+  src: url('./fonts/geist-pixel-square.woff2') format('woff2');
+  /* index.html asks for it first thing. */
+  font-display: block;
+}
+
+/* The screen's height. In a browser's tab 100vh reaches under the toolbar, and in the app on an iPhone's home screen it
+   counts the status bar too, which the page begins below. */
+:root {
+  --screen: 100dvh;
+  /* What the home bar covers of it, and a keyboard (src/ui/keyboard.ts), which covers the home bar too. */
+  --below: env(safe-area-inset-bottom);
+  --keyboard: 0px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* A class that sets `display` would show it again. */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  color-scheme: light dark;
+  background: #ffffff;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  /* No bounce at the ends, and no pull to reload. Sideways stays, for the swipe that goes back. */
+  overscroll-behavior-y: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  html {
+    background: #0e0e0f;
+  }
+}
+
+body {
+  margin: 0;
+  /* What Base UI puts beside the app, such as a menu, takes it from here. */
+  font-family: 'Geist Variable', system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Room under the one that is scrolled to, above a keyboard. */
+input,
+textarea {
+  scroll-margin-block: 20px;
+}
+
+button,
+input,
+textarea {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+}

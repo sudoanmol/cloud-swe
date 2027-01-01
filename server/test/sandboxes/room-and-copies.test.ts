@@ -162,10 +162,10 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   await rig.restart();
   for (const { id } of [deleted, waiting]) await waits(rig, id);
 
-  // The way a chat is deleted: it was stopped, archived long enough ago, and the sweep finds it.
+  // A chat that works can't be deleted, so it is stopped first.
   await rig.cancelled(await rig.cancel(deleted.id, runs.get(deleted.id)!));
   await waitFor(() => rig.session(deleted.id), runEnded);
-  await rig.retire(deleted.id);
+  await rig.remove(deleted.id);
   await rig.services().sweep();
   assert.equal((await rig.api(`/v1/sessions/${deleted.id}`)).status, 404);
   vm.room = 2;
@@ -643,7 +643,7 @@ test('a server that dies while commits are on their way brings them, and the rep
   );
   await waitFor(() => isLoaded, Boolean);
   assert.equal((await rig.session(id)).run.kind, 'waiting');
-  assert.equal((await rig.archiveRefusal(id)).code, 'session_not_idle');
+  assert.equal((await rig.putAwayRefusal(id)).code, 'session_not_idle');
   assert.deepEqual(rig.bodies.slice(length).map(newReport).filter(Boolean), []);
 
   await rig.restart(async () => rig.setIntercept(vm.intercept));

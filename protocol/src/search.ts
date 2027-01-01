@@ -12,7 +12,7 @@ export const SEARCH_LIMITS = {
 } as const;
 
 /**
- * GET /v1/sessions/search: every session of the account, archived ones included, whose title, base repository name or
+ * GET /v1/sessions/search: every session of the account, settled ones included, whose title, base repository name or
  * messages hold each word of `query`, ignoring case. A word can match in any of the three, and in any message the user
  * or the agent wrote in the active conversation. Pages as GET /v1/sessions does.
  */
@@ -37,7 +37,7 @@ export const SessionMatch = z.discriminatedUnion('field', [
   z.strictObject({ field: z.literal('preview'), snippet: z.string().min(1).max(SEARCH_LIMITS.snippet) }),
 ]);
 
-// Newest `updatedAt` first, ties by ID, archived sessions mixed in (each row's `archivedAt` marks it). A cursor is opaque.
+// Newest `updatedAt` first, ties by ID, settled sessions mixed in (each row's `settledAt` marks it). A cursor is opaque.
 export const SearchSessionsResponse = z.strictObject({
   results: z.array(z.strictObject({ session: SessionSummary, match: SessionMatch })).max(100),
   nextCursor: Cursor.nullable(),

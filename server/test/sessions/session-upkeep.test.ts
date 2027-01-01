@@ -4,7 +4,7 @@ import test from 'node:test';
 import { CreateSessionResponse } from '@cloud-swe/protocol';
 
 import { readCreation } from '../../src/sandboxes/store.ts';
-import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { lifecycleRig, type Rig, type SandboxRequest } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model, printed, waitFor } from '../support/rig.ts';
 
@@ -54,9 +54,7 @@ function refuse(rig: Rig, write: string, when = 'true') {
   return () => sql.exec('DROP TRIGGER refused');
 }
 
-const gone = async (rig: Rig, id: string) => (await rig.api(`/v1/sessions/${id}`)).status === 404;
-
-test('a sweep every hour deletes expired sessions, then their sandboxes, and one it cannot delete holds up no other', async () => {
+test('a sweep every hour deletes the sandboxes of deleted chats, and one it cannot delete holds up no other', async () => {
   const timers = heldTimers();
   await using rig = await lifecycleRig();
 
@@ -67,22 +65,22 @@ test('a sweep every hour deletes expired sessions, then their sandboxes, and one
     rig.services().start();
     await waitFor(() => rig.requests('GET', /^\/workspaces$/).length, Boolean);
 
-    await rig.retire(stuck.id);
-    await rig.retire(next.id, new Date(1));
-    const allow = refuse(rig, 'DELETE', `OLD.id = '${stuck.id}'`);
+    // Past the route, which has them swept at once.
+    for (const { id } of [stuck, next]) assert.ok((await rig.services().sessions.remove(id)).ok);
+    const isStuck = ({ method, path }: SandboxRequest) => method === 'DELETE' && path.includes(stuck.workspace.id);
+    rig.setIntercept((request) => (isStuck(request) ? new Response('down', { status: 503 }) : undefined));
 
     const output = await printed(async () => {
       await waitFor(() => timers.end(HOUR), Boolean);
       await waitFor(async () => (await rig.boxState(next.workspace.id)) === 'deleted', Boolean);
     });
 
-    assert.match(output, /Session deletion failed/);
-    assert.equal(await gone(rig, next.id), true);
-    assert.equal(await gone(rig, stuck.id), false);
+    assert.match(output, /Sandbox not deleted/);
+    assert.equal(await rig.boxState(stuck.workspace.id), 'running');
 
-    allow();
+    rig.setIntercept(() => undefined);
     await waitFor(() => timers.end(HOUR), Boolean);
-    await waitFor(() => gone(rig, stuck.id), Boolean);
+    await waitFor(async () => (await rig.boxState(stuck.workspace.id)) === 'deleted', Boolean);
   } finally {
     timers.restore();
   }

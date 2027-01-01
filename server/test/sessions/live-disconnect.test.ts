@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import { streamedAnswer } from '../support/model-answer.ts';
+import { model, printed, runEnded } from '../support/rig.ts';
+
+test('a client that goes away, idle or mid-run, is nothing the server logs', async () => {
+  await using rig = await lifecycleRig({ LIVE_CHECK_MS: '800' });
+
+  const session = await rig.create();
+  const chunks = Array.from({ length: 12 }, (_, index) => `part-${index};`);
+  rig.setAnswer(() => streamedAnswer(model.id, chunks, 80));
+
+  const output = await printed(async () => {
+    const idle = await rig.events(session.id);
+    assert.equal((await idle.read()).event.kind, 'snapshot');
+    idle.close();
+
+    const busy = await rig.events(session.id);
+    await busy.read();
+    await rig.accepted(await rig.send(session.id, 'Write for a while'));
+    await busy.until((snapshot) => snapshot.live.message !== null);
+    busy.close();
+    assert.equal(runEnded(await rig.session(session.id)), false, 'the client left while the run was streaming');
+    await rig.settled(session.id);
+
+    // Past one check (800 ms): what still ran for the client that left would have shown by then.
+    await setTimeout(1_000);
+  });
+
+  assert.deepEqual(output.match(/"event":"[^"]+"/g), ['"event":"Run started"', '"event":"Run ended"']);
+});

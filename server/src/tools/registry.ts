@@ -13,6 +13,7 @@ import { readTool } from './files/read.ts';
 import { writeTool } from './files/write.ts';
 import { pairedTools, type RareTools } from './pair.ts';
 import { questionTool } from './questions.ts';
+import { showHtmlTool } from './show-html.ts';
 import { skillTool } from './skill.ts';
 import { webTools } from './web/web-tools.ts';
 
@@ -58,7 +59,7 @@ export function toolsOf(host: ToolHost, guidance: Guidance): Tool[] {
     // There is no git_push: agents push with git, and the GitHub token is added outside the sandbox (environments/sync.ts).
     cloneTool(host),
     skillTool(guidance),
-    ...(isSubagent(host.store) ? [] : [questionTool(host), delegateTool(host)]),
+    ...(isSubagent(host.store) ? [] : [questionTool(host), showHtmlTool(host), delegateTool(host)]),
     ...pairedTools(host, rareTools(host)),
   ];
 }

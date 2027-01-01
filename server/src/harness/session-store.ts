@@ -1,5 +1,4 @@
 import {
-  AttachmentId,
   MessageMode,
   OperationId,
   PENDING_INPUTS_LIMIT,
@@ -40,12 +39,14 @@ export const StoredSession = z.object({
   // Null for one that works in the home folder.
   worktree: Worktree.nullable(),
   environment: EnvironmentName.nullable(),
+  // Those it had before. Its transcript may hold their values, which still belong in no trace and no search result.
+  earlierEnvironments: z.array(EnvironmentName).default([]),
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
   // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
   titleFrom: OperationId.nullable(),
-  // `Session.archivedAt`: set by archiving, cleared by unarchiving or a new message.
-  archivedAt: Timestamp.nullable(),
+  // `Session.settledAt`: set by settling, cleared by unsettling or a new message.
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
 });
 
@@ -96,8 +97,6 @@ export type StoredActivity = z.infer<typeof StoredActivity>;
 
 export const NOTICE_LIMIT = 4000;
 
-const Attachments = z.array(AttachmentId).optional();
-
 export const CancelOperation = z.object({
   request: z.object({ operationId: OperationId, runId: RunId }),
   messageOperationIds: z.array(OperationId).min(1).max(PENDING_INPUTS_LIMIT),
@@ -109,9 +108,8 @@ export const CancelOperation = z.object({
     action: z.literal('cancel_run'),
     status: z.literal('accepted'),
     acceptedAt: Timestamp,
-    restoredMessages: z.array(
-      z.object({ operationId: OperationId, mode: MessageMode, text: z.string(), attachments: Attachments }),
-    ),
+    // Their attachments are on the messages themselves.
+    restoredMessages: z.array(z.object({ operationId: OperationId, mode: MessageMode, text: z.string() })),
   }),
   state: z.enum(['prepared', 'accepted']),
 });
@@ -148,11 +146,13 @@ const OWNER = `(SELECT iif(role = '${SUBAGENT}', parent_session_id, id) FROM ses
 // What is known of a sandbox is kept once, with the chat it was made for.
 const OF_SANDBOX = new Set<Column>(['repos', 'guidance', 'sandbox_sync']);
 const rowOf = (name: Column) => (OF_SANDBOX.has(name) ? OWNER : '?');
+// What a list row is made from (sessions/list.ts).
+const LISTED = new Set<Column>(['record', 'activity', 'repos']);
 
-/** The session archived, keeping the first time on a repeat, or unarchived. */
-const withArchive = (session: StoredSession, archived: boolean): StoredSession => ({
+/** The session settled, keeping the first time on a repeat, or unsettled. */
+const withSettled = (session: StoredSession, isSettled: boolean): StoredSession => ({
   ...session,
-  archivedAt: archived ? (session.archivedAt ?? new Date().toISOString()) : null,
+  settledAt: isSettled ? (session.settledAt ?? new Date().toISOString()) : null,
 });
 
 /**
@@ -181,6 +181,20 @@ export class SessionStore {
   /** Writes to the session's row, or to that of its sandbox. One whose session was deleted meanwhile writes nothing. */
   private setColumn(name: Column, value: string | null) {
     this.db.sql.query(`UPDATE sessions SET ${name} = ? WHERE id = ${rowOf(name)}`).run(value, this.id);
+
+    if (LISTED.has(name)) for (const id of OF_SANDBOX.has(name) ? this.sharing() : [this.id]) this.db.listChanged(id);
+  }
+
+  /** The chats that work in the session's sandbox, itself included. */
+  private sharing(): string[] {
+    return this.db.sql
+      .query<{ id: string }, [string]>(
+        `WITH owner AS (SELECT ${OWNER} AS id)
+         SELECT id FROM sessions WHERE id = (SELECT id FROM owner)
+           OR (role = '${SUBAGENT}' AND parent_session_id = (SELECT id FROM owner))`,
+      )
+      .all(this.id)
+      .map(({ id }) => id);
   }
 
   /** Undefined for a session that was never set up, or has been deleted. */
@@ -231,6 +245,7 @@ export class SessionStore {
         encode(StoredActivity, activity),
         JSON.stringify(noUsage()),
       );
+    this.db.listChanged(this.id);
   }
 
   saveSession(session: z.input<typeof StoredSession>) {
@@ -240,15 +255,42 @@ export class SessionStore {
   /** Removes the session and everything in the main database that belongs to it. */
   deleteSession() {
     this.db.sql.query('DELETE FROM sessions WHERE id = ?').run(this.id);
+    this.db.listChanged(this.id);
   }
 
-  /** Renames, archives or unarchives the session. */
-  changeSession(change: { title?: string; archived?: boolean }) {
+  /** Renames, settles or unsettles the session. */
+  changeSession(change: { title?: string; settled?: boolean }) {
     this.transaction(() => {
       const saved = this.requireSession();
       // A rename ends the provisional title, so a model's title arriving later is dropped.
       const titled = change.title === undefined ? saved : { ...saved, title: change.title, titleFrom: null };
-      this.saveSession(change.archived === undefined ? titled : withArchive(titled, change.archived));
+      this.saveSession(change.settled === undefined ? titled : withSettled(titled, change.settled));
+    });
+  }
+
+  /**
+   * Gives the session another environment, or none, and with it every chat that it made or that made it: some of them
+   * work in one sandbox. Returns the chats.
+   */
+  changeEnvironment(environment: StoredSession['environment']): string[] {
+    return this.transaction(() => {
+      const ids = this.db.sql
+        .query<{ id: string }, [string]>(
+          `WITH first AS (SELECT coalesce(parent_session_id, id) AS id FROM sessions WHERE id = ?)
+           SELECT id FROM sessions WHERE (SELECT id FROM first) IN (id, parent_session_id)`,
+        )
+        .all(this.id)
+        .map(({ id }) => id);
+
+      for (const id of ids) {
+        const store = new SessionStore(this.db, id);
+        const saved = store.requireSession();
+        if (saved.environment === environment) continue;
+        const earlier = new Set([...saved.earlierEnvironments, ...(saved.environment ? [saved.environment] : [])]);
+        store.saveSession({ ...saved, environment, earlierEnvironments: [...earlier] });
+      }
+
+      return ids;
     });
   }
 
@@ -325,9 +367,10 @@ export class SessionStore {
     return this.requireSession().worktree ? `~/${path}` : path;
   }
 
-  /** Queues a notice, unless one waits: it tells of a loss too, and the model has done nothing since. */
+  /** Queues a notice, beside any that waits. */
   addNotice(notice: string) {
-    if (this.column('pending_notice') === null) this.setColumn('pending_notice', notice);
+    const waiting = this.column('pending_notice') ?? '';
+    if (!waiting.includes(notice)) this.setColumn('pending_notice', waiting ? `${waiting}\n\n${notice}` : notice);
   }
 
   /** Takes the notice for the model's next request, set when the session's sandbox lost files or was replaced. */
@@ -339,11 +382,11 @@ export class SessionStore {
   }
 
   /**
-   * What a new message does to the session: it wakes it and takes it out of the archive. The person's first one also
+   * What a new message does to the session: it wakes and unsettles it. The person's first one also
    * gives it `title` for now, and is the one a model titles. Only a message of the person's comes with a title.
    */
   messageAdmitted(operationId: string, title?: string) {
-    const session = withArchive(this.requireSession(), false);
+    const session = withSettled(this.requireSession(), false);
     const isFirst = title !== undefined && session.title === null;
     const titled = { title: title || null, titleFrom: OperationId.parse(operationId) };
     this.saveSession(isFirst ? { ...session, ...titled } : session);

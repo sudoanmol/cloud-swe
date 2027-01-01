@@ -4,15 +4,17 @@
   "workspaces": [
     "server",
     "protocol",
-    "ios/web"
+    "web"
   ],
   "type": "module",
   "scripts": {
-    "dev": "bun run --cwd server dev",
+    "dev": "bun run --parallel --filter server --filter web dev",
     "test": "bun scripts/test.mjs",
+    "e2e": "bun run --cwd web build && bun run --cwd web e2e",
+    "doctor": "bun run --cwd web doctor",
     "random": "bun run --cwd server random",
     "test:inside": "bun test && bun run --cwd server test",
-    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd ios/web typecheck && bun check --project scripts",
+    "typecheck": "bun run --cwd protocol typecheck && bun run --cwd server typecheck && bun run --cwd web typecheck && bun check --project scripts",
     "fmt": "bun fmt",
     "fmt:check": "bun fmt --check",
     "lint": "bun lint --type-aware && bun scripts/check-folders.mjs",
@@ -24,7 +26,7 @@
   },
   "devDependencies": {
     "@cloud-swe/protocol": "workspace:*",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "everystate": "0.4.12",
     "husky": "9.1.7",
     "knip": "6.56.0",

@@ -134,7 +134,7 @@ test('a list row takes its repository name from the base repository', () => {
     environment: null,
     title: null,
     titleFrom: null,
-    archivedAt: null,
+    settledAt: null,
     createdAt: now,
   });
 
@@ -143,7 +143,7 @@ test('a list row takes its repository name from the base repository', () => {
     const repos = others.map((url) => ({ url, path: 'checkout' }));
     const activity = { preview: null, run: { kind: 'idle' }, openRequests: 0, updatedAt: now };
 
-    return summaryView(stored, { baseUrl, repos }, activity).baseRepo;
+    return summaryView(stored, null, { baseUrl, repos }, activity).baseRepo;
   };
 
   assert.deepEqual(row('https://github.com/octo/hello'), {

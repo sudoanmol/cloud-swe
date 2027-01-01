@@ -3,7 +3,7 @@
     "correctness": "error"
   },
   "plugins": ["oxc", "typescript", "unicorn", "node", "import", "promise"],
-  "ignorePatterns": ["ios/CloudSWE/CodeViewer/CodeViewer.bundle/**", ".agents/**", ".claude/**"],
+  "ignorePatterns": [".agents/**", ".claude/**", "web/src/routeTree.gen.ts"],
   "jsPlugins": ["./scripts/lint-lists.mjs"],
   "rules": {
     "eslint/complexity": [
@@ -53,7 +53,15 @@
   },
   "overrides": [
     {
-      "files": ["**/test/**"],
+      "files": ["web/src/**"],
+      "plugins": ["oxc", "typescript", "unicorn", "import", "promise", "react", "jsx-a11y"],
+      "rules": {
+        "react/exhaustive-deps": "error",
+        "react/rules-of-hooks": "error"
+      }
+    },
+    {
+      "files": ["**/test/**", "web/e2e/**"],
       "rules": {
         "typescript/no-floating-promises": "off",
         "typescript/no-misused-promises": "off",

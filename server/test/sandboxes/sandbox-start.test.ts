@@ -122,7 +122,7 @@ test('a chat deleted while its sandbox is being made leaves none behind', async 
   try {
     const { id, workspace } = await rig.begin();
     await waitFor(() => rig.creates().length === 1, Boolean);
-    await rig.retire(id);
+    await rig.remove(id);
     await rig.services().sweep();
     assert.equal((await rig.api(`/v1/sessions/${id}`)).status, 404);
 
@@ -170,6 +170,30 @@ test('the clone of a new chat starts once, before any of its tools', async () =>
   } finally {
     release();
   }
+});
+
+test('a clone that a stop of the server cut off is made again, before any tool', async () => {
+  await using rig = await lifecycleRig();
+  const clones = () => rig.dispatches().filter(({ body }) => body.includes('octo/app'));
+
+  // The first one never ends.
+  rig.setIntercept(({ body, path, signal }) =>
+    path.endsWith('/commands') && body.includes('octo/app') && clones().length === 1
+      ? new Response(
+          new ReadableStream({
+            start: (stream) => signal.addEventListener('abort', () => stream.error(signal.reason), { once: true }),
+          }),
+        )
+      : undefined,
+  );
+
+  const { id } = await rig.begin(undefined, { url: 'https://github.com/octo/app' });
+  await waitFor(() => clones().length === 1, Boolean);
+  assert.equal((await rig.session(id)).workspace.state, 'starting');
+  await rig.restart();
+  await rig.run(id, 'Go', rig.bash('printf the-tool'));
+  assert.equal(rig.lastOutput(), 'the-tool');
+  assert.equal(clones().length, 2);
 });
 
 test('what the app reads from a new sandbox waits for it too', async () => {

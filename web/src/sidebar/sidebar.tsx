@@ -1,0 +1,297 @@
+import type { SessionSummary } from '@cloud-swe/protocol';
+import * as stylex from '@stylexjs/stylex';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { ChevronRight, ListFilter, PanelLeft, Search, Settings, SquarePen } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { type Remembered, useRemembered } from '../data/remembered.ts';
+import { sessionsQuery, settledQuery } from '../live/sessions.ts';
+import { color, ease, radius, screen } from '../tokens.stylex.ts';
+import { AppName } from '../ui/app-name.tsx';
+import { buttonLook } from '../ui/button-look.ts';
+import { IconButton } from '../ui/button.tsx';
+import { ChoiceMenu } from '../ui/picker.tsx';
+import { DeleteButton, SettleButton } from './chat-actions.tsx';
+import { ChatRow } from './chat-row.tsx';
+import { repoFilter, settledOpen, sidebarOpen, workingOpen } from './choices.ts';
+import { type Family, filtersOf, groupsOf, isWorking } from './groups.ts';
+
+const styles = stylex.create({
+  column: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+    backgroundColor: { default: color.side, [screen.phone]: color.ground },
+    borderRightColor: color.line,
+    borderRightStyle: 'solid',
+    borderRightWidth: { default: 1, [screen.phone]: 0 },
+  },
+  head: {
+    display: 'flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingBlock: { default: '14px 10px', [screen.phone]: 'calc(10px + env(safe-area-inset-top)) 10px' },
+    paddingInline: { default: '16px 10px', [screen.phone]: '18px 10px' },
+  },
+  home: {
+    marginRight: 'auto',
+    borderRadius: radius.small,
+    outlineColor: color.sky,
+    outlineOffset: 3,
+    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
+    outlineWidth: 2,
+  },
+  // A phone shows either the list or a page, so there is nothing to close.
+  desk: { display: { default: 'inline-flex', [screen.phone]: 'none' } },
+  top: {
+    display: 'flex',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 2,
+    paddingBlock: '4px 0',
+    paddingInline: '8px 10px',
+  },
+  newChat: {
+    display: 'flex',
+    alignItems: 'center',
+    flexGrow: 1,
+    gap: 10,
+    height: 34,
+    paddingInline: 10,
+    backgroundColor: { default: 'transparent', [screen.pointer]: { default: 'transparent', ':hover': color.active } },
+    borderRadius: radius.medium,
+    fontSize: 13,
+    fontWeight: 500,
+    outlineColor: color.sky,
+    outlineOffset: -2,
+    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
+    outlineWidth: 2,
+    transform: { default: 'none', ':active': 'scale(0.98)' },
+    transitionDuration: '120ms',
+    transitionProperty: 'transform',
+    transitionTimingFunction: ease.out,
+    userSelect: 'none',
+  },
+  // While only some chats are there, it looks as under the pointer.
+  filtered: { backgroundColor: color.active, color: color.ink },
+  lists: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    overscrollBehaviorY: 'none',
+    paddingBottom: { default: 12, [screen.phone]: 'calc(12px + var(--below))' },
+    paddingInline: 8,
+  },
+  // The shelves lie at the bottom, and are pushed on from there once the lists are longer than the screen.
+  lowest: { marginTop: 'auto' },
+  label: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    width: '100%',
+    paddingBlock: '18px 6px',
+    paddingInline: 10,
+    color: color.inkFaint,
+    fontSize: 12,
+    fontWeight: 500,
+    outlineColor: color.sky,
+    outlineOffset: -4,
+    outlineStyle: { default: 'none', ':focus-visible': 'solid' },
+    outlineWidth: 2,
+    userSelect: 'none',
+  },
+  // Without a name, so the space says that they are no part of what is above.
+  rest: { paddingTop: 18 },
+  count: { fontVariantNumeric: 'tabular-nums', fontWeight: 400 },
+  chevron: { marginLeft: 'auto', transitionDuration: '140ms', transitionProperty: 'transform' },
+  turned: { transform: 'rotate(90deg)' },
+  list: { display: 'flex', flexDirection: 'column', gap: 1 },
+  more: {
+    paddingBlock: 8,
+    paddingInline: 10,
+    color: { default: color.inkMuted, ':hover': color.ink },
+    fontSize: 13,
+    fontWeight: 500,
+  },
+});
+
+/** A heading that folds its list away, and remembers it. */
+function Shelf({
+  name,
+  count,
+  open,
+  isFirst,
+  children,
+}: {
+  name: string;
+  count?: number;
+  open: Remembered<boolean>;
+  isFirst: boolean;
+  children: ReactNode;
+}) {
+  const [isOpen, setOpen] = useRemembered(open);
+
+  return (
+    <section aria-label={name} {...stylex.props(isFirst && styles.lowest)}>
+      <h2>
+        <button type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} {...stylex.props(styles.label)}>
+          {name}
+          {!isOpen && count !== undefined && <span {...stylex.props(styles.count)}>{count}</span>}
+          <ChevronRight size={13} aria-hidden {...stylex.props(styles.chevron, isOpen && styles.turned)} />
+        </button>
+      </h2>
+      {isOpen && children}
+    </section>
+  );
+}
+
+function Families({ families, isBusy }: { families: readonly Family[]; isBusy?: boolean }) {
+  return (
+    <ul {...stylex.props(styles.list)}>
+      {families.flatMap(({ chat, subagents }) =>
+        [chat, ...subagents].map((one) => (
+          <ChatRow
+            key={one.id}
+            chat={one}
+            isUnder={one !== chat}
+            isSaid={isBusy && one.run.kind === 'running'}
+            actions={isWorking(one) ? undefined : [<SettleButton key="settle" id={one.id} isSettled={false} />]}
+          />
+        )),
+      )}
+    </ul>
+  );
+}
+
+type SettledProps = { chats: readonly SessionSummary[]; hasMore: boolean; isLoading: boolean; onMore: () => void };
+
+/** The chats that are done, as far back as anyone scrolls. */
+function Settled({ chats, hasMore, isLoading, onMore }: SettledProps) {
+  return (
+    <>
+      <ul {...stylex.props(styles.list)}>
+        {chats.map((chat) => (
+          <ChatRow
+            key={chat.id}
+            chat={chat}
+            actions={[
+              <SettleButton key="settle" id={chat.id} isSettled />,
+              <DeleteButton key="delete" id={chat.id} title={chat.title} />,
+            ]}
+          />
+        ))}
+      </ul>
+      {hasMore && (
+        <button type="button" disabled={isLoading} onClick={onMore} {...stylex.props(styles.more)}>
+          Show more
+        </button>
+      )}
+    </>
+  );
+}
+
+function Filter({ filters }: { filters: readonly { value: string; label: string }[] }) {
+  const [repo, setRepo] = useRemembered(repoFilter);
+
+  const options = [{ value: '', label: 'All repositories' }, ...filters];
+
+  return (
+    <ChoiceMenu
+      label="Filter by repository"
+      options={options}
+      value={repo ?? ''}
+      onPick={(value) => setRepo(value || null)}
+      isIcon
+      align="end"
+      icon={<ListFilter size={17} aria-hidden />}
+      shown={options.find(({ value }) => value === (repo ?? ''))?.label ?? 'All repositories'}
+      style={repo !== null && styles.filtered}
+    />
+  );
+}
+
+const toSettings = { to: '.', search: (held: object) => ({ ...held, settings: 'github' as const }) } as const;
+
+/** Finds a chat. */
+export function SearchButton({ onSearch }: { onSearch: () => void }) {
+  return (
+    <IconButton label="Search (⌘K)" onClick={onSearch}>
+      <Search size={17} aria-hidden />
+    </IconButton>
+  );
+}
+
+/** Every chat, by what it needs. A group with nothing in it isn't there. */
+export function Sidebar({ onSearch }: { onSearch: () => void }) {
+  const { data } = useQuery(sessionsQuery);
+  const [repo] = useRemembered(repoFilter);
+  const [, setOpen] = useRemembered(sidebarOpen);
+  const sessions = data?.sessions ?? [];
+  const { needsYou, rest, working } = groupsOf(sessions, repo);
+  // Asked for even while it is folded, to know whether there is anything to unfold. Another filter's stay until its own come.
+  const settled = useInfiniteQuery({ ...settledQuery(repo), placeholderData: keepPreviousData });
+  // One that was moved back is in the live list before this one has loaded again.
+  const unsettled = new Set(sessions.map(({ id }) => id));
+  const done = settled.data?.pages.flatMap((page) => page.sessions).filter(({ id }) => !unsettled.has(id)) ?? [];
+  const filters = filtersOf(sessions, repo);
+
+  return (
+    <div {...stylex.props(styles.column)}>
+      <header {...stylex.props(styles.head)}>
+        <Link to="/" {...stylex.props(styles.home)}>
+          <AppName />
+        </Link>
+        <SearchButton onSearch={onSearch} />
+        <Link
+          {...toSettings}
+          title="Settings"
+          aria-label="Settings"
+          {...stylex.props(buttonLook({ tone: 'ghost', size: 'icon' }))}
+        >
+          <Settings size={17} aria-hidden />
+        </Link>
+        <IconButton label="Close the sidebar (⌘B)" onClick={() => setOpen(false)} style={styles.desk}>
+          <PanelLeft size={17} aria-hidden />
+        </IconButton>
+      </header>
+      <div {...stylex.props(styles.top)}>
+        <Link to="/new" {...stylex.props(styles.newChat)}>
+          <SquarePen size={16} aria-hidden />
+          New chat
+        </Link>
+        {filters.length > 0 && <Filter filters={filters} />}
+      </div>
+      <nav aria-label="Chats" {...stylex.props(styles.lists)}>
+        {needsYou.length > 0 && (
+          <section aria-label="Needs you">
+            <h2 {...stylex.props(styles.label)}>Needs you</h2>
+            <Families families={needsYou} />
+          </section>
+        )}
+        {rest.length > 0 && (
+          <section aria-label="Other chats" {...stylex.props(styles.rest)}>
+            <Families families={rest} />
+          </section>
+        )}
+        {working.length > 0 && (
+          <Shelf name="Working" count={working.length} open={workingOpen} isFirst>
+            <Families families={working} isBusy />
+          </Shelf>
+        )}
+        {done.length > 0 && (
+          <Shelf name="Settled" open={settledOpen} isFirst={working.length === 0}>
+            <Settled
+              chats={done}
+              hasMore={settled.hasNextPage}
+              isLoading={settled.isFetchingNextPage}
+              onMore={() => void settled.fetchNextPage()}
+            />
+          </Shelf>
+        )}
+      </nav>
+    </div>
+  );
+}

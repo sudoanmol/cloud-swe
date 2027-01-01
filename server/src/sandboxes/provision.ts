@@ -38,7 +38,7 @@ import {
 const idsOf = ({ sessionId, workspaceId }: SessionCreation) => ({ chat: sessionId, sandbox: workspaceId });
 
 export const newCreation = (
-  intent: Pick<z.input<typeof SessionCreation>, 'request' | 'model'>,
+  intent: Pick<z.input<typeof SessionCreation>, 'request' | 'model' | 'isTest'>,
   sessionId: string,
   workspaceId: string = crypto.randomUUID(),
 ) =>

@@ -1,6 +1,5 @@
 import { createPrivateKey } from 'node:crypto';
 
-import { ARCHIVE_RETENTION_DAYS } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { configuredModel } from './account/models.ts';
@@ -73,8 +72,6 @@ const Env = z.object({
   TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
   // Enables the web_search and web_fetch tools; never enters a sandbox.
   FIRECRAWL_API_KEY: optional,
-  // An archived session is deleted this long after it was archived.
-  ARCHIVE_RETENTION_DAYS: positive(ARCHIVE_RETENTION_DAYS),
   // How often an active run renews its sandbox's deadline (sandboxes/settings.ts).
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
   // Timings only tests change, to avoid waiting on real clocks.
@@ -101,9 +98,9 @@ const Env = z.object({
   BACKGROUND_START_WAIT_MS: positive(5_000),
   // How often an agent is told that a command it waits for still runs.
   COMMAND_REMIND_MS: positive(1_800_000),
-  SIGN_IN_CODE_TTL_SECONDS: positive(60),
   DELIVERY_INTERVAL_MS: positive(15_000),
-  SSE_HEARTBEAT_MS: positive(15_000),
+  // How often a live socket looks again at its sign-in, and at the sandbox of a chat it follows.
+  LIVE_CHECK_MS: positive(15_000),
   // How long a session waits for a model's title before it keeps the provisional one.
   TITLE_TIMEOUT_MS: positive(30_000),
   // Where traces go (telemetry.ts); none are made without it. OpenTelemetry reads it from the environment itself, and

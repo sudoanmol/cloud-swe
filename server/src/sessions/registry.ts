@@ -3,11 +3,11 @@ import { join } from 'node:path';
 
 import type { Session } from '@cloud-swe/protocol';
 
+import { attachmentsRoot } from '../attachments/attachments.ts';
 import { pushKeys } from '../environments/sync.ts';
 import { SessionStore } from '../harness/session-store.ts';
-import { type Delegated, expired, type NewTask, sharing, type Threads } from '../harness/threads.ts';
-import { attachmentsRoot } from '../images/attachments.ts';
-import { logEvent, logFault, type Result, success } from '../lib/errors.ts';
+import { type Delegated, type NewTask, sharing, subagents, type Threads } from '../harness/threads.ts';
+import { failure, logEvent, logFault, type Result, success } from '../lib/errors.ts';
 import { Job } from '../lib/job.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import type { SessionCreation } from '../sandboxes/store.ts';
@@ -65,7 +65,11 @@ export class Sessions implements Threads {
 
   /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
   sandboxChanged(sessionId: string) {
-    for (const id of sharing(this.deps.db, sessionId)) this.controllers.get(id)?.publish();
+    for (const id of sharing(this.deps.db, sessionId)) this.changed(id);
+  }
+
+  changed(id: string) {
+    this.controllers.get(id)?.publish();
   }
 
   async delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
@@ -90,7 +94,7 @@ export class Sessions implements Threads {
   }
 
   secrets(id: string): string[] {
-    return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
+    return knownSecrets(this.deps, id);
   }
 
   /** Gives every sandbox the keys that changed. Returns whether one couldn't be reached. */
@@ -142,8 +146,9 @@ export class Sessions implements Threads {
     this.keyPush.watch();
   }
 
-  /** Deletes the files of sessions that have no row: ones cut off while being created or deleted. */
+  /** Deletes the files of uploads and sessions that have no row: ones cut off while being created or deleted. */
   private removeLeftovers() {
+    this.deps.uploads.removeLeftovers();
     const root = attachmentsRoot(this.deps.env.DATA_DIR);
     mkdirSync(root, { recursive: true, mode: 0o700 });
 
@@ -151,19 +156,33 @@ export class Sessions implements Threads {
   }
 
   /**
-   * Deletes every session archived longer ago than the retention, unless a subagent that works in its sandbox was used
-   * since. One that fails is tried again by the next sweep.
+   * Deletes a session and its subagents for good, unless one of them works. Images that can't be deleted now go at the
+   * next start.
    */
-  async deleteExpired(): Promise<void> {
-    const cutoff = new Date(Date.now() - this.deps.env.ARCHIVE_RETENTION_DAYS * 86_400_000).toISOString();
+  async remove(id: string): Promise<Result<void>> {
+    const { db } = this.deps;
 
-    for (const id of expired(this.deps.db, cutoff)) {
-      try {
-        if (await this.controller(id).remove(cutoff)) this.controllers.delete(id);
-      } catch (error) {
-        logFault('Session deletion failed', error, { chat: id });
-      }
-    }
+    const family = db.transaction(() => {
+      if (!this.exists(id)) return 'session_not_found';
+      const ids = [id, ...subagents(db, id).map((child) => child.id)];
+      if (ids.some((one) => this.controller(one).isWorking)) return 'session_not_idle';
+      for (const one of ids) this.controller(one).deleteRow();
+
+      return ids;
+    });
+
+    if (typeof family === 'string') return failure(family);
+
+    await Promise.all(
+      family.map(async (one) => {
+        await this.controller(one)
+          .clear()
+          .catch((error: unknown) => logFault('Session not cleared', error, { chat: one }));
+        this.controllers.delete(one);
+      }),
+    );
+
+    return success(undefined);
   }
 
   /** Stops every session's work, which goes on after the next start. */

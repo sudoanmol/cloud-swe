@@ -1,11 +1,9 @@
-// Older apps read these responses, so fields and variants are only added: "Tolerance and samples" in README.md.
-
 import { z } from 'zod';
 
-import { MessageAttachments } from './attachments.ts';
+import { Attachment, ATTACHMENT_LIMITS, MessageAttachments } from './attachments.ts';
 import { BackgroundCommand } from './background.ts';
 import { EnvironmentName, SecretRequest } from './environments.ts';
-import { InitialRepo, Repo } from './git.ts';
+import { InitialRepo, Repo, RepoUrl } from './git.ts';
 import { Question } from './interaction.ts';
 import { ModelChoice, ThinkingEffort } from './models.ts';
 import {
@@ -59,6 +57,7 @@ export const ApiErrorCode = z.enum([
   'conversation_not_active',
   // A rewind's `before` names an entry that isn't in the conversation.
   'entry_not_found',
+  // A message named an upload that isn't there: its file expired, or was never uploaded.
   'attachment_not_found',
   'background_command_not_found',
   // A files read named nothing the sandbox has, or a folder where a file belongs, or the reverse.
@@ -67,23 +66,18 @@ export const ApiErrorCode = z.enum([
   'repo_not_found',
   // A changes read named a branch, tag or commit the repository doesn't have, or had no base to compare with.
   'ref_not_found',
-  // Over ATTACHMENT_LIMITS.modelBytes, or originalBytes for an original.
+  // Over ATTACHMENT_LIMITS.fileBytes.
   'attachment_too_large',
-  // A model copy wider or taller than ATTACHMENT_LIMITS.modelEdge.
-  'attachment_dimensions_too_large',
-  // Not one of ImageMediaType, or a model copy whose bytes aren't an image of its type.
-  'attachment_type_unsupported',
-  // The app's sign-in code is unknown, used, expired, or its verifier doesn't match. One code, so none is told apart. Also
-  // when no sign-in with ChatGPT is under way.
+  // No sign-in with ChatGPT or an MCP server is under way, or not one that this answer belongs to.
   'invalid_sign_in_code',
   // OpenAI refused the sign-in with ChatGPT, or couldn't be asked, or the person declined.
   'chatgpt_sign_in_failed',
-  // The login route was given a redirect other than APP_REDIRECT_URI.
-  'invalid_redirect',
   // GET /v1/account before sign-in has stored the account's GitHub profile.
   'github_identity_missing',
-  // GET /v1/repositories: GitHub failed or refused, so the list can't be read.
+  // GET /v1/repositories, /v1/repositories/branches or /v1/github-app: GitHub failed or refused.
   'github_unavailable',
+  // The same routes: GitHub doesn't know the key that the server signs in to it with, as its App.
+  'github_app_refused',
   'operation_conflict',
   'run_not_active',
   'session_busy',
@@ -136,6 +130,9 @@ export const Workspace = z.strictObject({
   state: z.enum(['starting', 'waiting', 'running', 'stopped', 'unreachable', 'deleted']),
   // Only while it is `waiting`.
   wait: WorkspaceWait.optional(),
+  // When it falls asleep if nothing needs it until then. Only while it is `running` and no work keeps it awake, and not
+  // after a restart of the server, until the time is set again.
+  sleepsAt: Timestamp.optional(),
 });
 
 export const RunFailureCode = z.enum([
@@ -191,7 +188,10 @@ export const RunState = z.discriminatedUnion('kind', [
 ]);
 
 export const MessageMode = z.enum(['reject', 'steer', 'followUp']);
-const MessageText = z.string().min(1).max(64_000);
+const MessageText = z.string().max(64_000);
+
+/** The files of a message that was sent, in its order. */
+const SentAttachments = z.array(Attachment).max(ATTACHMENT_LIMITS.perMessage);
 
 // Inputs a session holds waiting for the model; a message past this is refused.
 export const PENDING_INPUTS_LIMIT = 100;
@@ -256,10 +256,10 @@ export const Session = z.strictObject({
         mode: MessageMode,
         status: z.enum(['queued', 'running']),
         from: MessageFrom,
-        // What was said, so every client can show a message before it enters the transcript. Only the server's own can be
-        // empty: see `MessageFrom`.
-        text: z.string().max(64_000),
-        attachments: MessageAttachments,
+        // What was said, so every client can show a message before it enters the transcript. Empty for one with only
+        // attachments, and for some of the server's own: see `MessageFrom`.
+        text: MessageText,
+        attachments: SentAttachments,
       }),
     )
     .max(PENDING_INPUTS_LIMIT),
@@ -274,16 +274,20 @@ export const Session = z.strictObject({
   // handed over counts towards no limit.
   backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
-  // Set while the session is archived: it leaves the main list, and is deleted for good ARCHIVE_RETENTION_DAYS later,
-  // or later still while a subagent that works in its sandbox is in use.
-  // Sending it a message unarchives it.
-  archivedAt: Timestamp.nullable(),
+  // How full the model's context is in the active conversation: what the provider counted for the newest answer, and an
+  // estimate of what came since. It is summarized shortly before `limit`, which is null for a model that is no longer
+  // known. `compactions` is how often that happened.
+  context: z.strictObject({
+    tokens: z.int().nonnegative(),
+    limit: z.int().positive().nullable(),
+    compactions: z.int().nonnegative(),
+  }),
+  // Set while the session is settled: the person is done with it, and it leaves the main list. It is kept until somebody
+  // deletes it. Sending it a message unsettles it.
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
   updatedAt: Timestamp,
 });
-
-// An archived session, its sandbox, files and state are deleted this many days after `archivedAt`, at the earliest.
-export const ARCHIVE_RETENTION_DAYS = 30;
 
 // Without a model the server uses its configured one, and DEFAULT_EFFORT.
 export const CreateSessionRequest = z.strictObject({
@@ -293,15 +297,20 @@ export const CreateSessionRequest = z.strictObject({
   model: ModelChoice.optional(),
 });
 
-// PATCH /v1/sessions/:sessionId. A model without an effort keeps the effort; see Session.model for when it applies.
+// PATCH /v1/sessions/:sessionId. A model without an effort keeps the effort; see Session.model for when it applies. The
+// environment, or none with null, holds for commands that start afterwards, and for the session's subagents too.
 export const UpdateSessionRequest = z
-  .strictObject({ title: SessionTitle.optional(), model: ModelChoice.optional() })
-  .refine((request) => request.title !== undefined || request.model !== undefined, 'Nothing to change');
+  .strictObject({
+    title: SessionTitle.optional(),
+    model: ModelChoice.optional(),
+    environment: EnvironmentName.nullable().optional(),
+  })
+  .refine((request) => Object.values(request).some((value) => value !== undefined), 'Nothing to change');
 
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });
 
-// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,rewind,events,history}.
+// /v1/sessions/:sessionId/conversations/:conversationId/{messages,cancel,rewind,history}.
 export const ConversationParams = SessionParams.extend({ conversationId: ConversationId });
 
 export const PageQuery = z.strictObject({
@@ -309,8 +318,12 @@ export const PageQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-// GET /v1/sessions: the main list, or with `archived=true` the archived sessions, most recently archived first.
-export const ListSessionsQuery = PageQuery.extend({ archived: z.stringbool().default(false) });
+// GET /v1/sessions: the main list, or with `settled=true` the settled sessions, most recently settled first. `repo` keeps
+// those with that base repository, or with `none` those without one.
+export const ListSessionsQuery = PageQuery.extend({
+  settled: z.stringbool().default(false),
+  repo: z.union([z.literal('none'), RepoUrl]).optional(),
+});
 
 // A list row's preview is at most this many characters.
 export const SESSION_PREVIEW_LIMIT = 200;
@@ -318,6 +331,8 @@ export const SESSION_PREVIEW_LIMIT = 200;
 /** A row of the session list: enough to draw it and to open the session's active conversation without another call. */
 export const SessionSummary = z.strictObject({
   id: SessionId,
+  // The session whose agent made this one, a subagent. Null for a person's.
+  parentId: SessionId.nullable(),
   title: SessionTitle.nullable(),
   // The start of the newest message's text; null before the first message.
   preview: z.string().min(1).max(SESSION_PREVIEW_LIMIT).nullable(),
@@ -327,7 +342,7 @@ export const SessionSummary = z.strictObject({
   activeConversationId: ConversationId,
   // The base repository, so a row can show it; null when the session has none. `name` is `owner/repo` on GitHub.
   baseRepo: z.strictObject({ url: Repo.shape.url, name: z.string().min(1) }).nullable(),
-  archivedAt: Timestamp.nullable(),
+  settledAt: Timestamp.nullable(),
   createdAt: Timestamp,
   // The session's `updatedAt`: its newest committed message, or its last rewind if that is later.
   updatedAt: Timestamp,
@@ -341,13 +356,18 @@ export const ListSessionsResponse = z.strictObject({
   nextCursor: Cursor.nullable(),
 });
 
-// Attachments are uploaded first (see attachments.ts); the text is still required.
-export const SubmitMessageRequest = z.strictObject({
-  operationId: OperationId,
-  mode: MessageMode.default('reject'),
-  text: MessageText.refine((text) => text.trim().length > 0, 'Message must not be blank'),
-  attachments: MessageAttachments.optional(),
-});
+// Attachments are uploaded first (see attachments.ts). A message with one needs no text.
+export const SubmitMessageRequest = z
+  .strictObject({
+    operationId: OperationId,
+    mode: MessageMode.default('reject'),
+    text: MessageText,
+    attachments: MessageAttachments.optional(),
+  })
+  .refine(
+    ({ text, attachments = [] }) => text.trim().length > 0 || attachments.length > 0,
+    'Message must not be blank',
+  );
 
 export const CancelRunRequest = z.strictObject({ operationId: OperationId, runId: RunId });
 
@@ -363,14 +383,15 @@ export const OperationReceipt = z.strictObject({
 
 export const CancelRunResponse = OperationReceipt.extend({
   action: z.literal('cancel_run'),
-  // Queued messages the cancellation withdrew, to put back in the editor with their attachments.
+  // Queued messages the cancellation withdrew, to put back in the editor. Their attachments are the chat's own by now, and
+  // can be named again in a message to it.
   restoredMessages: z
     .array(
       z.strictObject({
         operationId: OperationId,
         mode: MessageMode,
-        text: SubmitMessageRequest.shape.text,
-        attachments: MessageAttachments.default([]),
+        text: MessageText,
+        attachments: SentAttachments.default([]),
       }),
     )
     .max(PENDING_INPUTS_LIMIT)
@@ -403,18 +424,13 @@ export const Snapshot = z.strictObject({
   live: LiveState,
 });
 
-// GET .../events?after=<entry ID>: resume after that committed entry. `Last-Event-ID` wins when both are sent.
-export const EventsQuery = z.strictObject({ after: EntryId.optional() });
-
-/**
- * GET /v1/sessions/:sessionId/conversations/:conversationId/events streams these as server-sent events: `event:` is
- * the kind and `data:` the JSON. What each means to a client, and how one resumes, is in README.md.
- */
+/** What happened to a conversation that a client follows (live.ts). `apply.ts` says how a client takes one in. */
 export const SessionEvent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('snapshot'), snapshot: Snapshot }),
   z.strictObject({ kind: z.literal('session'), session: Session }),
   z.strictObject({
     kind: z.literal('entries'),
+    // The newest entry the client holds, or null for none. When it holds another, it missed something.
     after: EntryId.nullable(),
     entries: z.array(Entry).min(1).max(HISTORY_PAGE_LIMIT),
   }),

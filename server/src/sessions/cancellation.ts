@@ -79,12 +79,7 @@ export function admitCancellation(
         conversationId: String(conversation),
         runId,
         // Only what the person typed goes back to the editor; an answer or a request's outcome is not theirs to resend.
-        restoredMessages: queued.filter(isPersons).map(({ operationId, mode, text, attachments }) => ({
-          operationId,
-          mode,
-          text,
-          ...(attachments.length > 0 && { attachments: attachments.map(({ id }) => id) }),
-        })),
+        restoredMessages: queued.filter(isPersons).map(({ operationId, mode, text }) => ({ operationId, mode, text })),
         action: 'cancel_run',
         status: 'accepted',
         acceptedAt: new Date().toISOString(),
@@ -183,5 +178,10 @@ export async function executeCancellation(
 
   store.saveCancellation(conversation, { ...operation, state: 'accepted' });
 
-  return success(CancelRunResponse.parse(operation.receipt));
+  const restoredMessages = operation.receipt.restoredMessages.map((message) => ({
+    ...message,
+    attachments: inputs.find(message.operationId)?.attachments,
+  }));
+
+  return success(CancelRunResponse.parse({ ...operation.receipt, restoredMessages }));
 }

@@ -9,12 +9,13 @@ import {
   OperationReceipt,
   RewindReceipt,
   Session,
+  type Snapshot,
 } from '@cloud-swe/protocol';
 
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { DockerCreate, DockerWorkspaceInfo } from '../../src/sandboxes/docker.ts';
 import { changeWorkspace } from '../../src/sandboxes/store.ts';
-import { readSnapshot, sessionEvents } from './event-stream.ts';
+import { conversationTopic, followConversation, liveSocket, readSnapshot } from './live-client.ts';
 import { modelAnswer, titleAnswer, titledMessage } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
 import { providerOf } from './providers.ts';
@@ -44,6 +45,8 @@ export type SandboxRequest = {
   host: string;
   authorization: string | null;
   headers: Headers;
+  /** The server gave up on it. */
+  signal: AbortSignal;
 };
 
 /** Returning a response replaces the sandbox's own answer; `forward` sends the request on first. */
@@ -106,6 +109,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       host: url.hostname,
       authorization: request.headers.get('authorization'),
       headers: request.headers,
+      signal: request.signal,
     };
 
     log.push(entry);
@@ -176,20 +180,21 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
     /** The session's row in the list. */
     row: async (id: string) => (await rig.list()).sessions.find((summary) => summary.id === id),
     update: async (id: string, change: Json) => changed(await api(`/v1/sessions/${id}`, change, 'PATCH')),
-    archive: async (id: string, action: 'archive' | 'unarchive' = 'archive') =>
+    /** Settles the session, or unsettles it. */
+    putAway: async (id: string, action: 'settle' | 'unsettle' = 'settle') =>
       changed(await api(`/v1/sessions/${id}/${action}`, {})),
-    archiveRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/archive`, {})),
-    /** Archives the session as if its retention had passed since. */
-    retire: async (id: string, archivedAt = new Date(0)) => {
-      await rig.archive(id);
-      const store = rig.store(id);
-      store.saveSession({ ...store.requireSession(), archivedAt: archivedAt.toISOString() });
-    },
+    putAwayRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}/settle`, {})),
+    /** Deletes the session, as a person does. Its sandboxes go in the sweep that follows. */
+    remove: async (id: string) => assert.equal((await api(`/v1/sessions/${id}`, {}, 'DELETE')).status, 204),
+    removeRefusal: async (id: string) => refusal(await api(`/v1/sessions/${id}`, {}, 'DELETE')),
     sandbox,
     firstConversation,
     conversation,
-    events: (id: string, conversationId?: string) =>
-      sessionEvents(new URL(conversation(id, conversationId) + '/events', server.url('/')), headers),
+    /** Follows a conversation; the session's first unless another is named. A client that comes back passes what it held. */
+    events: (id: string, conversationId = firstConversation(id), held?: Snapshot) =>
+      followConversation(server.url('/'), headers, conversationTopic(id, conversationId, held), held),
+    /** A client's connection that follows nothing yet. */
+    live: () => liveSocket(server.url('/'), headers),
     /** Replaces the scripted model's answers until cleared. */
     setAnswer: (fn: Answer | undefined) => {
       answer = fn;
@@ -286,8 +291,8 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       return OperationReceipt.parse(await response.json());
     },
     settled: (id: string) => waitFor(() => session(id), runEnded),
-    snapshot: async (id: string, conversationId?: string) =>
-      readSnapshot(await api(conversation(id, conversationId) + '/events')),
+    snapshot: (id: string, conversationId = firstConversation(id)) =>
+      readSnapshot(server.url('/'), headers, conversationTopic(id, conversationId)),
     history: async (id: string, conversationId?: string) =>
       HistoryResponse.parse(await (await api(conversation(id, conversationId) + '/history?limit=100')).json()),
     /** Goes back in a conversation (the first unless another is named): `before` and every entry after it are cut. */

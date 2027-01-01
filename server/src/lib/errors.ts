@@ -3,9 +3,6 @@
 import { ApiError, type ApiErrorCode } from '@cloud-swe/protocol';
 import { ENVIRONMENT_LIMITS } from '@cloud-swe/protocol/environments';
 import { MCP_LIMITS } from '@cloud-swe/protocol/mcp';
-import type { Context } from 'hono';
-import { HTTPException } from 'hono/http-exception';
-import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { z } from 'zod';
 
 type ErrorParams = Record<string, string | number>;
@@ -76,7 +73,7 @@ const API_ERRORS = {
   },
   attachment_not_found: {
     status: 404,
-    message: "We couldn't find that image. Upload it again, then send your message.",
+    message: 'An attached file is no longer on the server. Attach it again, then send your message.',
   },
   path_not_found: { status: 404, message: "That file or folder isn't in the sandbox." },
   repo_not_found: { status: 404, message: "That repository isn't in this session. Pick one of its repositories." },
@@ -88,26 +85,18 @@ const API_ERRORS = {
     status: 404,
     message: "That background command doesn't exist. It may have ended long ago and been removed.",
   },
-  attachment_too_large: { status: 413, message: 'That image is too large. Shrink it and try again.' },
-  attachment_dimensions_too_large: {
-    status: 422,
-    message: 'That image is too many pixels wide or tall for the model. Shrink it and try again.',
-  },
-  attachment_type_unsupported: {
-    status: 415,
-    message: "That file type can't be attached. Attach a PNG, JPEG, GIF or WebP image.",
-  },
+  attachment_too_large: { status: 413, message: 'That file is over 50 MB. Attach a smaller one.' },
   invalid_sign_in_code: { status: 400, message: 'That sign-in expired or was already used. Sign in again.' },
   chatgpt_sign_in_failed: { status: 502, message: "ChatGPT didn't complete the sign-in. Start it again." },
-  invalid_redirect: {
-    status: 400,
-    message: "This sign-in can't return to your app. Update the app, then sign in again.",
-  },
   github_identity_missing: {
     status: 409,
     message: "The server doesn't have your GitHub profile yet. Sign out, then sign in again.",
   },
   github_unavailable: { status: 503, message: "Couldn't reach GitHub. Try again in a moment." },
+  github_app_refused: {
+    status: 502,
+    message: "GitHub doesn't accept the server's App key. Make a new one on the App's page and set it on the server.",
+  },
   operation_conflict: {
     status: 409,
     message: 'That action ID was already used for something different. Start the action again.',
@@ -173,7 +162,7 @@ const API_ERRORS = {
   },
   cancel_unconfirmed: { status: 503, message: "We couldn't confirm the work was stopped. Try cancelling again." },
   internal_error: { status: 500, message: 'Something went wrong on our side. Try again in a moment.' },
-} satisfies Record<ApiErrorCode, { status: ContentfulStatusCode; message: string }>;
+} satisfies Record<ApiErrorCode, { status: number; message: string }>;
 
 /** Fills `{name}` placeholders in a catalog message. */
 export function renderMessage(code: ApiErrorCode, params: ErrorParams = {}): string {
@@ -207,7 +196,16 @@ export function respond<T>(result: Result<T>, status = 200): Response {
 }
 
 /** Thrown to end a request with this error from anywhere under a route (`handleError`). */
-export const refusal = (code: ApiErrorCode) => new HTTPException(API_ERRORS[code].status, { res: apiError(code) });
+export class Refusal extends Error {
+  readonly code: ApiErrorCode;
+
+  constructor(code: ApiErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export const refusal = (code: ApiErrorCode) => new Refusal(code);
 
 /** A part of a request, checked by its schema. Anything else ends the request with `code`. */
 export function parse<S extends z.ZodType>(
@@ -220,9 +218,6 @@ export function parse<S extends z.ZodType>(
   if (parsed.success) return parsed.data;
   throw refusal(code);
 }
-
-export const parseBody = async <S extends z.ZodType>(c: Context, schema: S): Promise<z.output<S>> =>
-  parse(schema, await c.req.json().catch(() => null));
 
 /** The IDs an event is about, by the names the sandbox server's log has for them too, and what else there is to say. */
 type LogFields = { chat?: string; run?: string; command?: string; sandbox?: string } & Record<
@@ -249,8 +244,8 @@ export const logFault = (event: string, error: unknown, fields: LogFields = {}) 
 export const logCallFailed = (to: string, fields: LogFields & { status?: number; reason?: string }) =>
   logEvent('Call failed', { to, ...fields }, 'warn');
 
-export function handleError(error: Error): Response {
-  if (error instanceof HTTPException) return error.getResponse();
+export function handleError(error: unknown): Response {
+  if (error instanceof Refusal) return apiError(error.code);
   logFault('Unhandled request error', error);
 
   return apiError('internal_error');

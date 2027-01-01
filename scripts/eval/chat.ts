@@ -13,9 +13,10 @@ import {
   type ModelChoice,
   OperationReceipt,
   Session,
-  SessionEvent,
+  type SessionEvent,
 } from '@cloud-swe/protocol';
-import { z } from 'zod';
+import { LiveFrame, type LiveRequest, type LiveTopic } from '@cloud-swe/protocol/live';
+import type { z } from 'zod';
 
 import type { Box } from './container.ts';
 import { ROOT } from './shell.ts';
@@ -154,44 +155,66 @@ export async function createChat(server: Server, model: ModelChoice, startSandbo
   return { box: await startSandbox(session.workspace.id), session };
 }
 
+/** The frames of one connection that follows the topic, until it ends, is silent or is not wanted any longer. */
+async function* framesOf(server: Server, topic: LiveTopic, signal: AbortSignal): AsyncGenerator<LiveFrame> {
+  const socket = new WebSocket(server.url('/v1/live').replace(/^http/, 'ws'), { headers: server.headers });
+  const ask = (request: LiveRequest) => socket.send(JSON.stringify(request));
+  const arrived: string[] = [];
+  let heardAt = Date.now();
+  let isOver = false;
+  let wake = Promise.withResolvers<void>();
+
+  const stir = () => {
+    wake.resolve();
+    wake = Promise.withResolvers();
+  };
+
+  const end = () => {
+    isOver = true;
+    stir();
+  };
+
+  const watch = setInterval(() => {
+    if (Date.now() - heardAt > SILENCE_MS) end();
+    else if (socket.readyState === WebSocket.OPEN) ask({ kind: 'ping' });
+  }, SILENCE_MS / 3);
+
+  socket.addEventListener('open', () => ask({ kind: 'follow', id: 1, topic }));
+  socket.addEventListener('close', end);
+  socket.addEventListener('message', ({ data }) => {
+    heardAt = Date.now();
+    arrived.push(String(data));
+    stir();
+  });
+  signal.addEventListener('abort', end, { once: true });
+
+  try {
+    for (;;) {
+      const text = arrived.shift();
+
+      if (text !== undefined) yield LiveFrame.parse(JSON.parse(text));
+      else if (isOver) return;
+      else await wake.promise;
+    }
+  } finally {
+    clearInterval(watch);
+    signal.removeEventListener('abort', end);
+    socket.close();
+  }
+}
+
 /** The conversation's events. A lost connection is opened again from the start, which sends a whole snapshot first. */
-async function* events(server: Server, path: string, signal: AbortSignal): AsyncGenerator<SessionEvent> {
+async function* events(server: Server, topic: LiveTopic, signal: AbortSignal): AsyncGenerator<SessionEvent> {
   while (!signal.aborted) {
-    const silent = new AbortController();
-    let timer = setTimeout(() => silent.abort(), SILENCE_MS);
-
-    try {
-      const response = await fetch(server.url(path), {
-        headers: server.headers,
-        signal: AbortSignal.any([signal, silent.signal]),
-      });
-
-      if (!response.ok || !response.body) throw new Error(`The event stream answered ${response.status}`);
-      const decoder = new TextDecoder();
-      let buffered = '';
-
-      for await (const chunk of response.body) {
-        clearTimeout(timer);
-        timer = setTimeout(() => silent.abort(), SILENCE_MS);
-        buffered += decoder.decode(chunk, { stream: true });
-        const frames = buffered.split('\n\n');
-        buffered = frames.pop() ?? '';
-
-        for (const frame of frames) {
-          const data = frame.split('\n').find((line) => line.startsWith('data: '));
-
-          if (data) yield SessionEvent.parse(JSON.parse(data.slice(6)));
-        }
-      }
-    } catch (error) {
-      if (error instanceof z.ZodError) throw error;
-      // Throws when it is the server that is gone.
-      if (!signal.aborted) await server.send('GET', '/v1/models');
-    } finally {
-      clearTimeout(timer);
+    for await (const frame of framesOf(server, topic, signal)) {
+      if (frame.kind === 'conversation') yield* frame.events;
+      if (frame.kind === 'ended') break;
     }
 
-    if (!signal.aborted) await Bun.sleep(500);
+    if (signal.aborted) return;
+    // Throws when it is the server that is gone.
+    await server.send('GET', '/v1/models');
+    await Bun.sleep(500);
   }
 }
 
@@ -229,7 +252,7 @@ type HistoryResponse = z.infer<typeof HistoryResponse>;
 /** Follows a run until `done` says the session shows its end, or the time is up. Returns undefined when it was. */
 async function follow(
   server: Server,
-  path: string,
+  topic: LiveTopic,
   timeoutMs: number,
   clock: Clock,
   done: (session: Session) => boolean,
@@ -244,7 +267,7 @@ async function follow(
     since = now;
   };
 
-  for await (const event of events(server, `${path}/events`, AbortSignal.timeout(timeoutMs))) {
+  for await (const event of events(server, topic, AbortSignal.timeout(timeoutMs))) {
     if (event.kind === 'snapshot') state = event.snapshot;
     else if (event.kind === 'session' && state) state = { ...state, session: event.session };
     else if (event.kind === 'live' && state) state = { ...state, live: event.live };
@@ -264,6 +287,12 @@ async function follow(
 /** Sends the message, waits for its run to end or for `timeoutMs`, when it cancels the run, and reads the result. */
 export async function runChat(server: Server, created: Session, text: string, timeoutMs: number): Promise<Chat> {
   const path = `/v1/sessions/${created.id}/conversations/${created.activeConversationId}`;
+  const topic: LiveTopic = {
+    kind: 'conversation',
+    sessionId: created.id,
+    conversationId: created.activeConversationId,
+  };
+
   const startedAt = Date.now();
   const message = { operationId: crypto.randomUUID(), text };
   await answered(OperationReceipt, await server.send('POST', `${path}/messages`, message));
@@ -272,7 +301,7 @@ export async function runChat(server: Server, created: Session, text: string, ti
   const isDone = ({ run, pending }: Session) =>
     pending.length === 0 && (run.kind === 'completed' || run.kind === 'cancelled' || run.kind === 'failed');
 
-  const finished = await follow(server, path, timeoutMs, clock, isDone);
+  const finished = await follow(server, topic, timeoutMs, clock, isDone);
   const wallMs = Date.now() - startedAt;
 
   if (!finished) {
@@ -282,7 +311,7 @@ export async function runChat(server: Server, created: Session, text: string, ti
     if ('runId' in run)
       await server.send('POST', `${path}/cancel`, { operationId: crypto.randomUUID(), runId: run.runId });
 
-    await follow(server, path, 60_000, { model: 0, tool: 0, waiting: 0 }, isDone);
+    await follow(server, topic, 60_000, { model: 0, tool: 0, waiting: 0 }, isDone);
   }
 
   const session = await answered(Session, await server.send('GET', `/v1/sessions/${created.id}`));

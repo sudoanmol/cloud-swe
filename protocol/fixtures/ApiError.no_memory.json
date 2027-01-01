@@ -1,6 +1,0 @@
-{
-  "error": {
-    "code": "sandbox_no_memory",
-    "message": "The sandbox server has no memory left. Wait for other chats to finish, then try again."
-  }
-}

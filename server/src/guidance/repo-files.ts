@@ -21,9 +21,6 @@ const MOST_SKILLS = 100;
 // The deeper folders with an `AGENTS.md` that are looked for in a command.
 const MOST_FOLDERS = 200;
 
-// A clone gets this many times 50 seconds: one command must not stay open for long.
-const CLONE_LOOKS = 12;
-
 // What is known already is used when a sandbox takes longer.
 const AGAIN_MS = 5_000;
 
@@ -159,17 +156,4 @@ export async function guidanceOf(sandbox: Sandbox, repos: readonly string[]): Pr
   await waitAtMost(AGAIN_MS, () => Promise.allSettled(repos.map(read)));
 
   return { ...found };
-}
-
-/** Waits for the clone a new chat starts with, which no tool call waits for, and then learns from it. */
-export async function learnFirstRepo(store: SessionStore, sandbox: Sandbox, repo: string, signal: AbortSignal) {
-  try {
-    const checkout = quote(posix.join(await sandbox.root(), repo, '.git'));
-    const wait = `for _ in $(seq 200); do [ -d ${checkout} ] && exit 0; sleep 0.25; done; exit 1`;
-
-    for (let looks = 0; looks < CLONE_LOOKS && !signal.aborted; looks++)
-      if ((await sandbox.exec(wait, 60_000)).exitCode === 0) return await learnRepo(store, sandbox, repo);
-  } catch {
-    // The sandbox or the server stopped. The first file tool used in the repository learns it instead.
-  }
 }

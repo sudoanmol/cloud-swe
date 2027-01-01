@@ -160,6 +160,29 @@ export class Transcript {
     return row ? decodeEntry(row) : undefined;
   }
 
+  /** The IDs of the files that came with the messages the conversation shows. */
+  attached(conversation: number): Set<string> {
+    const rows = this.#db.sql
+      .query<{ id: string }, Record<string, string | number>>(
+        `${LINE} SELECT sent.value ->> 'id' AS id FROM ${IN_LINE}, json_each(e.content_json, '$.attachments') AS sent
+         WHERE e.kind = 'user'`,
+      )
+      .all({ conversation, session: this.#session });
+
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  /** How often the conversation was summarized. */
+  compactions(conversation: number): number {
+    const row = this.#db.sql
+      .query<{ count: number }, Record<string, string | number>>(
+        `${LINE} SELECT count(*) AS count FROM ${IN_LINE} WHERE e.kind = 'compaction'`,
+      )
+      .get({ conversation, session: this.#session });
+
+    return row?.count ?? 0;
+  }
+
   /** The ID of the newest entry, or 0 in an empty conversation. */
   newestId(conversation: number): number {
     const row = this.#db.sql

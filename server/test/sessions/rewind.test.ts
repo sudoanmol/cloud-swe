@@ -5,6 +5,7 @@ import { type Entry, HistoryResponse } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { conversationTopic } from '../support/live-client.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
 import { askQuestion, call, model, option, refusal, userMessage, waitFor } from '../support/rig.ts';
@@ -124,17 +125,21 @@ test('a rewind cuts the conversation, and the model continues from just above th
     assert.deepEqual(await refusal(notActive), { status: 409, code: 'conversation_not_active' });
 
     // Unknown conversation IDs (including non-canonical spellings) and unknown/cut entries are 404.
+    const live = await rig.live();
+
     for (const unknown of ['999', '01', 'abc']) {
-      const path = rig.conversation(session.id, unknown);
+      live.follow(conversationTopic(session.id, unknown));
+      assert.deepEqual(await live.read(), { kind: 'ended', id: 1, code: 'conversation_not_found' });
 
       for (const response of [
-        await rig.api(path + '/events'),
         await rig.send(session.id, 'hello', undefined, undefined, unknown),
         await rig.rewindResponse(session.id, cutAt, undefined, unknown),
       ]) {
         assert.deepEqual(await refusal(response), { status: 404, code: 'conversation_not_found' });
       }
     }
+
+    live.close();
 
     for (const before of ['999999', 'abc', cutAt]) {
       const response = await rig.rewindResponse(session.id, before, undefined, fork);

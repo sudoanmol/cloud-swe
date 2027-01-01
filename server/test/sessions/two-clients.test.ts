@@ -3,15 +3,14 @@ import test from 'node:test';
 
 import type { Snapshot } from '@cloud-swe/protocol';
 
-import { sameState, sessionEvents } from '../support/event-stream.ts';
-import { lifecycleRig } from '../support/lifecycle-rig.ts';
-import { headers } from '../support/rig.ts';
+import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { sameState } from '../support/live-client.ts';
 
-// The heartbeat re-sends state every 15 seconds, so seeing a change sooner proves it was pushed.
-const BEFORE_HEARTBEAT_MS = 5_000;
+// The server looks for what a client lacks every 15 seconds, so seeing a change sooner proves it was pushed.
+const BEFORE_CHECK_MS = 5_000;
 
-async function client(url: URL) {
-  const stream = await sessionEvents(url, headers);
+async function client(rig: Rig, session: string) {
+  const stream = await rig.events(session);
   let last = await stream.next();
   let closed = false;
   const waiters = new Set<() => void>();
@@ -24,7 +23,7 @@ async function client(url: URL) {
     }
   })().catch(() => {});
 
-  const sees = async (what: string, matches: (snapshot: Snapshot) => boolean, limit = BEFORE_HEARTBEAT_MS) => {
+  const sees = async (what: string, matches: (snapshot: Snapshot) => boolean, limit = BEFORE_CHECK_MS) => {
     const started = Date.now();
 
     while (!matches(last)) {
@@ -47,7 +46,7 @@ async function client(url: URL) {
 
   const close = async () => {
     closed = true;
-    await stream.close();
+    stream.close();
     await pump;
   };
 
@@ -58,8 +57,7 @@ test('two clients stay in sync on messages, queued input, tools and renames', as
   await using rig = await lifecycleRig();
 
   const session = await rig.create();
-  const url = new URL(rig.conversation(session.id) + '/events', rig.base());
-  const clients = [await client(url), await client(url)];
+  const clients = [await client(rig, session.id), await client(rig, session.id)];
 
   const both = (what: string, matches: (snapshot: Snapshot) => boolean, limit?: number) =>
     Promise.all(clients.map((each) => each.sees(what, matches, limit)));

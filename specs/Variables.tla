@@ -44,8 +44,10 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-30. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
-  Nor do the sign-in with ChatGPT and the lists of models in services.ts, whose keys never go to a tunnel.
+  Last confirmed against the code on 2026-12-31. That a start also forgets which attached files the sandbox has changes
+  nothing here: they are in columns of their own. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
+  Nor do the sign-in with ChatGPT and the lists of models in services.ts, whose keys never go to a tunnel,
+  or the live sockets there, which only read.
 *)
 EXTENDS Naturals
 

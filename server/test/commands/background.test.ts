@@ -69,7 +69,7 @@ test('a background command outlives its run, is refreshed by every keep-alive ti
   );
 
   assert.equal(during.session.run.kind, 'running', 'a keep-alive tick saw the exit during the run');
-  await stream.close();
+  stream.close();
 
   const done = await rig.settled(session.id);
   assert.equal(done.run.kind, 'completed');

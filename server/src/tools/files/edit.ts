@@ -1,7 +1,6 @@
-import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
 import { z } from 'zod';
 
-import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, workspaceWithFiles } from '../../harness/tool-host.ts';
 import { defineTool } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
@@ -64,7 +63,7 @@ export const editTool = (host: ToolHost) =>
     changesFiles: true,
     async execute({ path: given, edits }, { signal }) {
       assertCommandsResolved(host);
-      const sandbox = await toolWorkspace(host, signal);
+      const sandbox = await workspaceWithFiles(host, signal);
 
       const start = await startOf(host, sandbox);
 
@@ -84,11 +83,7 @@ export const editTool = (host: ToolHost) =>
         signal.throwIfAborted();
         await sandbox.write(absolute, content, brief(signal)).catch(refused(path));
 
-        const patch = createTwoFilesPatch(path, path, before, after, undefined, undefined, {
-          context: 4,
-          headerOptions: FILE_HEADERS_ONLY,
-        });
-
+        const patch = Bun.diff.createPatch(before, after, { oldFileName: path, context: 4 });
         const lines = before.split('\n');
         const firstChangedLine = after.split('\n').findIndex((line, index) => line !== lines[index]) + 1;
 

@@ -6,9 +6,10 @@ import { CreateSessionResponse, Session } from '@cloud-swe/protocol';
 import { SessionStore } from '../../src/harness/session-store.ts';
 import { FakeGitHub } from './github-fake.ts';
 import type { Answer } from './lifecycle-rig.ts';
+import { conversationTopic, readSnapshot } from './live-client.ts';
 import { answerTitle, modelAnswer } from './model-answer.ts';
 import { toolResults } from './provider-request.ts';
-import { type Call, call, callApi, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
+import { type Call, call, callApi, headers, type Json, model, runEnded, sandboxSettled, waitFor } from './rig.ts';
 import { sandboxInternet } from './sandbox-internet.ts';
 import { sandboxLedger } from './sandbox-reader.ts';
 import { DOCKER, realFetch, testServer } from './server.ts';
@@ -73,6 +74,8 @@ export async function gitServer(
 
   return {
     api,
+    /** The conversation a session began with, as it is now. */
+    snapshot: (id: string) => readSnapshot(server.url('/'), headers, conversationTopic(id, '1')),
     /** Runs one tool call as the scripted agent, and returns what the model was given back. */
     agent: async (sessionId: string, name: string, args: Call['arguments']) => {
       calls.push([call(name, args)]);

@@ -50,14 +50,15 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-28. The runner reads what to do from the database before
+  Last confirmed against the code on 2026-12-31. A message takes its attached files over in the write that admits it, and
+  one that is handed back has them still. The runner reads what to do from the database before
   each step, and ends a run whose cancellation is saved before anything else, also after a restart. A
   summary is a step of the run before its next request, whatever its effort, so it adds no order of its own.
   What another chat sends is taken in like A, and a cancel of a run stops its subagents in the same write: both are in
   Delegation.tla.
   Asking for the last request again, to keep its prompt cache while a command runs, changes no input.
   Neither does logging a run's start and end or a lost prompt cache, nor a call that waits for the edits asked for
-  before it: one that is stopped meanwhile never begins. The answer to a question takes the chat out of the archive in
+  before it: one that is stopped meanwhile never begins. The answer to a question unsettles the chat in
   the write that saves it.
   A stop by the chat's parent is left out: it withdraws nothing of the person's, and the end of the run starts what waits.
 *)

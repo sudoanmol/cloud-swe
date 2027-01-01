@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": [".agents/**", "ios/CloudSWE/CodeViewer/CodeViewer.bundle/**"],
+  "ignore": [".agents/**"],
   "ignoreBinaries": ["gitleaks", "openssl"],
   "workspaces": {
     ".": {
@@ -9,11 +9,16 @@
     "protocol": {
       "entry": ["test/*.test.ts"]
     },
-    "server": {
-      "entry": ["test/**/*.test.ts", "test/support/{sandbox,killed-server,forwarded-fetch}.ts", "scripts/*.ts"]
+    "web": {
+      "entry": ["src/main.tsx", "test/*.test.ts"],
+      "playwright": { "entry": "e2e/*.e2e.ts" }
     },
-    "ios/web": {
-      "entry": ["src/main.ts", "src/languages.ts", "src/no-theme-catalog.ts", "src/unused-backend.ts", "test/*.test.ts"]
+    "server": {
+      "entry": [
+        "test/**/*.test.ts",
+        "test/support/{sandbox,killed-server,forwarded-fetch,browser-server}.ts",
+        "scripts/*.ts"
+      ]
     }
   }
 }

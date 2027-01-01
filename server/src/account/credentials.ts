@@ -9,14 +9,15 @@ import {
 import type { Credential, CredentialStore, OAuthCredential } from '@earendil-works/pi-ai';
 import { ModelsError } from '@earendil-works/pi-ai/utils/models-error';
 import { Cache, Effect, Exit } from 'effect';
-import type { Hono } from 'hono';
 import { z } from 'zod';
 
 import { decode, encode, type StateDb } from '../db/state.ts';
 import { sandboxDiskKey } from '../db/vault.ts';
 import type { Env } from '../env.ts';
 import { oneAtATime } from '../lib/concurrency.ts';
-import { logCallFailed, parse, parseBody, refusal } from '../lib/errors.ts';
+import { logCallFailed, parse, refusal } from '../lib/errors.ts';
+import { type Handler, parseBody, type Routes } from '../lib/http.ts';
+import type { Services } from '../services.ts';
 import {
   appInstallations,
   GITHUB_TOKEN_MARGIN_MS,
@@ -118,6 +119,7 @@ export class Credentials {
   // Both in memory only, so no GitHub token is written to disk; a restart just mints a new one. Callers that ask at the
   // same time share one lookup.
   private readonly installations: Effect.Effect<Awaited<ReturnType<typeof appInstallations>>, unknown>;
+  private readonly forgetInstallations: Effect.Effect<void>;
   private readonly tokens: Cache.Cache<TokenRequest, Awaited<ReturnType<typeof mintInstallationToken>>, unknown>;
   private readonly db: StateDb;
   private readonly env: CredentialEnv;
@@ -128,8 +130,8 @@ export class Credentials {
     this.db = db;
     this.env = env;
     this.diskKey = sandboxDiskKey(env.MASTER_KEY);
-    this.installations = Effect.runSync(
-      Effect.cachedWithTTL(
+    [this.installations, this.forgetInstallations] = Effect.runSync(
+      Effect.cachedInvalidateWithTTL(
         ask(() => appInstallations(env)),
         GITHUB_MEMORY_MS,
       ),
@@ -253,6 +255,15 @@ export class Credentials {
     this.db.setValue(name, this.db.vault.seal(name, encode(StoredModelCredential, credential)));
   }
 
+  /** The accounts the App is installed on now, which every other lookup then knows too. */
+  installedOn(): Promise<string[]> {
+    return this.forgetInstallations.pipe(
+      Effect.andThen(this.installations),
+      Effect.map((byLogin) => [...byLogin.keys()]),
+      Effect.runPromise,
+    );
+  }
+
   /** For the repository list: one token per account the App is installed on; empty when it is installed nowhere. */
   everyInstallationToken(): Promise<string[]> {
     return this.installations.pipe(
@@ -301,20 +312,22 @@ export class Credentials {
   }
 }
 
-export function credentialRoutes(app: Hono, credentials: Credentials, chatGpt: { signOut: () => Promise<void> }) {
-  app.on(['GET', 'PUT', 'DELETE'], '/v1/credentials/models/:provider', async (c) => {
-    const { provider } = parse(ModelCredentialParams, c.req.param(), 'unsupported_provider');
-    c.header('Cache-Control', 'no-store');
+export function credentialRoutes({ credentials, chatGpt }: Services): Routes {
+  const handler: Handler = async (request) => {
+    const { method, params } = request;
+    const { provider } = parse(ModelCredentialParams, params, 'unsupported_provider');
 
     if (provider === 'chatgpt') {
       // It is signed in to (chatgpt.ts).
-      if (c.req.method === 'PUT') throw refusal('unsupported_provider');
-      if (c.req.method === 'DELETE') await chatGpt.signOut();
-    } else if (c.req.method === 'PUT')
-      credentials.saveModel(provider, { kind: 'api_key', ...(await parseBody(c, SetModelCredentialRequest)) });
+      if (method === 'PUT') throw refusal('unsupported_provider');
+      if (method === 'DELETE') await chatGpt.signOut();
+    } else if (method === 'PUT')
+      credentials.saveModel(provider, { kind: 'api_key', ...(await parseBody(request, SetModelCredentialRequest)) });
     // Remembered, so the key from the server's own settings doesn't come back in its place.
-    else if (c.req.method === 'DELETE') credentials.saveModel(provider, { kind: 'disabled' });
+    else if (method === 'DELETE') credentials.saveModel(provider, { kind: 'disabled' });
 
-    return c.json(credentials.modelStatus(provider));
-  });
+    return Response.json(credentials.modelStatus(provider));
+  };
+
+  return { '/v1/credentials/models/:provider': { GET: handler, PUT: handler, DELETE: handler } };
 }

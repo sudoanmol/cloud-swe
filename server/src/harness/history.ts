@@ -2,8 +2,7 @@ import type { MessageFrom } from '@cloud-swe/protocol';
 
 import { redactSecrets } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
-import { type Entry, messageText, resultMessage, toolCalls } from './entries.ts';
-import { asRead } from './said.ts';
+import { type Entry, messageAsRead, messageText, resultMessage, toolCalls } from './entries.ts';
 import type { Transcript } from './store.ts';
 
 // What an agent reads of a chat's history with `thread_read`: messages by a search, one of them in full, or the newest.
@@ -37,7 +36,7 @@ function written(entry: Entry, isOwn: boolean): { by: string; text: string } | u
   switch (entry.kind) {
     case 'user': {
       const { from } = entry.user;
-      const text = asRead(entry.user);
+      const text = messageAsRead(entry.user);
 
       // What a command wrote is as much its own chat's as a tool's result.
       return { by: SENT[from.kind], text: from.kind === 'command' && !isOwn ? (text.split('\n', 1)[0] ?? '') : text };

@@ -1,0 +1,93 @@
+import { Buffer } from 'node:buffer';
+
+import { PageParams, ShownPage } from '@cloud-swe/protocol/pages';
+import { z } from 'zod';
+
+import { Attachments } from '../attachments/attachments.ts';
+import { callKey } from '../harness/entries.ts';
+import type { ToolHost } from '../harness/tool-host.ts';
+import { defineTool } from '../harness/tools.ts';
+import { parse, refusal } from '../lib/errors.ts';
+import type { Routes } from '../lib/http.ts';
+import { deterministicUuid } from '../lib/ids.ts';
+import { text } from '../lib/tool-result.ts';
+import type { Services } from '../services.ts';
+import { readWhole } from './files/read.ts';
+import start from './page.start.html' with { type: 'text' };
+
+const MAX_BYTES = 2 * 1024 * 1024;
+
+/** The one other place a page may load from: it has every npm package. */
+const LIBRARIES = 'https://cdn.jsdelivr.net';
+
+/**
+ * A page is an agent's work, and the agent may have read anything. So it runs in an origin of its own, without the app's
+ * cookies and storage, and reaches neither the API nor any machine the person's browser can. A link opens when the person
+ * clicks it. The policy comes with the page, so it holds without the app's frame too.
+ */
+const POLICY = [
+  'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox',
+  "default-src 'none'",
+  `script-src 'unsafe-inline' 'unsafe-eval' ${LIBRARIES}`,
+  `style-src 'unsafe-inline' ${LIBRARIES}`,
+  `font-src data: ${LIBRARIES}`,
+  'img-src data: blob:',
+  'media-src data: blob:',
+  "frame-ancestors 'self'",
+].join('; ');
+
+const DESCRIPTION = `Show the user an HTML page inside the chat, when something is clearer seen or tried than read: a chart, a mockup, designs side by side, a diagram. Not for the app you are building.
+
+- One self-contained file: inline styles and scripts, images as \`data:\` URIs. Only \`${LIBRARIES}/npm/…\` can be loaded from; other requests, storage and forms are blocked.
+- It is 720px wide, or 360px on a phone, and as high as its content, so use no viewport heights.
+- Font, padding and colours are set and follow the user's theme. Use \`--background\`, \`--surface\`, \`--line\`, \`--text\`, \`--muted\`, \`--blue\`, \`--green\`, \`--orange\`, \`--red\` and \`--purple\`.
+- The title stands above it. Don't repeat that inside, or describe the page afterwards.`;
+
+const parameters = z
+  .object({
+    title: z.string().trim().min(1).max(80).describe('A few words'),
+    html: z.string().optional().describe('The page, or only its body'),
+    path: z.string().optional().describe('Or its file, for a long page or one you will change'),
+  })
+  .refine(({ html, path }) => (html === undefined) !== (path === undefined), 'Give either `html` or `path`');
+
+export const showHtmlTool = (host: ToolHost) =>
+  defineTool({
+    name: 'show_html',
+    description: DESCRIPTION,
+    parameters,
+    // The ID derives from the call's, so a replay finds the page instead of storing another.
+    replay: 'safe',
+    async execute({ html, path }, { ref, signal }) {
+      const page = path === undefined ? Buffer.from(html ?? '') : (await readWhole(host, path, signal)).bytes;
+
+      if (page.length > MAX_BYTES) return text('The page is over 2 MiB. Make it smaller, its images first.', true);
+      if (page.toString().trim() === '') return text('The page is empty', true);
+      const pageId = deterministicUuid(`page:${callKey(ref)}`);
+      await new Attachments(host.store.db, host.env.DATA_DIR, host.store.requireSession().id).addPage(pageId, page);
+
+      return { output: 'The user sees the page.', details: ShownPage.parse({ pageId }) };
+    },
+  });
+
+export const pageRoutes = ({ db, env }: Services): Routes => ({
+  '/v1/sessions/:sessionId/pages/:pageId': {
+    async GET({ params }) {
+      const { sessionId, pageId } = parse(PageParams, params);
+      const path = new Attachments(db, env.DATA_DIR, sessionId).page(pageId);
+      const file = path === undefined ? undefined : Bun.file(path);
+      if (!file || !(await file.exists())) throw refusal('not_found');
+
+      // What the page itself has of a document's start is merged into this one by the browser.
+      return new Response(start + (await file.text()), {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': POLICY,
+          'Cache-Control': 'private, max-age=86400',
+          'Referrer-Policy': 'no-referrer',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    },
+  },
+});

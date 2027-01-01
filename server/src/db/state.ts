@@ -10,6 +10,7 @@ export class StateDb {
   readonly vault: Vault;
   /** Called after an environment was written or deleted, whoever did it. The server that runs sets it. */
   environmentChanged: () => void = () => undefined;
+  readonly #listListeners = new Set<(sessionId: string) => void>();
 
   /** Opens the database at `path`, making it and applying the changes it lacks. */
   constructor(path: string, masterKey: string) {
@@ -22,6 +23,20 @@ export class StateDb {
     this.sql.run('PRAGMA busy_timeout = 5000');
     this.sql.run('PRAGMA foreign_keys = ON');
     this.migrate();
+  }
+
+  /**
+   * Calls `listener` with each session whose list row was written, or that was deleted, until the function it returns is
+   * called. It may be in the middle of a transaction, so the listener reads later.
+   */
+  onListChange(listener: (sessionId: string) => void): () => void {
+    this.#listListeners.add(listener);
+
+    return () => this.#listListeners.delete(listener);
+  }
+
+  listChanged(sessionId: string) {
+    for (const listener of this.#listListeners) listener(sessionId);
   }
 
   private migrate() {

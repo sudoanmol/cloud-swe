@@ -8,13 +8,13 @@ type Row = {
   /** What the active conversation holds, oldest first. */
   messages?: string[];
   updatedAt?: string;
-  archivedAt?: string;
+  settledAt?: string;
 };
 
 export const rowId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-export function writeRow(db: StateDb, n: number, { title, repo, messages = [], updatedAt, archivedAt }: Row = {}) {
-  const session = fakeSession({ id: rowId(n), title: title ?? null, archivedAt: archivedAt ?? null });
+export function writeRow(db: StateDb, n: number, { title, repo, messages = [], updatedAt, settledAt }: Row = {}) {
+  const session = fakeSession({ id: rowId(n), title: title ?? null, settledAt: settledAt ?? null });
   const store = storedSession(session, db);
   store.saveActivity({
     ...store.activity(),

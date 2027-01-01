@@ -27,6 +27,8 @@ export const SessionCreation = z.object({
   sessionId: SessionId,
   workspaceId: WorkspaceId,
   createdAt: Timestamp,
+  // Set for a chat that a script started, and for its subagents: its traces are kept apart (telemetry.ts).
+  isTest: z.literal(true).optional(),
 });
 
 export type SessionCreation = z.infer<typeof SessionCreation>;

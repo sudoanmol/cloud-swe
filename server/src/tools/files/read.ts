@@ -2,44 +2,17 @@ import { Buffer } from 'node:buffer';
 
 import { z } from 'zod';
 
+import { imageType } from '../../attachments/model-copy.ts';
 import type { Diagnostic } from '../../harness/entries.ts';
 import { formatSize, keepLines, OUTPUT_LIMITS } from '../../harness/output.ts';
-import { startOf, type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
+import { startOf, type ToolHost, workspaceWithFiles } from '../../harness/tool-host.ts';
 import { defineTool, type ToolOutput } from '../../harness/tools.ts';
 import { toolDescriptions } from '../../prompts/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
 import { brief, findFile, reasonOf } from './paths.ts';
 
-const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
-
-/** The image type a file's first bytes say it has, whatever its name. */
-function imageType(bytes: Buffer): string | undefined {
-  const at = (offset: number, text: string) => bytes.toString('latin1', offset, offset + text.length) === text;
-
-  if (bytes.subarray(0, 8).equals(PNG)) return 'image/png';
-  if (bytes.length > 3 && bytes.readUIntBE(0, 3) === 0xffd8ff) return 'image/jpeg';
-  if (at(0, 'GIF87a') || at(0, 'GIF89a')) return 'image/gif';
-  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp';
-  if (at(0, 'BM') && bytes.length > 26 && bytes.readUInt32LE(6) === 0) return 'image/bmp';
-
-  return undefined;
-}
-
-// The model takes still PNGs only: an animated one says so before its pixels start.
-function isAnimated(bytes: Buffer): boolean {
-  const mark = bytes.indexOf('acTL');
-
-  return mark !== -1 && mark < bytes.indexOf('IDAT');
-}
-
-/** The image as it is, whatever its size: a model request carries a note for one the model would refuse. */
+/** The image as it is, whatever its size: what the model is shown is made when the result is stored. */
 function readImage(path: string, type: string, bytes: Buffer): ToolOutput {
-  if (type === 'image/bmp' || (type === 'image/png' && isAnimated(bytes))) {
-    const message = `${path} is an image (${type}) that cannot be prepared for the model`;
-
-    return { output: '', isError: true, diagnostics: [{ severity: 'error', code: 'unsupported_image', message }] };
-  }
-
   return {
     output: [{ type: 'image', data: bytes.toString('base64'), mimeType: type }],
     diagnostics: [{ severity: 'info', code: 'image', message: `Read image file ${path} [${type}].` }],
@@ -80,6 +53,29 @@ function readText(path: string, bytes: Buffer, { offset, limit }: { offset?: num
   ]);
 }
 
+/** A file of the sandbox, whole. Throws what the model is told when it can't be read. */
+export async function readWhole(host: ToolHost, given: string, signal: AbortSignal) {
+  const sandbox = await workspaceWithFiles(host, signal);
+
+  const start = await startOf(host, sandbox);
+
+  const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch((error: unknown) => {
+    throw new Error(reasonOf(error, given), { cause: error });
+  });
+
+  if (info.kind === 'directory') throw new Error('Expected a regular text file');
+  if (info.size > MAX_FILE_BYTES) throw new Error('File is over 5 MiB; read parts of it with bash');
+
+  const bytes = await sandbox.readBytes(absolute, brief(signal)).then(
+    (read) => Buffer.from(read),
+    (error: unknown) => {
+      throw new Error(reasonOf(error, path), { cause: error });
+    },
+  );
+
+  return { path, bytes };
+}
+
 export const readTool = (host: ToolHost) =>
   defineTool({
     name: 'read',
@@ -92,24 +88,7 @@ export const readTool = (host: ToolHost) =>
     // It changes nothing, so one that a restart cut short, or that still waited for its sandbox, runs again.
     replay: 'safe',
     async execute({ path: given, ...range }, { signal }) {
-      const sandbox = await toolWorkspace(host, signal);
-
-      const start = await startOf(host, sandbox);
-
-      const { path, absolute, info } = await findFile(sandbox, start, given, signal).catch((error: unknown) => {
-        throw new Error(reasonOf(error, given), { cause: error });
-      });
-
-      if (info.kind === 'directory') throw new Error('Expected a regular text file');
-      if (info.size > MAX_FILE_BYTES) throw new Error('File is over 5 MiB; read parts of it with bash');
-
-      const bytes = await sandbox.readBytes(absolute, brief(signal)).then(
-        (read) => Buffer.from(read),
-        (error: unknown) => {
-          throw new Error(reasonOf(error, path), { cause: error });
-        },
-      );
-
+      const { path, bytes } = await readWhole(host, given, signal);
       const type = imageType(bytes);
 
       return type ? readImage(path, type, bytes) : readText(path, bytes, range);

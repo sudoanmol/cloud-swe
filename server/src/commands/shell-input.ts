@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { startOf, type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
+import { startOf, type ToolHost, workspaceWithFiles } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
 import { invalid } from '../lib/tool-result.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
@@ -38,7 +38,7 @@ export async function shellPlan(
   asked: z.output<typeof commandParameters>,
   { signal }: Pick<ToolCallContext, 'signal'>,
 ): Promise<Planned> {
-  const sandbox = await toolWorkspace(host, signal);
+  const sandbox = await workspaceWithFiles(host, signal);
 
   return { sandbox, input: shellInput(asked, (await startOf(host, sandbox)).from) };
 }

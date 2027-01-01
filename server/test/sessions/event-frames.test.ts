@@ -18,9 +18,8 @@ const frameCount = (kinds: readonly string[]) =>
     .length;
 
 test('a burst of publications is coalesced into fewer frames and the last frame has the final state', async () => {
-  // A heartbeat carries whatever the server has not sent, so at the production 15 s a slow run's heartbeat would hide a
-  // forgotten last push. At this interval only the first frame is one.
-  await using rig = await lifecycleRig({ SSE_HEARTBEAT_MS: '60000' });
+  // Each check sends whatever a client lacks, so at the production 15 s one in a slow run would hide a forgotten last push.
+  await using rig = await lifecycleRig({ LIVE_CHECK_MS: '60000' });
 
   const session = await rig.create();
   const stream = await rig.events(session.id);
@@ -44,5 +43,5 @@ test('a burst of publications is coalesced into fewer frames and the last frame 
   assert.equal(written(last), writes);
   // Every write commits its result, so publications >= writes.
   assert.ok(frames < writes, `${frames} frames for at least ${writes} publications`);
-  await stream.close();
+  stream.close();
 });

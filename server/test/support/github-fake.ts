@@ -28,6 +28,8 @@ const notFound = () => json({ message: 'Not Found' }, 404);
  */
 export class FakeGitHub {
   // Accounts the fake GitHub App is not installed on. Every other account that has a repository is installed.
+  /** The branches that the API lists for every repository. */
+  branches: string[] = [];
   readonly notInstalled = new Set<string>();
   // Each minted token with the account it is for, in order. One in `expired` is refused, as after its hour.
   readonly minted: { owner: string; token: string; readOnly: boolean }[] = [];
@@ -152,7 +154,7 @@ export class FakeGitHub {
   private async app(request: Request, url: URL): Promise<Response | undefined> {
     const minting = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
 
-    if (!minting && url.pathname !== '/app/installations') return undefined;
+    if (!minting && url.pathname !== '/app/installations' && url.pathname !== '/app') return undefined;
     const jwt = request.headers.get('Authorization')?.replace('Bearer ', '') ?? '';
 
     try {
@@ -160,6 +162,8 @@ export class FakeGitHub {
     } catch {
       return json({ message: 'Bad JWT' }, 401);
     }
+
+    if (url.pathname === '/app') return json({ html_url: 'https://github.com/apps/fake-app' });
 
     if (!minting) {
       return json(
@@ -217,8 +221,14 @@ export class FakeGitHub {
     return new Response('lost', { status: 502 });
   }
 
-  /** The one repository call a sandbox's `gh` makes in the Docker tests: read a branch. */
+  /** The server's own repository call, and the one a sandbox's `gh` makes in the Docker tests: list and read branches. */
   private async route(method: string, url: URL): Promise<Response> {
+    if (url.pathname.endsWith('/branches')) {
+      const at = (Number(url.searchParams.get('page')) - 1) * 100;
+
+      return json(this.branches.slice(at, at + 100).map((branch) => ({ name: branch })));
+    }
+
     const [, owner, name, ref] = /^\/repos\/([^/]+)\/([^/]+)\/git\/ref\/heads\/(.+)$/.exec(url.pathname) ?? [];
     const sha = method === 'GET' && owner && name && ref ? await this.sha(owner, name, ref) : undefined;
 

@@ -32,7 +32,7 @@ const MAY_START_ANEW = {
   'another model': 'each model has a cache of its own',
   'the effort is changed at a model that takes no change of it': 'it comes before all else in the prompt there',
   'a deploy changes a tool or the system prompt': 'they come first, so every open chat is written again, once',
-  // Tested by itself, on many images: server/test/images/tool-images.test.ts.
+  // Tested by itself, on many images: server/test/attachments/tool-images.test.ts.
   'old images are left out': 'a request holds only so many bytes of them, and enough go at once to keep this rare',
 };
 
@@ -461,9 +461,9 @@ const Reworded = z.object({
 });
 
 test('the first request of a chat stays small', async () => {
-  // Characters of the system prompt and the tools as they are sent, which every chat pays for: 17,433 when this was set.
-  // Claude Sonnet 5.6 counted 5,395 tokens for them and a short first message.
-  const MOST = 18_300;
+  // Characters of the system prompt and the tools as they are sent, which every chat pays for: 18,816 when this was set.
+  // For 17,433 of them and a short first message, Claude Sonnet 5.6 counted 5,395 tokens.
+  const MOST = 19_300;
   await using rig = await lifecycleRig({ FIRECRAWL_API_KEY: 'fake-key' });
   await rig.services().credentials.signIn(TOKENS);
   const { id } = await rig.create();

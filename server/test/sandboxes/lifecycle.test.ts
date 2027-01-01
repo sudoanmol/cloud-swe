@@ -56,7 +56,10 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
     return new Response('boom', { status: 503 });
   });
 
-  await rig.run(session.id, 'run', rig.bash('sleep 4; printf alive'));
+  const run = rig.run(session.id, 'run', rig.bash('sleep 4; printf alive'));
+  await waitFor(() => deadlines(rig, id).includes(ACTIVE_TTL), Boolean);
+  assert.equal((await rig.session(session.id)).workspace.sleepsAt, undefined, 'work pushes it out, so none is told');
+  await run;
   assert.match(rig.lastOutput(), /alive/);
 
   // The final renewal fails once and is retried by the same job.
@@ -69,10 +72,35 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   assert.ok(during.length >= 3 && during.every((ttl) => ttl === ACTIVE_TTL), 'renewed every second while active');
   assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
 
+  const { workspace } = await rig.session(session.id);
+  const left = Date.parse(workspace.sleepsAt ?? '') - Date.now();
+  assert.ok(Math.abs(left - IDLE_TTL * 1000) < 5000, `it tells when it falls asleep: in ${left} ms`);
+
   // A quiet period: the keep-alive job must not renew again.
   await setTimeout(1500);
   assert.equal(deadlines(rig, id).length, list.length, 'the job stops once the deadline is set');
   assert.deepEqual(rig.requests('POST', /\/resume$/), [], 'and no renewal is a wake');
+});
+
+test('who follows a chat hears when its sandbox falls asleep as soon as that is set', async () => {
+  // No look at the sandbox in between may tell of it instead.
+  await using rig = await lifecycleRig({ ...KEEPALIVE, LIVE_CHECK_MS: '60000' });
+  const { id } = await rig.create();
+  const last = hold('request', ({ path, body }) => path.endsWith('/ttl') && body.includes(`"ttlSeconds":${IDLE_TTL}`));
+  rig.setIntercept(last.intercept);
+  await rig.run(id, 'go', rig.bash('true'));
+  await last.held();
+  const stream = await rig.events(id);
+  const { state: before } = await stream.read();
+  last.release();
+
+  // Until now it was what the run had set.
+  const { session } = await stream.until(
+    ({ session: { workspace } }) => workspace.sleepsAt !== before.session.workspace.sleepsAt,
+  );
+  const left = Date.parse(session.workspace.sleepsAt ?? '') - Date.now();
+  assert.ok(Math.abs(left - IDLE_TTL * 1000) < 5000, `in ${left} ms`);
+  stream.close();
 });
 
 test('a deadline goes by what every chat in the sandbox does as it is set, and work that begins meanwhile comes last', async () => {

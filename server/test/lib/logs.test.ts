@@ -28,7 +28,7 @@ test('the log says what happened to a chat, and nothing of what was in it', { ti
     await rig.api(`/v1/sessions/${chat}/files/content?path=${planted('file-name')}`);
     await rig.api(`/v1/sessions/${chat}/files/content?path=${plant('missing-file')}`);
     await rig.api(`/v1/sessions/${chat}/${plant('path')}?q=${plant('query')}`);
-    await rig.api(`/v1/sessions/${chat}/archive?q=1`, { [plant('body')]: 1 }, 'PATCH');
+    await rig.api(`/v1/sessions/${chat}/settle?q=1`, { [plant('body')]: 1 }, 'PATCH');
     const refused = { type: 'error', error: { type: 'invalid_request_error', message: plant('answer') } };
     rig.setAnswer(() => Response.json(refused, { status: 400 }));
     await rig.accepted(await rig.send(chat, 'Again'));

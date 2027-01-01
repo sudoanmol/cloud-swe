@@ -101,7 +101,7 @@ export function guestApi(request: Send): Omit<SandboxApi, 'setHeaders' | 'hasHea
     write: async (path, text, signal, maxBytes) => {
       const limit = fileLimit(maxBytes);
       checkFileSize(Buffer.byteLength(text), limit);
-      await request('PUT', fileRoute(path, limit), signal, Buffer.from(text));
+      await request('PUT', fileRoute(path, limit), signal, typeof text === 'string' ? Buffer.from(text) : text);
     },
     mkdir: async (path, signal) => {
       await request('POST', '/directory', signal, { path });

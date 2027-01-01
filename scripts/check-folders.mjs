@@ -15,7 +15,7 @@ const FOLDERS = [
   'guidance',
   'git',
   'files',
-  'images',
+  'attachments',
   'prompts',
   'mcp',
   'tools',

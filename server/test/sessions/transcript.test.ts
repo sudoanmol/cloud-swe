@@ -3,12 +3,12 @@ import test from 'node:test';
 
 import { HISTORY_PAGE_LIMIT, HistoryResponse } from '@cloud-swe/protocol';
 
-import type { sessionEvents } from '../support/event-stream.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
+import type { ConversationStream } from '../support/live-client.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { model } from '../support/rig.ts';
 
-test('history pagination, tool arguments, stable IDs and snapshot SSE survive reconnect and restart', async () => {
+test('history pagination, tool arguments, stable IDs and the live socket survive reconnect and restart', async () => {
   await using rig = await lifecycleRig();
   const answer = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
@@ -27,7 +27,7 @@ test('history pagination, tool arguments, stable IDs and snapshot SSE survive re
     return modelAnswer(model.id);
   });
 
-  const streams: Awaited<ReturnType<typeof sessionEvents>>[] = [];
+  const streams: ConversationStream[] = [];
 
   try {
     const session = await rig.create();
@@ -47,14 +47,14 @@ test('history pagination, tool arguments, stable IDs and snapshot SSE survive re
 
     await rig.accepted(await rig.send(session.id, 'history input'));
     await stream.until((frame) => frame.session.run.kind === 'running');
-    await stream.close();
+    stream.close();
     const reconnect = await connect();
     assert.equal((await reconnect.next()).session.run.kind, 'running', 'disconnect does not cancel the accepted input');
     await started.promise;
     answer.resolve();
     const frame = await reconnect.until((snapshot) => snapshot.session.run.kind === 'completed');
     assert.ok(frame.history.entries.some((entry) => entry.kind === 'message' && entry.role === 'assistant'));
-    await reconnect.close();
+    reconnect.close();
     const full = await rig.history(session.id);
     assert.ok(full.entries.length >= 3);
     assert.equal(
@@ -93,11 +93,11 @@ test('history pagination, tool arguments, stable IDs and snapshot SSE survive re
     assert.deepEqual(await rig.history(session.id), full);
     const restarted = await connect();
     assert.equal((await restarted.next()).session.run.kind, 'completed');
-    await restarted.close();
+    restarted.close();
   } finally {
     answer.resolve();
 
-    for (const stream of streams) await stream.close().catch(() => {});
+    for (const stream of streams) stream.close();
   }
 });
 

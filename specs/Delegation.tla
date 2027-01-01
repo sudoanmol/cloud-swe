@@ -55,10 +55,12 @@
 
   Run it: bun run verify
 
-  Last confirmed against the code on 2026-12-30. What the controller says of a sandbox that is waited for, and why there
+  Last confirmed against the code on 2026-12-31. That a creation notes whether a script began the chat changes no step.
+  Attached files are taken over in the write that admits their message, and are put into a sandbox before it is copied,
+  which writes nothing here. How a client follows a chat in controller.ts reads only. What the controller says of a sandbox that is waited for, and why there
   can be no copy, changes no step. Nor does a refusal while P's own clone isn't there yet: nothing is written by then.
   Once a subagent is made, its call looks at what its parent has not committed, which writes nothing, and only then waits
-  for the report. While a chat is archived nothing is delivered to it, which is a delivery that comes late. A subagent's
+  for the report. While a chat is settled nothing is delivered to it, which is a delivery that comes late. A subagent's
   commits wait in line for P's sandbox, which is no step either. What the person wrote to a subagent outlives a stop by
   its parent and starts a run of its own, which owes no report. Neither logging that a prompt cache was lost, nor the
   list of models, whoever pays for them, the model that a subagent runs at, which is looked at before anything is made, and the effort of a summary, nor polling for a report with Effect in orchestrator.ts changes a step.
