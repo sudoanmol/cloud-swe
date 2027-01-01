@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 import { api, ApiError } from '../data/api.ts';
 import type { ConversationId, SessionId } from '../data/ids.ts';
+import { listeners } from '../data/listeners.ts';
 import { showError } from '../ui/toast.ts';
 import { type Attached, type Draft, EMPTY, giveBack, givenBack, letGo, NEW, takeDraft, writeDraft } from './draft.ts';
 import { checkKept, forget } from './uploads.ts';
@@ -21,18 +22,12 @@ type Mode = 'start' | 'steer' | 'followUp';
 export type Outgoing = Draft & { operationId: string; mode: Mode };
 
 const outbox = new Map<string, readonly Outgoing[]>();
-const listeners = new Set<() => void>();
+const { tell, subscribe } = listeners();
 const NONE: readonly Outgoing[] = [];
-
-function subscribe(changed: () => void) {
-  listeners.add(changed);
-
-  return () => listeners.delete(changed);
-}
 
 function putOut(chat: string, messages: readonly Outgoing[]) {
   outbox.set(chat, messages);
-  for (const changed of listeners) changed();
+  tell();
 }
 
 const outgoingOf = (chat: string) => outbox.get(chat) ?? NONE;

@@ -1,4 +1,4 @@
-import type { ENVIRONMENT_LIMITS, EnvironmentView } from '@cloud-swe/protocol/environments';
+import type { ENVIRONMENT_LIMITS, EnvironmentView, RESERVED_NAMES } from '@cloud-swe/protocol/environments';
 
 import type { Pair } from './env-file.ts';
 
@@ -11,12 +11,19 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 /** Set in every sandbox. The server refuses them too, and so do names of our own. */
-const RESERVED = new Set(
-  (
-    'NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE HTTPLIB2_CA_CERTS DENO_CERT ' +
-    'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH PATH HOME USER SHELL PWD'
-  ).split(' '),
-);
+const RESERVED: Record<(typeof RESERVED_NAMES)[number], true> = {
+  NODE_EXTRA_CA_CERTS: true,
+  REQUESTS_CA_BUNDLE: true,
+  SSL_CERT_FILE: true,
+  HTTPLIB2_CA_CERTS: true,
+  DENO_CERT: true,
+  GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: true,
+  PATH: true,
+  HOME: true,
+  USER: true,
+  SHELL: true,
+  PWD: true,
+};
 
 /** `normal`: the agent can read it. `network`: a proxy outside the sandbox puts it into requests, and the agent never sees it. */
 export type Kind = 'normal' | 'network';
@@ -91,7 +98,7 @@ function problemOf(row: Row, keys: readonly string[]) {
   const { key, value, kind } = row;
   if (key === '') return 'It needs a name.';
   if (!KEY.test(key)) return 'A name has letters, digits and underscores, and no digit first.';
-  if (RESERVED.has(key) || key.startsWith('CLOUD_SWE_')) return 'Every sandbox sets this one itself.';
+  if (Object.hasOwn(RESERVED, key) || key.startsWith('CLOUD_SWE_')) return 'Every sandbox sets this one itself.';
   if (keys.filter((other) => other === key).length > 1) return 'This name is here twice.';
   if (kind === 'normal')
     return new TextEncoder().encode(value).length > VARIABLE_BYTES ? 'A value has 4 kB at most.' : undefined;

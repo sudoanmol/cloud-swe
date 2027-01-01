@@ -1,6 +1,9 @@
 import type { Attachment } from '@cloud-swe/protocol/attachments';
 import { useSyncExternalStore } from 'react';
 
+import { keep } from '../data/kept.ts';
+import { listeners } from '../data/listeners.ts';
+
 type Upload =
   /** On its way, or about to be. `percent` is missing while nothing moves. */
   { kind: 'busy'; percent?: number } | { kind: 'ready' } | { kind: 'failed'; message: string; canRetry: boolean };
@@ -22,7 +25,7 @@ export const NEW = 'new';
 export const EMPTY: Draft = { text: '', files: [] };
 
 const drafts = new Map<string, Draft>();
-const listeners = new Set<() => void>();
+const { tell, subscribe } = listeners();
 const textKey = (chat: string) => `draft:${chat}`;
 const filesKey = (chat: string) => `draft-files:${chat}`;
 
@@ -68,25 +71,15 @@ const saidOf = (files: readonly Attached[]) =>
     ? ''
     : JSON.stringify(files.map(({ upload: _upload, picture: _picture, ...file }) => file satisfies Attachment));
 
-/** Writes only what is new: a file on its way changes many times a second. */
-function keep(key: string, value: string, before: string | undefined) {
-  if (value === before) return;
-
-  try {
-    if (value) localStorage.setItem(key, value);
-    else localStorage.removeItem(key);
-  } catch {
-    // The browser has no more room for this page. The draft is still there until the page closes.
-  }
-}
-
 export function writeDraft(chat: string, change: Partial<Draft>) {
   const before = readDraft(chat);
   const draft = { ...before, ...change };
   drafts.set(chat, draft);
-  keep(textKey(chat), draft.text, before.text);
-  keep(filesKey(chat), saidOf(draft.files), saidOf(before.files));
-  for (const changed of listeners) changed();
+  // Only what is new: a file on its way changes many times a second.
+  if (draft.text !== before.text) keep(textKey(chat), draft.text);
+  const files = saidOf(draft.files);
+  if (files !== saidOf(before.files)) keep(filesKey(chat), files);
+  tell();
 }
 
 /**
@@ -96,7 +89,7 @@ export function writeDraft(chat: string, change: Partial<Draft>) {
 export function takeDraft(chat: string): Draft {
   const taken = readDraft(chat);
   drafts.set(chat, EMPTY);
-  for (const changed of listeners) changed();
+  tell();
 
   return taken;
 }
@@ -104,8 +97,8 @@ export function takeDraft(chat: string): Draft {
 /** Forgets what `takeDraft` left behind, as the server has the message. What was written since stays. */
 export function letGo(chat: string) {
   const { text, files } = readDraft(chat);
-  keep(textKey(chat), text, undefined);
-  keep(filesKey(chat), saidOf(files), undefined);
+  keep(textKey(chat), text);
+  keep(filesKey(chat), saidOf(files));
 }
 
 /** Puts a message back in front of what was written since. */
@@ -121,11 +114,5 @@ export function giveBack(chat: string, { text, files }: Draft) {
 /** Changes one file, if the draft still has it. */
 export const writeFile = (chat: string, id: string, change: Partial<Attached>) =>
   writeDraft(chat, { files: readDraft(chat).files.map((file) => (file.id === id ? { ...file, ...change } : file)) });
-
-function subscribe(changed: () => void) {
-  listeners.add(changed);
-
-  return () => listeners.delete(changed);
-}
 
 export const useDraft = (chat: string) => useSyncExternalStore(subscribe, () => readDraft(chat));

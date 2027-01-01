@@ -4,6 +4,7 @@ import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, use
 
 import { color, radius, screen } from '../tokens.stylex.ts';
 import { IconButton } from '../ui/button.tsx';
+import { hasKeyboard } from '../ui/has-keyboard.ts';
 import { showError } from '../ui/toast.ts';
 import { type Attached, readDraft, useDraft, writeDraft } from './draft.ts';
 import { isLongPaste, MOST_TEXT, textFile } from './file.ts';
@@ -50,8 +51,6 @@ const styles = stylex.create({
   strip: { display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, paddingBlock: 6, paddingInline: 9 },
   dropping: { borderColor: color.sky },
 });
-
-const hasKeyboard = () => matchMedia('(pointer: fine)').matches;
 
 type Props = {
   /** Whose draft it is. */

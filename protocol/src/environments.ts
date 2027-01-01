@@ -24,7 +24,7 @@ export const EnvironmentName = z
   .regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
   .brand<'EnvironmentName'>();
 
-const RESERVED_NAMES = new Set([
+export const RESERVED_NAMES = [
   // Set in every sandbox (sandbox-host/image/files/sandbox.sh), so a secret can't shadow them.
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
@@ -37,12 +37,14 @@ const RESERVED_NAMES = new Set([
   'USER',
   'SHELL',
   'PWD',
-]);
+] as const;
+
+const RESERVED = new Set<string>(RESERVED_NAMES);
 
 export const SecretName = z
   .string()
   .regex(new RegExp(`^[A-Za-z_][A-Za-z0-9_]{0,${ENVIRONMENT_LIMITS.secretNameLength - 1}}$`))
-  .refine((name) => !name.startsWith('CLOUD_SWE_') && !RESERVED_NAMES.has(name), 'That name is reserved');
+  .refine((name) => !name.startsWith('CLOUD_SWE_') && !RESERVED.has(name), 'That name is reserved');
 
 /**
  * Domains, with every host under them, a network secret may never be sent to. GitHub's carry the GitHub App's token.
