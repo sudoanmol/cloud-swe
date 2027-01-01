@@ -83,6 +83,8 @@ export type Threads = {
   delegate: (parent: string, task: NewTask) => Promise<Result<Delegated>>;
   /** Something is on its way to a chat. */
   arrived: (id: string) => void;
+  /** What a chat's clients see of it changed from elsewhere. */
+  changed: (id: string) => void;
   /** Stops a chat's subagent. Part of the caller's write, but for the runs, which end a moment later. */
   stop: (id: string) => void;
   /** Every value that nothing read from a chat may show. */

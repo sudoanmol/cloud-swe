@@ -45,6 +45,7 @@ const session = {
   secretRequests: [],
   backgroundCommands: [],
   usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
+  context: { tokens: 0, limit: 400_000, compactions: 0 },
   settledAt: null,
   createdAt: now,
   updatedAt: now,
@@ -87,6 +88,7 @@ test('a title is the first line of the first message, trimmed and capped, and up
 
   assert.deepEqual(UpdateSessionRequest.parse({ title: '  Login  ' }), { title: 'Login' });
   assert.equal(UpdateSessionRequest.safeParse({}).success, false);
+  assert.deepEqual(UpdateSessionRequest.parse({ environment: null }), { environment: null });
 
   for (const title of ['   ', 'x'.repeat(SESSION_TITLE_LIMIT + 1), null]) {
     assert.equal(UpdateSessionRequest.safeParse({ title }).success, false);

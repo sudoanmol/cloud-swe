@@ -271,6 +271,14 @@ export const Session = z.strictObject({
   // handed over counts towards no limit.
   backgroundCommands: z.array(BackgroundCommand),
   usage: SessionUsage,
+  // How full the model's context is in the active conversation: what the provider counted for the newest answer, and an
+  // estimate of what came since. It is summarized shortly before `limit`, which is null for a model that is no longer
+  // known. `compactions` is how often that happened.
+  context: z.strictObject({
+    tokens: z.int().nonnegative(),
+    limit: z.int().positive().nullable(),
+    compactions: z.int().nonnegative(),
+  }),
   // Set while the session is settled: the person is done with it, and it leaves the main list. It is kept until somebody
   // deletes it. Sending it a message unsettles it.
   settledAt: Timestamp.nullable(),
@@ -286,10 +294,15 @@ export const CreateSessionRequest = z.strictObject({
   model: ModelChoice.optional(),
 });
 
-// PATCH /v1/sessions/:sessionId. A model without an effort keeps the effort; see Session.model for when it applies.
+// PATCH /v1/sessions/:sessionId. A model without an effort keeps the effort; see Session.model for when it applies. The
+// environment, or none with null, holds for commands that start afterwards, and for the session's subagents too.
 export const UpdateSessionRequest = z
-  .strictObject({ title: SessionTitle.optional(), model: ModelChoice.optional() })
-  .refine((request) => request.title !== undefined || request.model !== undefined, 'Nothing to change');
+  .strictObject({
+    title: SessionTitle.optional(),
+    model: ModelChoice.optional(),
+    environment: EnvironmentName.nullable().optional(),
+  })
+  .refine((request) => Object.values(request).some((value) => value !== undefined), 'Nothing to change');
 
 export const CreateSessionResponse = z.strictObject({ operationId: OperationId, session: Session });
 export const SessionParams = z.strictObject({ sessionId: SessionId });

@@ -111,6 +111,11 @@ test(
       // The summary is not a message the person wrote: an entry of its own, between the message that
       // set the compaction off and its answer. What it summarizes stays in the transcript above it.
       const compacted = await rig.snapshot(threshold);
+      const { context: before } = during;
+      const { context: after } = compacted.session;
+      assert.deepEqual([before.compactions, after.compactions], [0, 1]);
+      assert.ok(after.tokens < before.tokens, `${after.tokens} of ${before.tokens}`);
+      assert.ok(before.limit && before.tokens > before.limit - 20_000);
 
       const shown = compacted.history.entries.map(({ kind }) => kind);
 

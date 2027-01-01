@@ -172,6 +172,17 @@ export class Transcript {
     return new Set(rows.map(({ id }) => id));
   }
 
+  /** How often the conversation was summarized. */
+  compactions(conversation: number): number {
+    const row = this.#db.sql
+      .query<{ count: number }, Record<string, string | number>>(
+        `${LINE} SELECT count(*) AS count FROM ${IN_LINE} WHERE e.kind = 'compaction'`,
+      )
+      .get({ conversation, session: this.#session });
+
+    return row?.count ?? 0;
+  }
+
   /** The ID of the newest entry, or 0 in an empty conversation. */
   newestId(conversation: number): number {
     const row = this.#db.sql

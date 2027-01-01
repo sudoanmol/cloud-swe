@@ -1,7 +1,6 @@
 import { SEARCH_LIMITS, type SearchSessionsResponse } from '@cloud-swe/protocol/search';
 
 import type { StateDb } from '../db/state.ts';
-import { SessionStore } from '../harness/session-store.ts';
 import { redactSecrets } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
 import { allSummaries, isAfter, pageOf, type Position } from './list.ts';
@@ -50,8 +49,6 @@ function bestMessage(db: StateDb, sessionId: string, terms: readonly string[]): 
 
   return row?.text ?? '';
 }
-
-const environmentOf = (db: StateDb, id: string) => new SessionStore(db, id).session()?.environment;
 
 /**
  * The stretch of `text` around the first of the words in it, cut to the snippet limit with `…` at each cut, never
@@ -102,8 +99,7 @@ export function searchSessions(
 
   const results = rows.map(({ session: found, field }): Result => {
     // Messages are stored without the secrets known then. One saved since is taken out here.
-    const redacted = (text: string) =>
-      redactSecrets(text, knownSecrets({ db, credentials }, environmentOf(db, found.id)));
+    const redacted = (text: string) => redactSecrets(text, knownSecrets({ db, credentials }, found.id));
 
     const session = {
       ...found,

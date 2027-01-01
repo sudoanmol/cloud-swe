@@ -65,7 +65,11 @@ export class Sessions implements Threads {
 
   /** What the session's clients see of its sandbox changed: it was made, could not be, or waits for room. */
   sandboxChanged(sessionId: string) {
-    for (const id of sharing(this.deps.db, sessionId)) this.controllers.get(id)?.publish();
+    for (const id of sharing(this.deps.db, sessionId)) this.changed(id);
+  }
+
+  changed(id: string) {
+    this.controllers.get(id)?.publish();
   }
 
   async delegate(parent: string, task: NewTask): Promise<Result<Delegated>> {
@@ -90,7 +94,7 @@ export class Sessions implements Threads {
   }
 
   secrets(id: string): string[] {
-    return knownSecrets(this.deps, new SessionStore(this.deps.db, id).session()?.environment);
+    return knownSecrets(this.deps, id);
   }
 
   /** Gives every sandbox the keys that changed. Returns whether one couldn't be reached. */

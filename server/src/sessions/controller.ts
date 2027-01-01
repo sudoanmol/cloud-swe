@@ -16,10 +16,11 @@ import type { AnswerQuestionRequest } from '@cloud-swe/protocol/interaction';
 import { refusedChoice } from '../account/models.ts';
 import { carryOutStops, commandOutput, stopCommand } from '../commands/background-requests.ts';
 import { reconcileCommands } from '../commands/interrupt.ts';
+import { hasEnvironment } from '../environments/environments.ts';
 import { answerSecretRequest, secretRequests } from '../environments/secret-requests.ts';
 import { pushKeys, syncSandbox } from '../environments/sync.ts';
 import { type SandboxRead, sandboxRead } from '../files/sandbox-reads.ts';
-import { startInitialClone } from '../git/clone.ts';
+import { firstClone } from '../git/clone.ts';
 import { bringCommits, leftOut } from '../git/handover.ts';
 import { dropWorktree, makeWorktree } from '../git/worktree.ts';
 import type { FollowUpHost } from '../harness/follow-ups.ts';
@@ -75,6 +76,7 @@ const CLOSE_WITHIN_MS = 10_000;
 export class SessionController {
   private readonly host: SessionHost;
   private readonly store: SessionHost['store'];
+  private readonly sessions: SessionDeps['sessions'];
   // Ends what clients follow here, and a wait for room.
   private readonly closing = new AbortController();
 
@@ -90,6 +92,7 @@ export class SessionController {
     const changed = () => this.publish();
     this.host = sessionHost(deps, id, changed, () => this.keepAlive.watch());
     this.store = this.host.store;
+    this.sessions = deps.sessions;
     const { host, store } = this;
 
     this.followUps = {
@@ -238,13 +241,13 @@ export class SessionController {
   }
 
   /**
-   * Sets up the session's new sandbox before anything else uses it: it has its environment, and the clone of its
-   * repository is under way.
+   * Sets up the session's new sandbox before anything else uses it: it has its environment and the clone
+   * of its repository.
    */
   async prepareSandbox({ request: { repo } }: SessionCreation, sandbox: Sandbox): Promise<void> {
     await syncSandbox(this.host, sandbox);
 
-    if (repo) await startInitialClone(this.host, sandbox, repo, this.closing.signal);
+    if (repo) await firstClone(this.host, sandbox, repo, this.closing.signal);
   }
 
   /** Makes the worktree that a subagent of this session works in. */
@@ -483,12 +486,21 @@ export class SessionController {
     return this.use(() => sandboxRead(this.host, read));
   }
 
-  /** Renames, settles or unsettles the session, or picks its model; repeating a change changes nothing. */
-  update({ title, model, settled }: UpdateSessionRequest & { settled?: boolean }): Promise<Result<Session>> {
+  /**
+   * Renames, settles or unsettles the session, or picks its model or its environment; repeating a change changes nothing.
+   */
+  update({
+    title,
+    model,
+    environment,
+    settled,
+  }: UpdateSessionRequest & { settled?: boolean }): Promise<Result<Session>> {
     return this.use(async () => {
       const refused = model && refusedChoice(model);
       if (refused) return failure(refused);
       const { store, host } = this;
+      if (environment && !hasEnvironment(store.db, environment)) return failure('unknown_environment');
+      let others: string[] = [];
 
       const isChanged = store.transaction(() => {
         if (settled && this.isWorking) return false;
@@ -496,12 +508,16 @@ export class SessionController {
         // A message from another agent would unsettle it.
         if (settled) dropMessages(store.db, store.id);
         if (model) changeModel(host, model);
+        if (environment !== undefined) others = store.changeEnvironment(environment);
 
         return true;
       });
 
       if (!isChanged) return failure('session_not_idle');
       if (settled === false) this.takeWaiting();
+      // The sandboxes get the keys at once, and lose the old ones, also with no command starting.
+      if (environment !== undefined) store.db.environmentChanged();
+      for (const id of others) this.sessions.changed(id);
       this.publish();
 
       return success(await this.view());

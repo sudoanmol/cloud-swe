@@ -85,6 +85,7 @@ const snapshot = (entries: Entry[], nextCursor: string | null = null) =>
       secretRequests: [],
       backgroundCommands: [],
       usage: { ...tokens, totalTokens: 0, cost: { ...tokens, total: 0 } },
+      context: { tokens: 0, limit: 400_000, compactions: 0 },
       settledAt: null,
       createdAt: time(0),
       updatedAt: time(0),

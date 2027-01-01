@@ -21,6 +21,7 @@ const session = Session.parse({
   questions: [],
   secretRequests: [],
   backgroundCommands: [],
+  context: { tokens: 0, limit: 400_000, compactions: 0 },
   usage: {
     input: 0,
     output: 0,

@@ -11,10 +11,8 @@ import { keepLines } from '../harness/output.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import { defineTool, type Tool } from '../harness/tools.ts';
 import { text } from '../lib/tool-result.ts';
-import { creditsCoAuthor, prepareClone } from './clone.ts';
+import { CLONE_TIMEOUT_SECONDS, creditsCoAuthor, prepareClone } from './clone.ts';
 import { clonesIn, dropRepo, keepRepo, registerRepo, setBaseRepo } from './repos.ts';
-
-const CLONE_TIMEOUT_SECONDS = 600;
 
 const cloneSchema = z.object({
   url: z.string().describe('https URL of the repository, e.g. https://github.com/owner/repo'),

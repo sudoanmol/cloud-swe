@@ -39,6 +39,8 @@ export const StoredSession = z.object({
   // Null for one that works in the home folder.
   worktree: Worktree.nullable(),
   environment: EnvironmentName.nullable(),
+  // Those it had before. Its transcript may hold their values, which still belong in no trace and no search result.
+  earlierEnvironments: z.array(EnvironmentName).default([]),
   title: z.string().nullable(),
   // Set with the provisional title, the first user message's first line: that message's operation ID, whose text a
   // model is asked to title. Null before that message, and from when a model's title or a rename replaces it for good.
@@ -263,6 +265,32 @@ export class SessionStore {
       // A rename ends the provisional title, so a model's title arriving later is dropped.
       const titled = change.title === undefined ? saved : { ...saved, title: change.title, titleFrom: null };
       this.saveSession(change.settled === undefined ? titled : withSettled(titled, change.settled));
+    });
+  }
+
+  /**
+   * Gives the session another environment, or none, and with it every chat that it made or that made it: some of them
+   * work in one sandbox. Returns the chats.
+   */
+  changeEnvironment(environment: StoredSession['environment']): string[] {
+    return this.transaction(() => {
+      const ids = this.db.sql
+        .query<{ id: string }, [string]>(
+          `WITH first AS (SELECT coalesce(parent_session_id, id) AS id FROM sessions WHERE id = ?)
+           SELECT id FROM sessions WHERE (SELECT id FROM first) IN (id, parent_session_id)`,
+        )
+        .all(this.id)
+        .map(({ id }) => id);
+
+      for (const id of ids) {
+        const store = new SessionStore(this.db, id);
+        const saved = store.requireSession();
+        if (saved.environment === environment) continue;
+        const earlier = new Set([...saved.earlierEnvironments, ...(saved.environment ? [saved.environment] : [])]);
+        store.saveSession({ ...saved, environment, earlierEnvironments: [...earlier] });
+      }
+
+      return ids;
     });
   }
 

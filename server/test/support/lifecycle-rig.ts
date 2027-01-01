@@ -45,6 +45,8 @@ export type SandboxRequest = {
   host: string;
   authorization: string | null;
   headers: Headers;
+  /** The server gave up on it. */
+  signal: AbortSignal;
 };
 
 /** Returning a response replaces the sandbox's own answer; `forward` sends the request on first. */
@@ -107,6 +109,7 @@ export async function lifecycleRig(settings: Record<string, string> = {}) {
       host: url.hostname,
       authorization: request.headers.get('authorization'),
       headers: request.headers,
+      signal: request.signal,
     };
 
     log.push(entry);

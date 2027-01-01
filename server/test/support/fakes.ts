@@ -35,6 +35,7 @@ export const noImages: Images = {
 export const noThreads: Threads = {
   delegate: () => Promise.reject(new Error('No other chats')),
   arrived: () => {},
+  changed: () => {},
   stop: () => {},
   secrets: () => [],
 };

@@ -52,18 +52,19 @@ export type SessionHost = ToolHost & {
 /** What knows the account's secrets, the environments' and the MCP servers'. */
 export type SecretsHost = { db: StateDb; credentials: Pick<Credentials, 'secrets'> };
 
-/** Every value the server knows that belongs in no trace and no search result of a session in this environment. */
-export const knownSecrets = ({ db, credentials }: SecretsHost, environment?: string | null) => [
-  ...credentials.secrets(),
-  ...mcpSecrets(db),
-  ...(environment ? secretValues(db, environment) : []),
-];
+/** Every value the server knows that belongs in no trace and no search result of the session. */
+export function knownSecrets({ db, credentials }: SecretsHost, id: string) {
+  const session = new SessionStore(db, id).session();
+  const environments = session ? [session.environment ?? [], session.earlierEnvironments].flat() : [];
+
+  return [...credentials.secrets(), ...mcpSecrets(db), ...environments.flatMap((name) => secretValues(db, name))];
+}
 
 /** `changed` runs whenever something a client sees may have changed, `woken` once a tool has woken the sandbox. */
 export function sessionHost(deps: SessionDeps, id: string, changed: () => void, woken: () => void): SessionHost {
   const { env, db, credentials, modelLists, mcp, workspaces, sessions: threads } = deps;
   const store = new SessionStore(db, id);
-  const secrets = () => knownSecrets(deps, store.session()?.environment);
+  const secrets = () => knownSecrets(deps, id);
   const transcript = new Transcript(db, id, secrets);
   const inputs = new Inputs(db, id, transcript);
   const attachments = new Attachments(db, env.DATA_DIR, id);

@@ -12,6 +12,7 @@ import {
   setNetworkSecret,
   setVariable,
 } from '../../src/environments/environments.ts';
+import { knownSecrets } from '../../src/sessions/session-host.ts';
 import { background, commands, FAST_COMMANDS } from '../support/background-rig.ts';
 import { baseRepo } from '../support/fakes.ts';
 import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
@@ -503,6 +504,39 @@ test('a subagent at work brings the keys of the sandbox up to date', async () =>
   deleteNetworkSecret(db, 'dev', 'KEY');
   await waitFor(() => !sent().at(-1)?.includes('api.example.test'), Boolean);
   await letGo();
+});
+
+test('a chat that gets another environment has its variables and keys at once, and its subagents have too', async () => {
+  await using rig = await family();
+  const { db } = rig.services();
+  const place = { header: 'Authorization', format: 'Bearer {key}' };
+  putEnvironment(db, 'dev');
+  setVariable(db, 'dev', 'PLACE', 'the old place', { kind: 'client' });
+  setNetworkSecret(db, 'dev', 'KEY', { value: 'old', hosts: ['old.example.test'], ...place });
+  putEnvironment(db, 'live');
+  setVariable(db, 'live', 'PLACE', 'the new place', { kind: 'client' });
+  setNetworkSecret(db, 'live', 'KEY', { value: 'new', hosts: ['new.example.test'], ...place });
+  const change = (environment: string | null) => rig.update(rig.id, { environment });
+  const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).at(-1)?.body ?? '';
+
+  await change('dev');
+  assert.match(await rig.sh(rig.id, 'echo $PLACE'), /the old place/);
+  assert.match(sent(), /old\.example\.test/);
+
+  // With no command starting.
+  await change('live');
+  await waitFor(() => /new\.example\.test/.test(sent()) && !/old\.example\.test/.test(sent()), Boolean);
+  assert.match(await rig.sh(rig.child, 'echo $PLACE'), /the new place/);
+  assert.match(rig.bodies.at(-1) ?? '', /uses the environment `live`/);
+  assert.match(await rig.sh(rig.id, 'echo $PLACE'), /the new place/);
+  assert.match(rig.bodies.at(-1) ?? '', /The environment changed\. It is now/);
+  // The transcript still has a value of the one before.
+  assert.ok(knownSecrets(rig.services(), rig.id).includes('the old place'));
+
+  await change(null);
+  await waitFor(() => !/example\.test/.test(sent()), Boolean);
+  assert.match(await rig.sh(rig.id, 'echo "[$PLACE]"'), /\[\]/);
+  assert.match(rig.bodies.at(-1) ?? '', /has no environment any more/);
 });
 
 test('only so many subagents work in a sandbox at once, however they are started', async () => {

@@ -70,6 +70,8 @@ function environmentSection(store: SessionStore): string | undefined {
   ].join('\n');
 }
 
+const NO_ENVIRONMENT = 'This session has no environment any more: commands you start get none of its values.';
+
 const section = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
 
 /** What each request to the model starts with. It never changes in a session, or the model's cache would be lost. */
@@ -78,14 +80,14 @@ export const systemPrompt = (sessionId: string): string =>
 
 /** The environment, when the model hasn't been told of it, or it changed since. */
 export function environmentDue(store: SessionStore, context: readonly Entry[]): Notice[] {
-  const environment = environmentSection(store);
-
-  if (environment === undefined) return [];
-  const text = section('environment', environment);
   const told = context.flatMap((entry) =>
     entry.kind === 'notice' && entry.notice.source === 'environment' ? [entry.notice.text] : [],
   );
   const last = told.at(-1);
+  const environment = environmentSection(store) ?? (last && NO_ENVIRONMENT);
+
+  if (environment === undefined) return [];
+  const text = section('environment', environment);
 
   if (last?.endsWith(text)) return [];
 
