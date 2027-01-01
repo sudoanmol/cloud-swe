@@ -3,10 +3,10 @@ import { Buffer } from 'node:buffer';
 import { PageParams, ShownPage } from '@cloud-swe/protocol/pages';
 import { z } from 'zod';
 
+import { Attachments } from '../attachments/attachments.ts';
 import { callKey } from '../harness/entries.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
 import { defineTool } from '../harness/tools.ts';
-import { Attachments } from '../images/attachments.ts';
 import { parse, refusal } from '../lib/errors.ts';
 import type { Routes } from '../lib/http.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -36,19 +36,18 @@ const POLICY = [
   "frame-ancestors 'self'",
 ].join('; ');
 
-const DESCRIPTION = `Show the user an HTML page inside the chat, where this call stands. Use it when something is clearer seen or tried than read: a chart of numbers you found, a mockup, two designs side by side, a diagram, a small interactive tool. Not for what a few sentences or a short table say as well, and not for the app you are building, which the user opens by itself.
+const DESCRIPTION = `Show the user an HTML page inside the chat, when something is clearer seen or tried than read: a chart, a mockup, designs side by side, a diagram. Not for the app you are building.
 
-- Give the page as \`html\`, or as the \`path\` of one file in the sandbox when it is long, made by a script, or something you will change again. To show a changed page, call this again.
-- One file holds everything: write styles and scripts inline, and images as \`data:\` URIs. Scripts, styles and fonts can also come from \`${LIBRARIES}/npm/…\`. Every other request is blocked, and so are storage and forms.
-- It is about 720px wide, or 360px on a phone, and as high as its content. Don't size anything by the height of the window.
-- It follows the user's light or dark theme through these CSS variables, which are already set: \`--background\`, \`--surface\`, \`--line\`, \`--text\`, \`--muted\`, \`--blue\`, \`--green\`, \`--orange\`, \`--red\`, \`--purple\`. Font, text colour, background and padding are set too. Use the variables instead of colours of your own, unless the design is the point.
-- The title stands above the page, so don't repeat it inside. The user sees the page, so don't describe it afterwards: say what follows from it.`;
+- One self-contained file: inline styles and scripts, images as \`data:\` URIs. Only \`${LIBRARIES}/npm/…\` can be loaded from; other requests, storage and forms are blocked.
+- It is 720px wide, or 360px on a phone, and as high as its content, so use no viewport heights.
+- Font, padding and colours are set and follow the user's theme. Use \`--background\`, \`--surface\`, \`--line\`, \`--text\`, \`--muted\`, \`--blue\`, \`--green\`, \`--orange\`, \`--red\` and \`--purple\`.
+- The title stands above it. Don't repeat that inside, or describe the page afterwards.`;
 
 const parameters = z
   .object({
-    title: z.string().trim().min(1).max(80).describe('What the page shows, in a few words'),
-    html: z.string().optional().describe('The page, or only what goes into its body'),
-    path: z.string().optional().describe('The HTML file to show instead (relative or absolute)'),
+    title: z.string().trim().min(1).max(80).describe('A few words'),
+    html: z.string().optional().describe('The page, or only its body'),
+    path: z.string().optional().describe('Or its file, for a long page or one you will change'),
   })
   .refine(({ html, path }) => (html === undefined) !== (path === undefined), 'Give either `html` or `path`');
 
