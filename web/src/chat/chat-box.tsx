@@ -45,7 +45,7 @@ export function ChatBox({ snapshot, outgoing }: { snapshot: Snapshot; outgoing: 
   const { session } = snapshot;
   const { id, run, activeConversationId: conversation } = session;
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the live socket brings the change.
-  const { mutate: stop, isPending: isStopping } = useMutation({ mutationFn: stopRun });
+  const { mutate: stop } = useMutation({ mutationFn: stopRun });
   const queued = queuedIn(snapshot, outgoing);
   const runId = isWorking(session) && run.kind !== 'idle' && run.kind !== 'cancelling' ? run.runId : undefined;
 
@@ -64,7 +64,7 @@ export function ChatBox({ snapshot, outgoing }: { snapshot: Snapshot; outgoing: 
         isLow
         isFocused
         onSend={onSend}
-        onStop={runId ? () => !isStopping && stop({ chat: id, conversation, runId }) : undefined}
+        onStop={runId ? () => stop({ chat: id, conversation, runId }) : undefined}
         tools={
           <>
             <Suspense>

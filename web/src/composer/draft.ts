@@ -24,6 +24,7 @@ export type Draft = { text: string; files: readonly Attached[] };
 /** The draft of a chat that doesn't exist yet. */
 export const NEW = 'new';
 export const EMPTY: Draft = { text: '', files: [] };
+export const isBlank = ({ text, files }: Draft) => text.trim() === '' && files.length === 0;
 
 const drafts = new Map<string, Draft>();
 const { tell, subscribe } = listeners();

@@ -15,7 +15,7 @@ import {
 } from '../composer/choices.ts';
 import { useChosenEnvironment, useChosenRepo } from '../composer/chosen-places.ts';
 import { Composer } from '../composer/composer.tsx';
-import { NEW, readDraft } from '../composer/draft.ts';
+import { type Draft, NEW, readDraft } from '../composer/draft.ts';
 import { KeyNotice } from '../composer/key-notice.tsx';
 import { EffortPicker, ModelPicker } from '../composer/model-pickers.tsx';
 import { Places } from '../composer/places.tsx';
@@ -110,15 +110,19 @@ function NewChat() {
 
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the live socket brings the change.
   const { mutate, isPending } = useMutation({
-    mutationFn: (setting: Setting) => startChat(readDraft(NEW), setting),
+    mutationFn: ({ draft, setting }: { draft: Draft; setting: Setting }) => startChat(draft, setting),
     onSuccess: (id) => navigate({ to: '/chats/$id', params: { id } }),
   });
 
   const start = () =>
     mutate({
-      ...(repo && { repo: { url: repo.url, ...(repo.branch !== repo.usual && { branch: repo.branch }) } }),
-      ...(environment && { environment }),
-      ...(picked && { model: { provider: picked.provider, id: picked.id, effort: usable } }),
+      // As it is now: what is written from here on is for the next message.
+      draft: readDraft(NEW),
+      setting: {
+        ...(repo && { repo: { url: repo.url, ...(repo.branch !== repo.usual && { branch: repo.branch }) } }),
+        ...(environment && { environment }),
+        ...(picked && { model: { provider: picked.provider, id: picked.id, effort: usable } }),
+      },
     });
 
   // The two are remembered as a pair that works, for when the lists aren't there to say so.

@@ -1,4 +1,4 @@
-import { isRefusal } from './api.ts';
+import { isFault, isRefusal } from './api.ts';
 
 const FIRST_MS = 800;
 const LONGEST_MS = 30_000;
@@ -34,6 +34,8 @@ document.addEventListener('visibilitychange', () => {
 type Options = {
   /** After this many attempts the last one's error is thrown. Without it there is no end. */
   most?: number;
+  /** The same for attempts at which the server itself failed. One that often fails at a request won't do it any more. */
+  mostFaults?: number;
   /** No answer came for a while. */
   onLate?: () => void;
 };
@@ -42,14 +44,22 @@ type Options = {
  * Asks until the server has answered, and throws only its no. For what asking again never does twice: a question, or a
  * request that the server knows by its ID.
  */
-export async function untilAnswered<T>(ask: () => Promise<T>, { most, onLate }: Options = {}, attempt = 1): Promise<T> {
+export async function untilAnswered<T>(
+  ask: () => Promise<T>,
+  options: Options = {},
+  attempt = 1,
+  faults = 0,
+): Promise<T> {
+  const { most, mostFaults, onLate } = options;
+
   try {
     return await ask();
   } catch (error) {
-    if (isRefusal(error) || attempt === most) throw error;
+    const faultsNow = isFault(error) ? faults + 1 : faults;
+    if (isRefusal(error) || attempt === most || faultsNow === mostFaults) throw error;
     if (attempt === LATE_AFTER) onLate?.();
     await nap(Math.min(LONGEST_MS, FIRST_MS * 2 ** (attempt - 1)));
 
-    return untilAnswered(ask, { most, onLate }, attempt + 1);
+    return untilAnswered(ask, options, attempt + 1, faultsNow);
   }
 }

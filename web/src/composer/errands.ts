@@ -11,7 +11,7 @@ export type Mode = 'start' | 'steer' | 'followUp';
 type Asked = { operationId: string; chat: string; conversation: string; at: number };
 export type Message = Asked & { kind: 'message'; mode: Mode; text: string; files: readonly KeptFile[] };
 /** `steerAs`: the ID under which what it withdraws is sent again at once, into the work that goes on. */
-export type Cancel = Asked & { kind: 'cancel'; runId: string; steerAs?: string };
+export type Cancel = Asked & { kind: 'cancel'; runId: string; steerAs?: string | undefined };
 type Errand = Message | Cancel;
 
 // Each has an entry of its own, so two tabs never write over each other's.

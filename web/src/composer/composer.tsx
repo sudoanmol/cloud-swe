@@ -6,7 +6,7 @@ import { color, radius, screen } from '../tokens.stylex.ts';
 import { IconButton } from '../ui/button.tsx';
 import { hasKeyboard } from '../ui/has-keyboard.ts';
 import { showError } from '../ui/toast.ts';
-import { type Attached, readDraft, useDraft, writeDraft } from './draft.ts';
+import { type Attached, isBlank, readDraft, useDraft, writeDraft } from './draft.ts';
 import { isLongPaste, MOST_TEXT, textFile } from './file.ts';
 import { Files } from './files.tsx';
 import { canSend } from './send.ts';
@@ -146,7 +146,6 @@ export function Composer(props: Props) {
   const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isBlocked } = props;
   const draft = useDraft(chat);
   const isReady = canSend(draft) && !isBlocked;
-  const isEmpty = draft.text.trim() === '' && draft.files.length === 0;
   const picker = useRef<HTMLInputElement>(null);
 
   const { form, isOver } = useDrop(chat);
@@ -243,7 +242,7 @@ export function Composer(props: Props) {
           </IconButton>
           <span {...stylex.props(styles.space)} />
           {tools}
-          <SendButton isReady={isReady} onStop={isEmpty ? onStop : undefined} />
+          <SendButton isReady={isReady} onStop={isBlank(draft) ? onStop : undefined} />
         </div>
       </div>
       {strip && <div {...stylex.props(styles.strip)}>{strip}</div>}

@@ -17,12 +17,25 @@ export class ApiError extends Error {
 }
 
 /**
+ * What the server says when it doesn't know what it did, or not for this request: who is missing may have sent it before.
+ * A stop that it can't confirm is saved, and it goes on trying.
+ */
+const NO_WORD: readonly (ApiErrorCode | undefined)[] = [
+  undefined,
+  'internal_error',
+  'unauthorized',
+  'cancel_unconfirmed',
+];
+
+/** Whether the server failed at it. */
+export const isFault = (error: unknown) => error instanceof ApiError && error.code === 'internal_error';
+
+/**
  * Whether the server said no, and so did nothing. After anything else nobody knows whether it did: no answer came, or one
- * of something between here and the server, or one that broke off. Nor does a missing sign-in say anything about a request
- * that was sent before.
+ * of something between here and the server, or one that broke off.
  */
 export const isRefusal = (error: unknown): error is ApiError =>
-  error instanceof ApiError && error.code !== undefined && error.code !== 'unauthorized';
+  error instanceof ApiError && !NO_WORD.includes(error.code);
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 

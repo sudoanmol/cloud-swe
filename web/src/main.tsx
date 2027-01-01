@@ -37,6 +37,8 @@ const queryClient = new QueryClient({
   // The server's no is final. Only what may be over in a moment is asked again.
   defaultOptions: {
     queries: { retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500) },
+    // Without a network too: what a person does is noted down at once, or fails where they see it.
+    mutations: { networkMode: 'always' },
   },
 });
 
