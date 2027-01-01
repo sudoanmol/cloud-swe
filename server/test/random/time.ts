@@ -27,7 +27,7 @@ type Timer = { at: number; order: number; fire: () => void; isServers: boolean }
 
 // Read by the timers and dates of everything in this process, which no test can hand a time to.
 let current: Time | undefined;
-// Files and keys are for real, and take real time.
+// Files, keys and the bodies of answers are for real, and take real time.
 let atWork = 0;
 
 function real_<A extends unknown[], T>(work: (...given: A) => Promise<T>) {
@@ -209,12 +209,24 @@ for (const name of ['importKey', 'sign'] as const) {
   Object.defineProperty(crypto.subtle, name, { value: real_(original) });
 }
 
-const { mkdir, open, readFile, rm } = files;
+// Not `text`, with which the server also listens to a command for as long as it runs.
+for (const { prototype } of [Request, Response])
+  for (const name of ['json', 'arrayBuffer'] as const) {
+    const original = prototype[name] as (this: unknown) => Promise<unknown>;
+    Object.defineProperty(prototype, name, {
+      value(this: unknown) {
+        return real_(() => original.call(this))();
+      },
+    });
+  }
+
+const { mkdir, open, readFile, rename, rm } = files;
 void mock.module('node:fs/promises', () => ({
   ...files,
   mkdir: real_(mkdir),
   open: real_(open),
   readFile: real_(readFile),
+  rename: real_(rename),
   rm: real_(rm),
 }));
 
