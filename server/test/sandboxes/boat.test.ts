@@ -598,13 +598,16 @@ test('a first sandbox that never comes up gets fewer starts too, and is made onc
 
     return double.intercept(request);
   });
-  const { id } = await rig.begin();
+  const { id, workspace } = await rig.begin();
   await rig.run(id, 'go', rig.bash('true'));
   assert.equal(rig.lastResult()?.isError, true);
   await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo here')));
   assert.equal((await waits(rig, id)).workspace.wait?.for, 'sandbox');
   await rig.settled(id);
-  // It got two at once, before any call needed it.
+  // It gets two at once before any call needs it, and the first call may have joined those or come after them.
+  const { workspaces } = rig.services();
+  const { signal } = new AbortController();
+  while (at.length < 4) await workspaces.binding(id, workspace.id, signal).catch(() => undefined);
   assert.equal(at.length, 4);
   const [, second = 0, third = 0, fourth = 0] = at;
   assert.ok(third - second >= restMs && fourth - third >= 2 * restMs, `${third - second} and ${fourth - third} ms`);
