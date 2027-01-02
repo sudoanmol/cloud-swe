@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { change, say, signIn } from './support.ts';
+import { change, codeIsThere, say, signIn } from './support.ts';
 
 /** What three of four visits have to stay under. A slow phone on a slow network stands in for them here. */
 const LIMITS = { largestPaintMs: 2_500, layoutShift: 0.1, navigationMs: 200 };
@@ -78,7 +78,7 @@ test('a press shows the next page at once, from chat to chat too', async ({ page
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/new');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await codeIsThere(page);
 
   if (browserName === 'chromium') {
     const tools = await page.context().newCDPSession(page);
@@ -178,6 +178,20 @@ async function watch(page: Page, work: () => Promise<unknown>) {
   return seen;
 }
 
+/** Waits until a number stays the same from one look to the next, and returns it. */
+async function atRest(read: () => Promise<number>) {
+  let last = Number.NaN;
+  const look = async () => {
+    const before = last;
+    last = await read();
+
+    return last - before;
+  };
+  await expect.poll(look).toBe(0);
+
+  return last;
+}
+
 test('a long chat scrolls without drawing anything again, and an answer that comes in draws only itself', async ({
   page,
   browserName,
@@ -202,7 +216,8 @@ test('a long chat scrolls without drawing anything again, and an answer that com
   const tools = await page.context().newCDPSession(page);
   await tools.send('Emulation.setCPUThrottlingRate', { rate: 4 });
   await transcript.hover();
-  await page.waitForTimeout(500);
+  const commits = () => page.evaluate(() => (window as unknown as { drawn: { commits: number } }).drawn.commits);
+  await atRest(commits);
 
   const scrolled = await watch(page, async () => {
     for (let step = 0; step < 60; step++) await page.mouse.wheel(0, step < 30 ? -400 : 400);
@@ -213,12 +228,12 @@ test('a long chat scrolls without drawing anything again, and an answer that com
   await add('Now report slowly');
   await expect(transcript.getByRole('heading', { name: 'What changed' })).toHaveCount(TURNS + 1);
   await page.mouse.wheel(0, -600);
-  await page.waitForTimeout(500);
-  const stood = await transcript.evaluate((element) => element.scrollTop);
-  const written = await watch(page, () => page.waitForTimeout(1_500));
-  expect(written.commits).toBeGreaterThan(5);
+  const top = () => transcript.evaluate((element) => element.scrollTop);
+  const stood = await atRest(top);
+  const before = await commits();
+  const written = await watch(page, () => expect.poll(commits).toBeGreaterThan(before + 20));
   // The page around the chat, and the one row that grows.
   expect(written.components / written.commits).toBeLessThan(TURNS);
   // Who reads further up stays there.
-  expect(await transcript.evaluate((element) => element.scrollTop)).toBe(stood);
+  expect(await top()).toBe(stood);
 });

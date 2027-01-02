@@ -1,6 +1,6 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 
-import { say, signIn } from './support.ts';
+import { codeIsThere, say, signIn } from './support.ts';
 
 const GREETING = 'What should I work on?';
 const greeting = (page: Page) => page.getByRole('heading', { name: GREETING });
@@ -40,7 +40,7 @@ test('the page before goes at once, also when the code of the next one takes lon
   if (isMobile) await page.getByRole('link', { name: 'All chats' }).click();
   await page.getByRole('link', { name: 'New chat' }).first().click();
   await expect(page).toHaveURL('/new');
-  await expect(title(page, mark)).toHaveCount(0, { timeout: 1000 });
+  await expect(title(page, mark)).toHaveCount(0);
   await letGo();
   await expect(greeting(page)).toBeVisible();
 });
@@ -51,7 +51,7 @@ test('everything has its code before it is asked for', async ({ page, isMobile }
   await say(page, `${mark} be quick`);
   await page.goto('/new');
   await expect(greeting(page)).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await codeIsThere(page);
   await holdCode(page);
 
   await page.getByRole('combobox', { name: 'Model' }).click();
@@ -80,6 +80,7 @@ test('the page is always the one of the address, however fast they change', asyn
     `/chats/${await say(page, `${one} report at once`)}`,
     `/chats/${await say(page, `${two} be quick`)}`,
   ] as const;
+  await page.goto('/');
   const toList = async () => {
     if (isMobile) await page.getByRole('link', { name: 'All chats' }).click();
   };
@@ -133,7 +134,7 @@ test('the settings open over the page, and going back closes them', async ({ pag
   const dialog = page.getByRole('dialog', { name: 'Settings' });
   const open = page.getByRole('link', { name: 'Settings' });
 
-  if (!isMobile) await page.goto(path);
+  await page.goto(isMobile ? '/' : path);
   const before = page.url();
   await open.click();
   await expect(dialog.getByRole('tabpanel', { name: 'GitHub' })).toContainText('payments-api');

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// A port of its own, so it never meets a server of `bun run dev`.
-const PORT = 8797;
+// A port of its own, so it never meets a server of `bun run dev`. Another checkout's run holds it too: `E2E_PORT` names another.
+const PORT = process.env.E2E_PORT ?? '8797';
 const ADDRESS = `http://localhost:${PORT}`;
 const COMPUTER = devices['Desktop Chrome'];
 const PHONE = devices['iPhone 15'];
@@ -20,12 +20,14 @@ export default defineConfig({
   use: { baseURL: ADDRESS, trace: 'retain-on-failure' },
   webServer: {
     command: 'bun ../server/test/support/browser-server.ts',
-    env: { PORT: String(PORT) },
+    env: { PORT },
     url: ADDRESS,
     reuseExistingServer: false,
   },
   projects: [
-    { name: 'computer', use: COMPUTER, testIgnore: SPEED },
+    // Without a graphics chip, Chromium paints the login's sky for seconds and the page stands still. Here it does without
+    // one, as the app can. The phone and the speed tests paint it.
+    { name: 'computer', use: { ...COMPUTER, launchOptions: { args: ['--disable-3d-apis'] } }, testIgnore: SPEED },
     { name: 'phone', use: PHONE, testIgnore: SPEED },
     // What measures time runs last, one test after another, with the machine to itself.
     {
