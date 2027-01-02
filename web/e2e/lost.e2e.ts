@@ -279,6 +279,22 @@ test('a chat that the server doesn’t have says so', async ({ page }) => {
   await expect(page.getByText('There is no page here.')).toBeVisible();
 });
 
+test('a server that fails everything the page asks for is said once', async ({ page }) => {
+  await signIn(page);
+  let failed = 0;
+  await page.route('**/v1/**', async (route) => {
+    failed++;
+    await route.fulfill({ status: 502 });
+  });
+  await page.reload();
+  const same = page.getByRole('region', { name: 'Notifications' }).getByText('The server didn’t answer as it should');
+  await expect(same.first()).toBeVisible();
+  // Until all that the page asked for has failed for good.
+  await expect.poll(() => failed).toBeGreaterThan(5);
+  await page.waitForTimeout(1_000);
+  await expect(same).toHaveCount(1);
+});
+
 test('older messages that can’t be loaded are asked for once, and again with a press', async ({ page }) => {
   await signIn(page);
   const chat = await say(page, 'turn 0 be quick');
