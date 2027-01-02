@@ -48,6 +48,7 @@ One folder per feature in `server/src/`, and a folder imports only from the ones
 - **Tool calls in one answer run in parallel:** find a command by its text, not its place.
 - **A test that expects to find nothing first proves it can find something.** `printed()` returns what the server logged; give it a line that must be there.
 - **A test is deleted only after a mutation shows that another one catches its bug.**
+- **Prove that a fix's test catches the bug:** once both are committed, `bun scripts/prove-fix.ts --base HEAD~1 <test file>` sees it fail on the code before the fix and pass on `HEAD`. Name helpers that are new with `--with`.
 - **A flake is a bug.** Fix the race, don't raise the timeout. Most come from disk load: run fsync writers beside the test to bring one out.
 - **Take every rig with `await using`,** which closes it. Otherwise its processes stay until the shared sandbox runs out of memory (exit 137) and later tests fail.
 - **Before a test restarts the server to see it go on by itself,** wait for `atRest` (`lifecycle-rig.ts`). A session stays awake for a moment after its run, and opens after a restart for that alone.

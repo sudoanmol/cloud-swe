@@ -4,7 +4,7 @@
   "ignoreBinaries": ["gitleaks", "openssl"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.mjs", "scripts/eval.ts", "scripts/eval/preload.ts"]
+      "entry": ["scripts/*.mjs", "scripts/eval.ts", "scripts/eval/preload.ts", "scripts/prove-fix.ts"]
     },
     "protocol": {
       "entry": ["test/*.test.ts"]
