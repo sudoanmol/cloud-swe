@@ -98,7 +98,8 @@ async function building(text = PROMPT, ...then: Said[]) {
     runId,
     /** Whether a background command of the chat's is to wake it. */
     owesWake: (wakes: boolean) => {
-      const now = new Date().toISOString();
+      const at = Date.UTC(2026, 0, 1);
+      const now = new Date(at).toISOString();
 
       saveBackground(
         rig.store,
@@ -108,7 +109,7 @@ async function building(text = PROMPT, ...then: Said[]) {
           cwd: '/',
           conversationId: String(rig.conversationId),
           startedAt: now,
-          record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, Date.now()),
+          record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, at),
           checkedAt: null,
           endedAt: null,
           handedOver: true,
@@ -132,6 +133,7 @@ async function building(text = PROMPT, ...then: Said[]) {
           () => world.asked.length,
           (count) => count >= before + sends,
         );
+      // oxlint-disable-next-line tests/no-real-time-wait -- quiet window proving no extra warming request fires.
       else await setTimeout(50);
 
       await waitFor(

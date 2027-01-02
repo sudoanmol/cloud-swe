@@ -89,6 +89,7 @@ async function delegating({
 /** Long enough for a message that must not come. */
 const quiet = async (rig: Rig, id: string) => {
   const { length } = rig.bodies;
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming no unsolicited follow-up run starts
   await new Promise((resolve) => setTimeout(resolve, 1500));
   assert.equal(rig.bodies.length, length, 'nobody was asked anything more');
 

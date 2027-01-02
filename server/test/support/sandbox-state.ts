@@ -1,10 +1,12 @@
+import { setTimeout } from 'node:timers/promises';
+
 import { connect, disconnect } from './sandbox-network.ts';
 
 // Lifecycle of the Docker test double, as at our own sandbox server: a deadline that ignores activity, stop freezes processes
-// and keeps the disk, resume continues them after a short `starting` phase and only ever raises a running deadline,
+// and keeps the disk, resume answers once they go on, after a short `starting` phase, and only ever raises a running deadline,
 // delete is final.
 const DEFAULT_TTL_SECONDS = 3600;
-const RESUME_MS = 1500;
+const RESUME_MS = 100;
 
 type Box = {
   state: 'running' | 'starting' | 'stopped';
@@ -13,6 +15,8 @@ type Box = {
   pids: Set<number>;
   installationId: string | undefined;
   startedAt: number;
+  /** The last start, which a resume waits for. */
+  up: Promise<void> | undefined;
 };
 
 const boxes = new Map<string, Box>();
@@ -27,6 +31,7 @@ export function create(id: string, installationId: string | undefined, internet:
       pids: new Set(),
       installationId,
       startedAt: Date.now(),
+      up: undefined,
     });
   }
 }
@@ -75,8 +80,8 @@ export function renew(id: string, ttlSeconds: number) {
   box.deadline = Date.now() + ttlSeconds * 1000;
 }
 
-/** Continues a paused sandbox, and on a running one only raises the deadline. */
-export function resume(id: string, ttlSeconds: number | undefined) {
+/** Continues a paused sandbox, and on a running one only raises the deadline. Resolves once a sandbox that starts is up. */
+export async function resume(id: string, ttlSeconds: number | undefined) {
   const box = boxes.get(id);
 
   if (!box) return;
@@ -84,17 +89,19 @@ export function resume(id: string, ttlSeconds: number | undefined) {
 
   if (box.state !== 'stopped') {
     if (Date.now() + ttl * 1000 > box.deadline) renew(id, ttl);
+    await box.up;
 
     return;
   }
 
   box.state = 'starting';
   renew(id, ttl);
-  setTimeout(() => {
+  box.up = setTimeout(RESUME_MS).then(() => {
     if (box.state !== 'starting') return;
     box.state = 'running';
     signal(box, 'SIGCONT');
-  }, RESUME_MS);
+  });
+  await box.up;
 }
 
 export function remove(id: string) {

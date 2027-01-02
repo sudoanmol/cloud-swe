@@ -13,6 +13,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which jobs the change can affect (.github/scripts/ci-changes.mjs). A push to main runs them all. So does a change that
+  # it can't read: each job below is skipped only by a clear `false`.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.jobs.outputs.web }}
+      tunnels: ${{ steps.jobs.outputs.tunnels }}
+      tunnels_up: ${{ steps.jobs.outputs.tunnels_up }}
+      models: ${{ steps.jobs.outputs.models }}
+      test: ${{ steps.jobs.outputs.test }}
+      random: ${{ steps.jobs.outputs.random }}
+    steps:
+      # Two commits deep: a pull request is checked out merged, so the first parent is the branch it goes into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - id: jobs
+        shell: bash
+        run: bun .github/scripts/ci-changes.mjs ${{ github.event_name == 'pull_request' && 'HEAD^' || '' }} | tee -a "$GITHUB_OUTPUT"
+
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -26,16 +50,44 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
-      - run: bun run fmt:check
-      - run: bun run knip
-      # Fails a pull request that changes a modelled file and not its model.
-      - if: github.event_name == 'pull_request'
-        run: bun scripts/verify-drift.mjs HEAD^
+      # They only read the checkout, so they run at once, and one that fails hides no other.
+      - shell: bash
+        run: |
+          logs=$(mktemp -d)
+          pids=() titles=()
+          start() { # start <command...>
+            titles+=("$*")
+            "$@" >"$logs/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start bun run lint
+          start bun run typecheck
+          start bun run fmt:check
+          start bun run knip
+          # Every test that needs no Docker: the protocol's, the web app's and CI's own.
+          start bun test
+          # Fails a pull request that changes a modelled file and not its model.
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then start bun scripts/verify-drift.mjs HEAD^; fi
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$logs/$i"
+            echo "::endgroup::"
+            if ((status != 0)); then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   # The web app: its size, its code, and the built app on a real server in Chromium and WebKit.
   web:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,14 +96,48 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run doctor
       - run: bun run --cwd web build
-      - run: bun x --bun playwright install --with-deps chromium webkit
+      # WebKit is built for one release of Ubuntu, so the runner's image is part of the version.
+      - id: playwright
+        run: |
+          version=$(bun -p "require('./web/node_modules/@playwright/test/package.json').version")
+          echo "version=$version-${ImageOS:?}" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: bun x --bun playwright install --only-shell chromium webkit
         working-directory: web
+      # Only main saves them: nothing but its own reruns could read a pull request's copy, which would push out others.
+      - if: github.event_name == 'push' && steps.browsers.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browsers.outputs.cache-primary-key }}
+      # React Doctor only reads the checkout, so it runs while the system packages of the browsers are installed.
+      - shell: bash
+        working-directory: web
+        run: |
+          log=$(mktemp)
+          bun run doctor >"$log" 2>&1 &
+          doctor=$!
+
+          # The first command fails when a package is missing. Unlike ldd, it knows the libraries that a browser loads later.
+          failed=0
+          bun x --bun playwright install-deps --dry-run chromium webkit ||
+            bun x --bun playwright install-deps chromium webkit || failed=1
+
+          wait "$doctor" || { failed=1; echo '::error::React Doctor found something'; }
+          cat "$log"
+          exit "$failed"
       - run: bun run --cwd web e2e
 
   # The TLA+ models in specs/.
   models:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.models != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -64,6 +150,8 @@ jobs:
 
   # The cloud-tunnels daemon and guest redirector. Each script runs its tests in a container of its own.
   tunnels:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tunnels != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +162,8 @@ jobs:
   # Which connections a cloud sandbox sends into its tunnel. That takes systemd, control groups and a firewall, so it is
   # tried on the runner itself.
   tunnels-up:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tunnels_up != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -103,6 +193,8 @@ jobs:
 
   # The server's own code for a minute, with random steps that no run had before. A failure prints how to play it again.
   random:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.random != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -114,8 +206,14 @@ jobs:
       - run: bun run random
 
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The default Docker builder can't export a cache; the runtime action hands compose.ci.yaml the cache's URL and token.
@@ -126,7 +224,24 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      # Every TypeScript test, inside Docker. Typecheck runs in checks, beside them.
-      - run: bun scripts/test.mjs
+      # The server's tests, inside Docker. The others run in checks.
+      - run: bun scripts/test.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
-          COMPOSE_FILE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}
+          # One shard saves the image for all of them.
+          COMPOSE_FILE: ${{ github.event_name == 'push' && matrix.shard == 1 && 'compose.yaml:compose.ci.yaml:compose.ci-cache-write.yaml' || 'compose.yaml:compose.ci.yaml' }}
+
+  # The one job to require before a merge. A job may be skipped only when `changes` said that the change can't affect it.
+  check:
+    needs: [changes, checks, web, models, tunnels, tunnels-up, leaks, random, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e '.changes.outputs as $affected
+            | all(to_entries[]; .value.result == "success"
+                or (.value.result == "skipped" and $affected[.key | gsub("-"; "_")] == "false"))' <<<"$NEEDS" >/dev/null

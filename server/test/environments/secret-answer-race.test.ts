@@ -10,7 +10,7 @@ test('two answers at once return the first decision, which reaches the agent onc
   const store = storedSession();
   putEnvironment(store.db, 'dev');
   const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
+  const createdAt = '2026-01-01T00:00:00.000Z';
 
   const record = {
     request: {

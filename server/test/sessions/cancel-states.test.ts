@@ -7,7 +7,12 @@ import { toolResults } from '../support/provider-request.ts';
 import { type Call, model, refusal, waitFor } from '../support/rig.ts';
 import { commandIdentity, commandProgress } from '../support/sandbox-reader.ts';
 
-const FAST = { COMMAND_STOP_MS: '1500', COMMAND_SILENCE_MS: '2500', COMMAND_RECONCILE_MS: '500' };
+const FAST = {
+  COMMAND_STOP_MS: '1500',
+  COMMAND_SILENCE_MS: '2500',
+  COMMAND_RECONCILE_MS: '500',
+  COMMAND_GRACE_MS: '2000',
+};
 
 /** A session whose run is in a `bash` call, with the requests a client makes to cancel it. */
 async function running(command: string, intercept: Intercept) {

@@ -44,7 +44,7 @@ async function shownAfter(wait: number, calls: Call['arguments'][]) {
     },
   );
 
-  // Answers carry the real time, so the clock starts there.
+  // oxlint-disable-next-line tests/no-wall-clock -- seeds TestClock to match real timestamps on scripted answers.
   await rig.pass(Date.now());
   rig.send();
   await rig.idle();

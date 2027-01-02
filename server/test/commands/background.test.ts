@@ -115,7 +115,7 @@ test('a background command outlives its run, is refreshed by every keep-alive ti
 
   const settledReads = progressReads(rig, running.id).length;
   const resumes = rig.requests('POST', /\/resume$/).length;
-  // A quiet period: past a keep-alive interval in which nothing may read the command.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period proving nothing polls a background command.
   await setTimeout(1500);
   assert.equal(progressReads(rig, running.id).length, settledReads, 'nothing polls a background command');
   assert.equal(rig.requests('POST', /\/resume$/).length, resumes, 'nor keeps its sandbox awake');

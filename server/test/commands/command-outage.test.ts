@@ -108,11 +108,13 @@ async function survives(
   await using session = await commandSession(async ({ method, path }, forward) => {
     if (path.endsWith('/commands')) {
       dispatches++;
+      // oxlint-disable-next-line tests/no-wall-clock -- fake outage proxy times failure window against live server polling.
       dispatchedAt ??= Date.now();
     }
 
     return method === 'GET' && path.endsWith('/file') && dispatchedAt !== undefined
-      ? read(Date.now() - dispatchedAt, forward)
+      ? // oxlint-disable-next-line tests/no-wall-clock -- elapsed time since dispatch in fake outage proxy.
+        read(Date.now() - dispatchedAt, forward)
       : undefined;
   }, FAST);
 
@@ -135,12 +137,13 @@ test('an outage past the silence limit, then an old heartbeat, does not end a ru
       const text = await response.text();
       if (!response.ok) return new Response(text, { status: response.status });
       stale = text;
+      // oxlint-disable-next-line tests/no-wall-clock -- fake outage proxy measures outage duration past 2.5 s silence limit.
       capturedAt = Date.now();
 
       return new Response(text, { status: response.status });
     }
 
-    // Longer than the configured 2.5 s silence limit, then one read that still shows the heartbeat from before it.
+    // oxlint-disable-next-line tests/no-wall-clock -- fake outage lasts past the configured 2.5 s silence limit.
     if (Date.now() - capturedAt < 3_200) return new Response('sandbox unreachable', { status: 503 });
 
     if (replayed) return undefined;
@@ -169,8 +172,8 @@ test('a read right after a wake past the silence limit, seeing the heartbeat fro
       return new Response(text, { status: response.status });
     }
 
-    // The resume takes longer than the configured 2.5 s silence limit, and the read lands before the next beat.
     held = true;
+    // oxlint-disable-next-line tests/no-real-time-wait -- simulates a slow resume longer than the 2.5 s silence limit.
     await new Promise((resolve) => setTimeout(resolve, 3_000));
 
     return new Response(stale, { status: 200 });

@@ -40,9 +40,19 @@ test('supervisor handles exit, timeout, and a background child holding stdout', 
 
   if (bounded.kind === 'exited') assert.equal(bounded.termination, 'timeout');
 
-  const started = Date.now();
-  const holder = supervise('sleep 15 & printf started');
-  assert.ok(Date.now() - started < 5_000, 'completion follows the shell, not its background child');
+  const holder = supervise('sleep 15 & echo $! > child; printf started');
+  const child = readFileSync('/tmp/child', 'utf8').trim();
+  try {
+    // Reject zombie state (`Z`) as well: an unreaped child still has `/proc/<pid>` after `sleep 15` finishes.
+    const status = readFileSync(`/proc/${child}/status`, 'utf8');
+    assert.doesNotMatch(status, /^State:\s+Z/m, 'completion follows the shell, not its background child');
+  } finally {
+    try {
+      process.kill(Number(child), 'SIGKILL');
+    } catch {
+      // Already exited.
+    }
+  }
   assert.equal(holder.kind, 'exited');
 
   if (holder.kind === 'exited')
@@ -50,9 +60,8 @@ test('supervisor handles exit, timeout, and a background child holding stdout', 
 });
 
 test('a command that ignores SIGTERM is killed two seconds after its time is up', () => {
-  const started = Date.now();
+  // Left alone it would exit with 0.
   const killed = supervise("trap '' TERM; for _ in $(seq 100); do sleep 0.1; done", 0.2);
-  assert.ok(Date.now() - started < 8_000, 'it did not run its 10 seconds');
   assert.deepEqual(killed.kind === 'exited' && [killed.termination, killed.exitCode], [
     'timeout',
     128 + constants.signals.SIGKILL,
@@ -194,27 +203,28 @@ test('a command whose end is heard is read at once, and a replay after a restart
       identity,
       stoppedBy: null,
       heartbeat: 1,
-      lastSeenAt: Date.now(),
+      lastSeenAt: Date.UTC(2026, 0, 1),
       output: '',
       outputBytes: 0,
     },
     call: { entryId: 1, callId: 'call' },
     messageOperationId: crypto.randomUUID(),
     runId: crypto.randomUUID(),
-    startedAt: new Date().toISOString(),
+    startedAt: '2026-01-01T00:00:00.000Z',
     intent: '{}',
     handedOver: false,
   });
 
   // SAFETY: the poll uses only the env and store members above.
   const poll = (operation: CommandOperation, heard?: Promise<void>) =>
-    Effect.runPromise(
-      pollCommand(host as never, sandbox, operation, { every: '10 seconds', ended: heard, deadline: 2000 }),
-    );
+    Effect.runPromise(pollCommand(host as never, sandbox, operation, { every: '10 minutes', ended: heard }));
 
   saveCommand(host.store, started);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ content: JSON.stringify(ended) }));
-  const first = await poll(started, Bun.sleep(50));
+  const heard = Promise.withResolvers<void>();
+  const polling = poll(started, heard.promise);
+  heard.resolve();
+  const first = await polling;
   assert.deepEqual(first.progress, ended);
 
   // The exit is saved, and the call never answered. The replay reads the server's own copy: the sandbox may have lost the file.

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { fakeSession, storedSession } from '../support/fakes.ts';
 import { mcpRig, said } from '../support/mcp-rig.ts';
@@ -54,9 +53,8 @@ test("a schema's patterns and references are left to its server", async () => {
   };
   rig.mcp.servers.saveTools(rig.mcp.servers.idOf('tracker') ?? '', [{ name: 'echo', description: '', inputSchema }]);
   const words = 'how do I list the open issues of a project';
-  const start = performance.now();
+  // Checked here, either would take longer than any test may.
   assert.equal(said(await rig.use('tracker', 'echo', { text: words })), `${words}: no secret`);
-  assert.ok(performance.now() - start < 1000);
   assert.match(said(await rig.use('tracker', 'echo')), /Validation failed[^]*text/);
 });
 
@@ -233,13 +231,13 @@ test('a server that went away after it was listed is connected to again once it 
 
 test('a search shows the tools a server had before without waiting for it', async () => {
   await using remote = mcpServer();
-  await using rig = mcpRig({ MCP_CONNECT_MS: '20000' });
+  // A search that waited for the server would take longer than a test may.
+  await using rig = mcpRig({ MCP_CONNECT_MS: '600000' });
   rig.put('tracker', { url: remote.url });
   remote.hang();
   const known = [{ name: 'create_issue', description: 'Creates one.', inputSchema: {} }];
   rig.mcp.servers.saveTools(rig.mcp.servers.idOf('tracker') ?? '', known);
-  const found = await Promise.race([rig.search({ query: 'issue' }), setTimeout(5000, 'waited')]);
-  assert.match(found, /"name":"create_issue"/);
+  assert.match(await rig.search({ query: 'issue' }), /"name":"create_issue"/);
   // All the same it is asked for a new list.
   await waitFor(() => remote.requests.length > 0, Boolean);
 });

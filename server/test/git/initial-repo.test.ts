@@ -86,7 +86,7 @@ test("an agent's first command waits for the clone, and finds the repository wit
     await send(server.api, id, 'Go');
     await asked.promise;
     await waitFor(() => bodies.length === 1, Boolean);
-    // A quiet period: the command neither runs nor fails.
+    // oxlint-disable-next-line tests/no-real-time-wait -- quiet period proving the command neither runs nor fails.
     await setTimeout(500);
     assert.equal(bodies.length, 1);
 

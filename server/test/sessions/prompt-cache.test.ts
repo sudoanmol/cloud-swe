@@ -98,7 +98,7 @@ for (const provider of ModelProvider.options)
     });
 
     const remote = mcpServer();
-    await using rig = await lifecycleRig({ ...FAKE_KEYS, FIRECRAWL_API_KEY: 'fake-key' });
+    await using rig = await lifecycleRig({ ...FAKE_KEYS, FIRECRAWL_API_KEY: 'fake-key', COMMAND_RECONCILE_MS: '300' });
     await rig.services().credentials.signIn(TOKENS);
     rig.setAnswer(world.answer);
 
@@ -260,7 +260,7 @@ async function shortChat(model: RunModel, more: Said = {}) {
 
   const models = sessionModels(paying(), noImages);
   const rig = await runnerRig([search], { models });
-  // Answers carry the real time, so the clock starts there.
+  // oxlint-disable-next-line tests/no-wall-clock -- aligns TestClock with real timestamps on fake provider responses
   await rig.pass(Date.now());
   rig.transcript.setModel(rig.conversationId, model);
 

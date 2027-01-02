@@ -126,30 +126,26 @@ test('a dispatch lost in transit ends as lost, frees the session, and cannot run
 test('a killed supervisor ends as lost, whether watched or cancelled, and new work proceeds', async () => {
   let identity: ReturnType<typeof CommandIdentity.parse> | undefined;
 
-  // Far enough apart that a cancel which waited out the watch limit (about 5.5 s) is told from one that did not (about 1 s).
-  await using session = await commandSession(
-    ({ path, body }) => {
-      if (path.endsWith('/commands')) identity = commandIdentity(body);
+  await using session = await commandSession(({ path, body }) => {
+    if (path.endsWith('/commands')) identity = commandIdentity(body);
 
-      return undefined;
-    },
-    { COMMAND_SILENCE_MS: '6000', COMMAND_STOP_MS: '1000' },
-  );
+    return undefined;
+  }, FAST_LIMITS);
 
   await session.send('printf started; kill -9 $PPID; sleep 30');
   assert.equal((await session.settled()).run.kind, 'completed');
   assert.equal(session.lastResult()?.isError, true);
   assert.match(session.lastOutput(), /stopped reporting/);
 
+  // From here on, a cancel that waited out the watch limit would never end.
+  await session.restart(undefined, { COMMAND_SILENCE_MS: '600000' });
   const first = identity;
   const active = await session.send('kill -9 $PPID; sleep 30');
   // The command has started, and so kills its reporter, before the cancel.
   const found = await waitFor(async () => (identity === first ? undefined : identity));
   await waitFor(() => commandProgress(found));
-  const started = Date.now();
   const cancelled = await session.cancel(active.runId);
   assert.equal(cancelled.status, 202, await cancelled.clone().text());
-  assert.ok(Date.now() - started < 3_000, 'cancellation does not wait out the watch limit');
   assert.equal((await session.settled()).run.kind, 'cancelled');
 
   await session.send('printf successor');
@@ -160,14 +156,10 @@ test('a killed supervisor ends as lost, whether watched or cancelled, and new wo
 test('stopping the server leaves a running command as it is, and starts one afterwards that was not sent yet', async () => {
   let unreachable = false;
   let github: PromiseWithResolvers<void> | undefined;
-  let asked = false;
 
   await using rig = await lifecycleRig();
   rig.setIntercept(async ({ host, path }) => {
-    if (host === 'api.github.com' && github) {
-      asked = true;
-      await github.promise;
-    }
+    if (host === 'api.github.com') await github?.promise;
 
     return unreachable && path.endsWith('/file') ? new Response(null, { status: 503 }) : undefined;
   });
@@ -191,12 +183,16 @@ test('stopping the server leaves a running command as it is, and starts one afte
 
   // A chat's first command waits for GitHub's answer before it is sent.
   github = Promise.withResolvers();
-  asked = false;
-  const other = await rig.create();
+  const other = await rig.begin();
   await rig.accepted(await rig.send(other.id, 'Run it', undefined, rig.bash('printf y >> runs.txt; cat runs.txt')));
-  await waitFor(() => asked, Boolean);
-  setTimeout(() => github?.resolve(), 200);
-  await rig.restart();
+  await waitFor(
+    () => rig.snapshot(other.id),
+    ({ live }) => live.tools.some(({ name }) => name === 'bash'),
+  );
+  assert.equal(rig.dispatches().length, 1);
+  const restarted = rig.restart();
+  github.resolve();
+  await restarted;
   assert.equal((await rig.settled(other.id)).run.kind, 'completed');
   assert.equal(await sandboxFile(other.workspace.id, 'runs.txt'), 'y');
   assert.equal(rig.dispatches().length, 2);
@@ -232,7 +228,11 @@ test('a command is read the moment it ends, and polled as before when its connec
 test('after a restart, commands that still run are waited for while their sandbox sleeps and nothing can wake it', async () => {
   let isOut = false;
   // Long enough that the start of the background command is cut off by the restart as well.
-  await using rig = await lifecycleRig({ BACKGROUND_START_WAIT_MS: '60000' });
+  await using rig = await lifecycleRig({
+    BACKGROUND_START_WAIT_MS: '60000',
+    COMMAND_GRACE_MS: '1000',
+    ROOM_RETRY_MS: '500',
+  });
   rig.setIntercept(({ path }) =>
     isOut && /\/(file|resume)$/.test(path) ? new Response('unreachable', { status: 503 }) : undefined,
   );
@@ -267,8 +267,8 @@ test('after a restart, commands that still run are waited for while their sandbo
 
   const sent = await cutOff('/stop');
   const asked = rig.bodies.length;
-  // For longer than the first command may take, whose time begins once its sandbox is reached.
-  await Bun.sleep(20_000);
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period longer than 5 s command limit while sandbox stays asleep.
+  await Bun.sleep(7_000);
   assert.ok(rig.requests('POST', /\/resume$/).length >= 2);
   assert.equal((await rig.session(id)).run.kind, 'running');
   assert.equal(rig.bodies.length, asked, 'the agent is told nothing yet');

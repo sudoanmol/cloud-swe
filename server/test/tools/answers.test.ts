@@ -81,7 +81,7 @@ test('notes reach the model after their answer, and the longest answer fits in o
 
   assert.deepEqual(first, { questionIndex: 0, selected: ['Redis'], notes: 'keep it small' });
 
-  const fields = { id: crypto.randomUUID(), questions: items, createdAt: new Date().toISOString() };
+  const fields = { id: crypto.randomUUID(), questions: items, createdAt: '2026-01-01T00:00:00.000Z' };
 
   assert.equal(
     answerMessage({ ...fields, state: 'declined', decidedAt: fields.createdAt }),

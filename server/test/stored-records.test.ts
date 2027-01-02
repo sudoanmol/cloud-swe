@@ -64,14 +64,14 @@ test('remote progress and persisted intent retain identity, bounded output and c
       call: { entryId: 1, callId: 'tool-1' },
       messageOperationId: identity.operationId,
       runId: identity.workspaceId,
-      startedAt: new Date().toISOString(),
+      startedAt: now,
       intent: '{"command":"pwd"}',
       handedOver: false,
     }).success,
   );
 });
 
-test('terminal commands cannot carry liveness', () => {
+test('terminal commands cannot carry liveness, nor an exit without its code', () => {
   const output = { output: '', outputBytes: 0 };
 
   for (const terminal of [
@@ -80,6 +80,7 @@ test('terminal commands cannot carry liveness', () => {
   ]) {
     assert.ok(CommandRecord.safeParse({ ...terminal, identity }).success);
     assert.equal(CommandRecord.safeParse({ ...terminal, identity, heartbeat: 1 }).success, false);
+    assert.equal(CommandRecord.safeParse({ ...terminal, identity, exitCode: null }).success, false);
   }
 });
 
@@ -161,13 +162,6 @@ test('a stored sandbox names its backend and a state it can be in', () => {
   assert.equal(WorkspaceEntry.safeParse({ ...entry, provider: 'other' }).success, false);
   assert.equal(WorkspaceEntry.safeParse({ ...entry, sandboxId: '' }).success, false);
   assert.equal(WorkspaceEntry.safeParse({ ...entry, state: 'starting' }).success, false, 'starting is never stored');
-});
-
-test('a command with no known outcome is stored as uncertain, never as exited', () => {
-  const identity = { workspaceId: id, operationId: id };
-  const open = { identity, stoppedBy: null, heartbeat: 0, lastSeenAt: 0, output: '', outputBytes: 0 };
-  assert.ok(CommandRecord.safeParse({ ...open, kind: 'uncertain' }).success);
-  assert.equal(CommandRecord.safeParse({ kind: 'exited', identity, exitCode: null }).success, false);
 });
 
 test('a stored GitHub identity holds no token, and a key turned off is stored as such', () => {

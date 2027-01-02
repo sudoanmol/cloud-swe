@@ -114,15 +114,9 @@ test('compaction adds its marker to the stream and takes nothing away', async ()
   assert.equal((await stream.read()).event.kind, 'snapshot');
   await rig.run(session.id, 'four');
 
-  const deadline = Date.now() + 10_000;
   const isMarker = (entry: Entry) => entry.kind === 'compaction';
-  let marked;
-
-  while (!marked) {
-    const { event } = await stream.readBefore(deadline, "the compaction's marker");
-    marked = event.kind === 'entries' && event.entries.some(isMarker);
-  }
-
+  await stream.until(({ history }) => history.entries.some(isMarker));
+  assert.ok(stream.received.some(({ event }) => event.kind === 'entries' && event.entries.some(isMarker)));
   await stream.converge(() => rig.snapshot(session.id));
   assert.equal(stream.received.filter(({ event }) => event.kind === 'snapshot').length, 1, 'no reset');
   const { entries } = (await rig.snapshot(session.id)).history;

@@ -40,7 +40,7 @@ type World = {
 
 /** A session whose environment, GitHub access and sandbox state follow `world`, and whose sandbox records what it is sent. */
 function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: string; variable?: string } = {}) {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 29) });
   const store = storedSession();
   const workspace = { id: store.requireSession().workspace.id, sessionId: store.id };
   store.saveRepos(baseRepo(`https://github.com/${base}/hello`, 'hello'));
@@ -71,7 +71,7 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
       provider: 'docker',
       sandboxId: 'test',
       state: 'running',
-      lastActiveAt: new Date().toISOString(),
+      lastActiveAt: '2026-01-01T00:00:00.000Z',
     }),
   );
 
@@ -104,7 +104,9 @@ function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: s
       // As the Credentials cache does, one token serves until 15 minutes before it expires.
       const known = tokens.get(account);
 
+      // oxlint-disable-next-line tests/no-wall-clock -- fake token minter mirrors live server expiry check.
       if (known && known.expiresAt - Date.now() > HOUR / 4) return known;
+      // oxlint-disable-next-line tests/no-wall-clock -- mints token expiry relative to the live server's clock.
       const token = { account, token: `token-${++minted}`, expiresAt: Date.now() + HOUR };
       tokens.set(account, token);
 

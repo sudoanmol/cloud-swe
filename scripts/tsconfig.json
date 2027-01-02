@@ -1,4 +1,5 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["eval.ts", "eval"]
+  "compilerOptions": { "allowJs": true },
+  "include": ["eval.ts", "eval", "ci-changes.test.ts", "lint-tests.test.ts", "prove-fix.ts"]
 }

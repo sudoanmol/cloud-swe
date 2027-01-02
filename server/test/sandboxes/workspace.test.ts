@@ -23,6 +23,7 @@ const sandboxId = 'fa879d6e-bd71-48df-a621-f070c8df45da';
 const dockerConfig = {
   DOCKER_SANDBOX_URL: 'http://sandbox.invalid',
   DOCKER_SANDBOX_TOKEN: 'transport-only',
+  SANDBOX_LOOK_MS: 2000,
 };
 
 function creation(): SessionCreation {
@@ -34,7 +35,7 @@ function creation(): SessionCreation {
     model: { provider: 'anthropic', id: 'configured-model', effort: 'high' },
     sessionId: crypto.randomUUID(),
     workspaceId: crypto.randomUUID(),
-    createdAt: new Date().toISOString(),
+    createdAt: '2026-01-01T00:00:00.000Z',
   });
 }
 

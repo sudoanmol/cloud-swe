@@ -76,6 +76,8 @@ const Env = z.object({
   KEEPALIVE_INTERVAL_SECONDS: positive(120),
   // Timings only tests change, to avoid waiting on real clocks.
   SANDBOX_STATE_CACHE_MS: positive(15_000),
+  // How often one that still starts is looked at, at a provider that can't say when it is up (sandboxes/index.ts).
+  SANDBOX_LOOK_MS: positive(2_000),
   // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
   SANDBOX_LANDING_MS: positive(5_000),
   // How often the first chat in line asks for a sandbox again, unless the provider says when, and how long any waits: for
@@ -92,6 +94,8 @@ const Env = z.object({
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
   COMMAND_CONFIRM_MS: positive(2_000),
+  // How long past its own time limit a command may take to report its end.
+  COMMAND_GRACE_MS: positive(15_000),
   // How long an MCP server may take to connect, or to list its tools, and how long one of its tools may run.
   MCP_CONNECT_MS: positive(10_000),
   MCP_CALL_MS: positive(120_000),

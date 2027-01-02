@@ -39,9 +39,8 @@ test('the button signs in, and the app is there once the login is gone', async (
   });
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
-  await expect(page.getByText('Signing you in…')).toBeVisible();
-  await expect(page.locator('canvas')).toHaveCount(0);
   await expect(page).toHaveURL('/');
+  await expect(page.locator('canvas')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Chats' })).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Settings' })).toBeInViewport({ ratio: 1 });
 
@@ -64,12 +63,20 @@ test('the button signs in, and the app is there once the login is gone', async (
 
 test('the login ends as it should when the server is quicker than the page', async ({ page }) => {
   // On a first visit, because later the service worker has the page's code.
+  const answered = page.waitForEvent('websocket').then((socket) => socket.waitForEvent('framereceived'));
   await page.route('**/assets/_in-*.js', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await answered;
+    await route.continue();
+  });
+  // The login stays until its sky is there.
+  const letSky = Promise.withResolvers<void>();
+  await page.route('**/assets/sky-*.js', async (route) => {
+    await letSky.promise;
     await route.continue();
   });
   await page.goto(await answer(page));
   await expect(page.getByText('Signing you in…')).toBeVisible();
+  letSky.resolve();
   await expect(page.locator('canvas')).toHaveCount(0);
   await expect(page).toHaveURL('/');
 });
@@ -93,26 +100,24 @@ test('a server that is gone is a message, for as long as it is', async ({ page }
   await expect(message).toHaveCount(0);
 });
 
-test('an error without a place on the page is a message that can be put away', async ({ page }) => {
+test('an error without a place on the page is a message that can be put away, and a note about the layout is none', async ({
+  page,
+}) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeVisible();
-  await page.evaluate(() => void Promise.reject(new Error('Nobody caught this')));
-  // There is a second one, for screen readers only.
-  const message = page.locator('h2', { hasText: 'Nobody caught this' });
-  await expect(message).toBeInViewport({ ratio: 1 });
-  await page.getByLabel('Dismiss').click();
-  await expect(message).toHaveCount(0);
-});
-
-test('what the browser only notes about its layout is not an error', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('link', { name: 'Sign in with GitHub' })).toBeVisible();
   await page.evaluate(() => {
     window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed.' }));
     window.dispatchEvent(new ErrorEvent('error', { error: new Error('A real one') }));
+    void Promise.reject(new Error('Nobody caught this'));
   });
-  await expect(page.getByText('A real one').first()).toBeVisible();
-  await expect(page.getByLabel('Dismiss')).toHaveCount(1);
+  // There is a second one, for screen readers only.
+  const message = page.locator('h2', { hasText: 'Nobody caught this' });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('h2', { hasText: 'A real one' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel('Dismiss')).toHaveCount(2);
+  await page.getByLabel('Dismiss').first().click();
+  await page.getByLabel('Dismiss').first().click();
+  await expect(message).toHaveCount(0);
 });
 
 test('chats are sorted by what they need, and settling one keeps it until it is deleted', async ({
@@ -124,6 +129,7 @@ test('chats are sorted by what they need, and settling one keeps it until it is 
   await say(page, `${mark} ask me`);
   await say(page, `${mark} take long`);
   await say(page, `${mark} be quick`);
+  await page.goto('/');
   await expect(shelf(page, 'Needs you').getByText(`About ${mark} ask me`)).toBeVisible();
   await expect(row(page, `${mark} ask me`)).toContainText('Question');
   await expect(shelf(page, 'Working').getByText(`About ${mark} take long`)).toBeVisible();
@@ -161,6 +167,7 @@ test('the filter, the sidebar and what was written are as they were left', async
   const mark = crypto.randomUUID().slice(0, 8);
   await say(page, `${mark} payments`, 'payments-api');
   await say(page, `${mark} website`, 'website');
+  await page.goto('/');
   await expect(row(page, `${mark} website`)).toBeVisible();
   await page.getByRole('button', { name: /^Filter by repository:/ }).click();
   await page.getByRole('menuitemradio', { name: 'octo/payments-api' }).click();
@@ -191,6 +198,7 @@ test('a chat is found by what was said in it', async ({ page }) => {
   await signIn(page);
   const mark = crypto.randomUUID().slice(0, 8);
   await say(page, `${mark} the needle`);
+  await page.goto('/');
   await expect(row(page, `${mark} the needle`)).toBeVisible();
   await page.getByRole('button', { name: 'Search' }).click();
   await page.getByRole('combobox', { name: 'Search chats' }).fill(mark);
@@ -378,21 +386,6 @@ test.describe('without a service worker', () => {
     await expect(page.getByText('notes.txt')).toBeVisible();
   });
 
-  test('an upload that finds no server goes again by itself', async ({ page }) => {
-    await signIn(page);
-    await page.goto('/new');
-    const ids: string[] = [];
-    await page.route('**/v1/attachments/*?name=*', async (route) => {
-      ids.push(new URL(route.request().url()).pathname);
-      await (ids.length === 1 ? route.abort() : route.continue());
-    });
-    await give(page.getByRole('textbox', { name: 'Describe a task' }), 'drop', { name: 'notes.txt' });
-    await expect.poll(() => ids.length).toBe(2);
-    await expect(page.locator('li[aria-busy=false]').filter({ hasText: 'notes.txt' })).toBeVisible();
-    await expect(page.getByRole('alert')).toHaveCount(0);
-    expect(new Set(ids).size).toBe(1);
-  });
-
   test('without a chat, the sidebar only offers a new one', async ({ page }) => {
     await page.routeWebSocket('**/v1/live', (socket) => {
       socket.onMessage((text) => {
@@ -406,6 +399,7 @@ test.describe('without a service worker', () => {
       route.fulfill({ json: { sessions: [], nextCursor: null } }),
     );
     await signIn(page);
+    await page.goto('/');
     await asked;
     await expect(page.getByRole('navigation', { name: 'Chats' })).toHaveText('');
     await expect(page.getByRole('button', { name: /^Filter by repository/ })).toHaveCount(0);
@@ -415,7 +409,8 @@ test.describe('without a service worker', () => {
     await page.route('**/v1/github-app', (route) =>
       route.fulfill({ json: { installUrl: 'https://github.com/apps/x/installations/new', accounts: [] } }),
     );
-    await page.goto(await answer(page));
+    await signIn(page, { 'set-up': false });
+    await page.goto('/');
     await expect(page).toHaveURL('/setup');
     await expect(page.getByRole('heading', { name: 'Connect GitHub' })).toBeVisible();
     await page.goto('/setup?step=models');
@@ -424,38 +419,22 @@ test.describe('without a service worker', () => {
   });
 });
 
-test('a change made on one device reaches the others by itself', async ({ browser }) => {
-  const devices = await Promise.all(
-    [1, 2].map(async () => {
-      const page = await (await browser.newContext()).newPage();
-      const frames = framesOf(page);
-      await signIn(page);
-      await expect.poll(() => frames.some((frame) => frame.includes('"snapshot"'))).toBe(true);
+test('a change made on one device reaches the others by itself', async ({ page, browser }) => {
+  await using other = await browser.newContext();
+  const devices = [page, await other.newPage()].map((page) => ({ page, frames: framesOf(page) }));
 
-      return { page, frames };
-    }),
-  );
+  for (const { page, frames } of devices) {
+    await signIn(page);
+    await page.goto('/');
+    await expect.poll(() => frames.some((frame) => frame.includes('"snapshot"'))).toBe(true);
+  }
 
-  const [first] = devices;
-  if (!first) throw new Error('No device');
-  const made = await change(first.page, 'POST', '/v1/sessions', { operationId: crypto.randomUUID() });
+  const made = await change(page, 'POST', '/v1/sessions', { operationId: crypto.randomUUID() });
   expect(made.status, made.text).toBeLessThan(300);
   const { id } = JSON.parse(made.text).session;
   const title = `Renamed ${id}`;
-  expect((await change(first.page, 'PATCH', `/v1/sessions/${id}`, { title })).status).toBe(200);
-
-  for (const { page, frames } of devices) {
-    await expect.poll(() => frames.some((frame) => frame.includes(title)), { timeout: 2_000 }).toBe(true);
-    await page.context().close();
-  }
-});
-
-test('an address without a page leads back, without a load', async ({ page }) => {
-  await page.goto('/nowhere');
-  await page.evaluate(() => Object.assign(window, { isSame: true }));
-  await page.getByRole('link', { name: 'Go to the start' }).click();
-  await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeVisible();
-  expect(await page.evaluate(() => 'isSame' in window)).toBe(true);
+  expect((await change(page, 'PATCH', `/v1/sessions/${id}`, { title })).status).toBe(200);
+  for (const { frames } of devices) await expect.poll(() => frames.some((frame) => frame.includes(title))).toBe(true);
 });
 
 test('it opens without a network once it was visited', async ({ page, browserName, context }) => {

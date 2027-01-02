@@ -204,7 +204,8 @@ test('agents stop sending after a number of steps, until a person writes', async
   assert.equal((await two.use('thread_send', { session: one.id, message: 'And back' })).isError, false);
 });
 
-test('a message to a subagent whose task was stopped begins a new one, so a rewind to before it stops that', async () => {
+test('a message to a subagent whose task was stopped begins a new one, so a rewind to before it stops that', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-01T12:00:00Z') });
   const { db, chat } = server();
   const parent = chat('Parent');
   const { id } = chat('Child', null, parent);
@@ -224,8 +225,10 @@ test('a message to a subagent whose task was stopped begins a new one, so a rewi
   says('Fix the tests');
   // By then the subagent works on it.
   db.sql.run("UPDATE thread_deliveries SET status = 'delivered'");
-  await Bun.sleep(5);
+  t.mock.timers.tick(1);
+  // oxlint-disable-next-line tests/no-wall-clock -- reads the mocked clock enabled by mock.timers.
   const between = new Date().toISOString();
+  t.mock.timers.tick(1);
   says('And the docs');
   assert.equal(isTaskedSince(db, child, between), false, 'it still works on the first');
 

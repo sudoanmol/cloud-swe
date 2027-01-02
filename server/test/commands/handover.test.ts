@@ -38,10 +38,11 @@ async function handOver(rig: Rig, session: Session, ...steps: Call[][]) {
   );
 }
 
-/** Long enough for a message that must not come. */
-async function quiet(rig: Rig, id: string) {
+/** A quiet period: long enough for a message that must not come. */
+async function quiet(rig: Rig, id: string, ms = 1500) {
   const { length } = rig.bodies;
-  await setTimeout(1500);
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period proving no extra model request fires.
+  await setTimeout(ms);
   assert.equal(rig.bodies.length, length, 'the agent was asked nothing more');
 
   return rig.session(id);
@@ -58,8 +59,10 @@ test('a command that takes long goes on after its call, keeps the sandbox awake,
   assert.match(rig.lastOutput(), new RegExp(`begun go[^]*still running[^]*${command.id}[^]*woken when it ends`));
   assert.equal(rig.lastResult()?.isError, false);
 
-  // Three times as long as a sandbox stays awake that nothing uses.
-  await setTimeout(9_000);
+  // Renewed once a second, until long after the 3 s that a sandbox stays awake without.
+  const renewals = () => rig.requests('POST', /\/ttl$/).length;
+  const renewed = renewals();
+  await waitFor(renewals, (count) => count >= renewed + 5);
   assert.equal(await rig.boxState(session.workspace.id), 'running');
   assert.equal(rig.bodies.length, 2);
 
@@ -173,7 +176,8 @@ test('a message sent into the run ends a wait, unless the command ends soon afte
 
   await waitFor(() => rig.dispatches()[1]);
   await say('For later', 'followUp');
-  await setTimeout(5_000);
+  // Past the 3 s that a command still has to end in once a message cuts its wait short.
+  await quiet(rig, id, 4_000);
   assert.equal(rig.bodies.length, 2);
   await say('How is it going?', 'steer');
   assert.match(await read(2), /How is it going\?/);
@@ -242,8 +246,8 @@ test('a command that hangs wakes the agent again and again, until it stops it', 
   const [command] = await commands(rig, id);
   script(rig, [call('bash_stop', { id: command?.id ?? '' })]);
   assert.equal((await rig.settled(id)).run.kind, 'completed');
-  await setTimeout(2_000);
-  await quiet(rig, id);
+  // Past the time of the next reminder.
+  await quiet(rig, id, 2_500);
   assert.equal(told(rig, ENDED), 0);
   assert.equal((await commands(rig, id))[0]?.state, 'exited');
 });

@@ -10,17 +10,23 @@ const mark = () => crypto.randomUUID().slice(0, 8);
 
 /** Brings a new build and hides the page, and returns whether the page is another one after that. */
 async function isReloadedByUpdate(page: Page) {
-  await page.evaluate(() => {
+  const isMoving = await page.evaluate(async () => {
+    let isMoving = false;
+    window.navigation.addEventListener('navigate', () => (isMoving = true));
     Object.assign(window, { isSame: true });
     // The first one takes over a page that has its build already.
     navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
     navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForTimeout(1_000);
+    // oxlint-disable-next-line tests/no-real-time-wait -- Chromium reports reload synchronously, WebKit on the next macrotask.
+    if (!isMoving) await new Promise((resolve) => setTimeout(resolve));
 
-  return page.evaluate(() => !('isSame' in window));
+    return isMoving;
+  });
+  if (isMoving) await page.waitForFunction(() => !('isSame' in window));
+
+  return isMoving;
 }
 
 test('a message that is being written is there after the move', async ({ page }) => {

@@ -122,13 +122,14 @@ export async function waitFor<T>(
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
 
-  for (;;) {
+  // Looks often at first, because most of what a test waits for is there within a few milliseconds.
+  for (let pause = 1; ; pause = Math.min(pause * 2, 25)) {
     const value = await read();
 
     if (done ? done(value) : value !== undefined) return value;
 
     if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs} ms waiting for ${String(done ?? read)}`);
-    await setTimeout(25);
+    await setTimeout(pause);
   }
 }
 

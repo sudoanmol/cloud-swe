@@ -36,11 +36,11 @@ const entry = ({ workspaceId, sessionId }: ReturnType<typeof admitted>, state: W
     provider: 'docker',
     sandboxId: workspaceId,
     state,
-    lastActiveAt: new Date().toISOString(),
+    lastActiveAt: '2026-01-01T00:00:00.000Z',
   });
 
 test('a create without an answer is remembered for a day, or until the sandbox has its row', (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 29) });
   const db = memoryDb();
   const old = admitted(db);
   t.mock.timers.tick(2 * HOUR);

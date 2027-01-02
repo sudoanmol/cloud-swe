@@ -95,6 +95,7 @@ test('a chat opens from the list, and the list shows which one is open', async (
   await signIn(page);
   const mark = crypto.randomUUID().slice(0, 8);
   await say(page, `${mark} be quick`);
+  await page.goto('/');
   const link = row(page, `${mark} be quick`).getByRole('link');
   await link.click();
   await expect(transcript(page).getByText('All done.')).toBeVisible();
@@ -166,7 +167,7 @@ test.describe('without a service worker', () => {
           head: { branch: 'work', sha },
           defaultBase: 'origin/main',
           refs: [],
-          commits: [{ sha, subject, author: 'octo', committedAt: new Date().toISOString() }],
+          commits: [{ sha, subject, author: 'octo', committedAt: '2026-01-01T00:00:00.000Z' }],
         },
       }),
     );
@@ -212,7 +213,9 @@ test('a reload shows a chat at its end at once, and it stays there while the res
   await send(page).click();
   const shown = transcript.locator('iframe');
   await expect(shown).toBeVisible();
-  await expect.poll(async () => (await shown.boundingBox())?.height).not.toBe(220);
+  const height = async () => (await shown.boundingBox())?.height;
+  await expect.poll(height).not.toBe(220);
+  const settled = await height();
 
   await page.addInitScript(() => {
     const seen: number[] = [];
@@ -223,24 +226,23 @@ test('a reload shows a chat at its end at once, and it stays there while the res
       // After the frame's own work, so it is what the person sees.
       if (view && getComputedStyle(view).visibility === 'visible')
         setTimeout(() => seen.push(Math.round(view.scrollHeight - view.clientHeight - view.scrollTop)));
+      // oxlint-disable-next-line tests/no-frame-waits -- samples every rendered frame to catch a scroll flash on reload.
       requestAnimationFrame(look);
     };
 
+    // oxlint-disable-next-line tests/no-frame-waits -- starts frame-by-frame scroll sampling during reload.
     requestAnimationFrame(look);
   });
   await page.reload();
-  await expect(shown).toBeVisible();
-  await page.waitForTimeout(1_000);
-  const { seen, room } = await page.evaluate(() => {
-    const view = document.querySelector('[aria-label=Transcript]');
-
-    return {
-      seen: (window as unknown as { seen: number[] }).seen,
-      room: view ? view.scrollHeight - view.clientHeight : 0,
-    };
-  });
-  expect(room).toBeGreaterThan(200);
-  expect(Math.max(...seen)).toBeLessThanOrEqual(1);
+  // What comes last: the page in its frame, which then says how high it is, and the colours of the code.
+  await expect(shown.contentFrame().getByRole('heading', { name: 'Nine in ten' })).toBeVisible();
+  await expect.poll(height).toBe(settled);
+  await expect(transcript.locator('pre span[style]').first()).toBeVisible();
+  const pictures = () => page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+  const before = (await pictures()).length;
+  await expect.poll(async () => (await pictures()).length).toBeGreaterThan(before + 2);
+  expect(await transcript.evaluate((view) => view.scrollHeight - view.clientHeight)).toBeGreaterThan(200);
+  expect(Math.max(...(await pictures()))).toBeLessThanOrEqual(1);
 });
 
 test('a chat says where it works, and gets another environment from its menu', async ({ page }) => {

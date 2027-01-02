@@ -29,7 +29,7 @@ test('a client that goes away, idle or mid-run, is nothing the server logs', asy
       hold.resolve();
       await rig.settled(session.id);
 
-      // Past one check (800 ms): what still ran for the client that left would have shown by then.
+      // oxlint-disable-next-line tests/no-real-time-wait -- quiet period past 800ms LIVE_CHECK_MS confirming disconnected client logs nothing
       await setTimeout(1_000);
     });
 

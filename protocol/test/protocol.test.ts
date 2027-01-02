@@ -198,7 +198,7 @@ test('pagination validates URL query strings and bounds', () => {
 });
 
 test('an entry never carries an app run identity or a notice its text', () => {
-  const entry = { id: '42', createdAt: new Date().toISOString() };
+  const entry = { id: '42', createdAt: '2026-10-29T12:00:00Z' };
 
   assert.ok(EntryId.safeParse('42').success && EntryId.safeParse('live').success);
   assert.equal(EntryId.safeParse('').success, false);

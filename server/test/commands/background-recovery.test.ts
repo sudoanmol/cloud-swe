@@ -5,7 +5,15 @@ import { setTimeout } from 'node:timers/promises';
 import { FAST_COMMANDS, background, commands, output, run } from '../support/background-rig.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { waitFor } from '../support/rig.ts';
-import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+import { commandIdentity, commandProgress, sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+
+/** When the supervisor of a running command last reported. */
+async function beat(identity: Parameters<typeof commandProgress>[0]) {
+  const progress = await commandProgress(identity);
+  assert.ok(progress?.kind === 'running');
+
+  return progress.heartbeat;
+}
 
 test('a start whose dispatch never arrived never runs and ends lost; a restart keeps tracking a running one', async () => {
   await using rig = await lifecycleRig(FAST_COMMANDS);
@@ -26,7 +34,7 @@ test('a start whose dispatch never arrived never runs and ends lost; a restart k
   const [unconfirmed] = await commands(rig, session.id);
   assert.ok(unconfirmed);
 
-  // One look, long after the configured 2.5 s silence limit, as the app's or a keep-alive tick's would be.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit on the live server.
   await setTimeout(3_200);
   const lost = await output(rig, session, unconfirmed.id);
 
@@ -59,7 +67,7 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
   await output(rig, session, ticking.id);
 
   await rig.sandbox(id, '/stop', '{}');
-  // Asleep for longer than the configured 2.5 s silence limit, so the next look comes after a real gap.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit while sandbox is asleep.
   await setTimeout(3_200);
   const asleep = await output(rig, session, ticking.id);
   assert.equal(asleep.live, false);
@@ -83,7 +91,14 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
 
   // Its last heartbeats before dying come after the server's last look, so the next look sees progress it never
   // saw: that alone must not count as alive.
-  await setTimeout(300);
+  const sent = rig.dispatches().find(({ body }) => body.includes(ticking.id));
+  assert.ok(sent);
+  const identity = commandIdentity(sent.body);
+  const seen = await beat(identity);
+  await waitFor(
+    () => beat(identity),
+    (now) => now > seen,
+  );
 
   // The image has no pkill. The bracket keeps this script's own command line from matching.
   const supervisor = `[s]upervise .*${ticking.id}`;
@@ -95,7 +110,7 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
 
   assert.match(kill.output, /killed/);
 
-  // Past the configured 2.5 s silence limit, so a single look must end the dead command.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit so one look ends the dead command.
   await setTimeout(3_200);
   const silent = await output(rig, session, ticking.id);
 

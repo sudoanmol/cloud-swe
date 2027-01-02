@@ -78,8 +78,8 @@ const failClosedBun = new Proxy(Bun, {
         const file = target.file(...args);
 
         return new Proxy(file, {
-          get(fileTarget, fileProp, fileReceiver) {
-            if (ALLOWED_BUN_FILE_PROPS.has(fileProp)) return Reflect.get(fileTarget, fileProp, fileReceiver);
+          get(fileTarget, fileProp) {
+            if (ALLOWED_BUN_FILE_PROPS.has(fileProp)) return Reflect.get(fileTarget, fileProp, fileTarget);
 
             throw new Error(`Untracked async I/O in random test: Bun.file().${String(fileProp)} is not allowed`);
           },

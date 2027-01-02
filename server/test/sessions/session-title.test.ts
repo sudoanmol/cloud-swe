@@ -177,7 +177,7 @@ test(
       await rig.update(session.id, { title: 'Exports' });
       answer();
       await rig.settled(session.id);
-      // Quiet period: confirm the late title answer never overwrites the manual rename.
+      // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming late title answer does not overwrite manual rename
       await setTimeout(300);
       assert.equal((await rig.session(session.id)).title, 'Exports');
       assert.equal(await listed(session.id), 'Exports');
@@ -186,7 +186,7 @@ test(
       // The rename ended the provisional title, so a later message asks for none.
       const asked = rig.titleBodies.length;
       await rig.run(session.id, 'Also add JSON');
-      // Quiet period: confirm no background title request fires after a manual rename.
+      // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming no background title request fires after manual rename
       await setTimeout(200);
       assert.equal(rig.titleBodies.length, asked);
     });
@@ -254,7 +254,7 @@ test(
       const asked = rig.titleBodies.length;
 
       await rig.run(session.id, 'Now fix the type errors');
-      // A quiet period: a title request would have gone out beside the run.
+      // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming already-titled chat sends no further title requests
       await setTimeout(500);
       assert.equal(rig.titleBodies.length, asked);
       assert.equal((await rig.session(session.id)).title, generatedTitle('Upgrade to Zod 4'));
@@ -283,7 +283,7 @@ test('a title request that hangs is given up at its timeout, keeps the first lin
 
     // An answer that arrives after the timeout is dropped with its request.
     held[0]?.();
-    // A quiet period: nothing should change, and there is no state to wait for.
+    // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming answer arriving after timeout is dropped
     await setTimeout(500);
     assert.equal((await rig.session(session.id)).title, 'Profile the slow search page');
 

@@ -57,18 +57,18 @@ Never cross these.
 
 ## Checks
 
-| Command                                              | Does                                                                                                                 |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), folder order (`scripts/check-folders.mjs`)               |
-| `bun run typecheck`                                  | `protocol`, `server`, `web` and `scripts`                                                                            |
-| `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's |
-| `bun run e2e`, `bun run doctor`                      | Builds the web app within its size limits and runs it in two browsers; React Doctor                                  |
-| `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                  |
-| `bun run random`                                     | The server's own code, a minute of random steps ([how](server/AGENTS.md#random-test))                                |
-| `bun run verify`                                     | The models in `specs/`                                                                                               |
-| `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                  |
+| Command                                              | Does                                                                                                                                                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run lint`                                       | `.oxlintrc.json`, gaps in lists (`scripts/lint-lists.mjs`), waits, clocks and skips in tests (`scripts/lint-tests.mjs`), folder order (`scripts/check-folders.mjs`) |
+| `bun run typecheck`                                  | `protocol`, `server`, `web` and `scripts`                                                                                                                           |
+| `bun run test [server/test/<folder>/<name>.test.ts]` | Every TypeScript test in Docker, with doubles for the sandboxes, GitHub and the model. `bun test` skips the server's                                                |
+| `bun run e2e`, `bun run doctor`                      | Builds the web app within its size limits and runs it in two browsers; React Doctor                                                                                 |
+| `bun run fmt`, `bun run knip`                        | Format; find unused files, exports and dependencies                                                                                                                 |
+| `bun run random`                                     | The server's own code, a minute of random steps ([how](server/AGENTS.md#random-test))                                                                               |
+| `bun run verify`                                     | The models in `specs/`                                                                                                                                              |
+| `bun run leaks`                                      | gitleaks over all history (`brew install gitleaks`)                                                                                                                 |
 
-Run the first three before you finish, and the browser checks after a change to `web/` or to what it is served by. CI runs all of them on pull requests and `main`, and deploys nothing.
+Run the first three before you finish, and the browser checks after a change to `web/` or to what it is served by. CI runs all of them on `main`, and on a pull request those that its files can affect (`.github/scripts/ci-changes.mjs`: a file that no rule knows runs them all). Its `check` job passes only when no other failed. GitHub lets only commits that passed it into `main` (2027-01-01), so every change goes through a pull request. It runs the server's tests in parts (`bun run test --shard 1/3`), which `bun run test --update-timings` makes even again. It deploys nothing.
 
 **Bun runs everything** (`.bun-version`); Node runs only the Docker sandbox double. `bunfig.toml` keeps Bun from loading `.env` by itself, holds new packages back 7 days (not Pi's), and `trustedDependencies` is empty, so no package runs an install script. `bun run dev` starts a local server with the root `.env`, and the web app.
 

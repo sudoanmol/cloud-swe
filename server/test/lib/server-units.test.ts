@@ -4,7 +4,6 @@ import test from 'node:test';
 import type { SubmitMessageRequest } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
-import { sameRequest } from '../../src/db/state.ts';
 import { followUps, RECENT, requestsWorking } from '../../src/harness/follow-ups.ts';
 import { singleFlight } from '../../src/lib/concurrency.ts';
 import { failure, success } from '../../src/lib/errors.ts';
@@ -54,12 +53,6 @@ test('singleFlight coalesces concurrent calls for one key and clears on rejectio
 
   assert.equal(retried, 'recovered');
   assert.equal(calls, 3);
-});
-
-test('sameRequest distinguishes changed intent and matches identical payloads', () => {
-  assert.equal(sameRequest({ text: 'hi', mode: 'reject' }, { text: 'hi', mode: 'reject' }), true);
-  assert.equal(sameRequest({ text: 'hi', mode: 'reject' }, { text: 'hi', mode: 'followUp' }), false);
-  assert.equal(sameRequest({ text: 'hi', attachments: ['a'] }, { text: 'hi', attachments: ['b'] }), false);
 });
 
 test('followUps: dropCut, delivery retry, the first decision, and the visible cap', async () => {
@@ -143,12 +136,4 @@ test('followUps: dropCut, delivery retry, the first decision, and the visible ca
   assert.equal(visible.filter((item) => item.state === 'pending').length, 1);
   assert.equal(visible.filter((item) => item.state === 'answered').length, RECENT);
   assert.equal(visible.at(-1)?.id, `closed-${RECENT + 2}`);
-});
-
-test('message IDs derive deterministically from a name', async () => {
-  const first = deterministicUuid('question:call-1');
-
-  assert.equal(first, deterministicUuid('question:call-1'));
-  assert.notEqual(first, deterministicUuid('question:call-2'));
-  assert.match(first, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });

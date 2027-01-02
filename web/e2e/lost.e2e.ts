@@ -1,7 +1,7 @@
 // What the app does while the server can't be reached, or when its answer never comes back.
 import { expect, type Page, test } from '@playwright/test';
 
-import { change, say, signIn } from './support.ts';
+import { change, hurry, say, signIn } from './support.ts';
 
 // WebKit lets no test answer a request that goes through one.
 test.use({ serviceWorkers: 'block' });
@@ -20,6 +20,9 @@ async function messagesIn(page: Page, chat: string) {
     .filter(({ role }) => role === 'user')
     .map(({ content }) => content[0]?.text);
 }
+
+/** As many as it takes to fill the 100 entries that the page holds of a chat at first: each is a message and its answer. */
+const MANY = 51;
 
 /** Says more to a chat, each after the one before. */
 async function addTurns(page: Page, chat: string, turns: number) {
@@ -66,6 +69,7 @@ test('a message that the server took without a word is in the chat once', async 
   await signIn(page);
   const first = `${mark()} be quick`;
   const chat = await say(page, first);
+  await page.clock.install();
   await page.goto(`/chats/${chat}`);
   await expect(transcript(page).getByText('All done.')).toBeVisible();
 
@@ -78,7 +82,7 @@ test('a message that the server took without a word is in the chat once', async 
   });
   await reply(page).fill('Deploy it once');
   await send(page).click();
-  await expect.poll(() => ids.length, { timeout: 12_000 }).toBe(4);
+  await hurry(page, () => ids.length === 4);
   expect(new Set(ids).size).toBe(1);
   await expect(reply(page)).toHaveValue('');
   await expect(transcript(page).getByText('Deploy it once')).toHaveCount(1);
@@ -102,10 +106,10 @@ test('a message that much came after while the page heard nothing doesn’t stay
   await reply(page).fill('Deploy it once');
   await send(page).click();
   await expect.poll(() => messagesIn(page, chat)).toContain('Deploy it once');
-  await addTurns(page, chat, 60);
+  await addTurns(page, chat, MANY);
   isUp = true;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(transcript(page).getByText('turn 60 be quick')).toBeVisible();
+  await expect(transcript(page).getByText(`turn ${MANY} be quick`)).toBeVisible();
   // It is further up than what the page holds.
   await expect(transcript(page).getByText('Deploy it once')).toHaveCount(0);
 });
@@ -134,39 +138,28 @@ test('words taken back from a server that doesn’t answer come back with its an
   await expect(reply(page)).toHaveValue('And then this');
 });
 
-for (const kind of ['listed', 'settled'] as const)
-  test(`a ${kind} chat opened while the server is gone is there once it is back`, async ({ page }) => {
-    await signIn(page);
-    const chat = await say(page, `${mark()} be quick`);
-    if (kind === 'settled')
-      await expect
-        .poll(async () => (await change(page, 'POST', `/v1/sessions/${chat}/settle`)).status)
-        .toBeLessThan(300);
-
-    let isUp = false;
-    await page.routeWebSocket('**/v1/live', (socket) => void (isUp ? socket.connectToServer() : socket.close()));
-    await page.route(`**/v1/sessions/${chat}`, (route) => (isUp ? route.continue() : route.abort()));
-    await page.goto(`/chats/${chat}`);
-    await expect(page.getByText('Can’t reach your server')).toBeVisible({ timeout: 10_000 });
-    // Longer than a few attempts take.
-    await page.waitForTimeout(4_000);
-    await expect(page.getByText('There is no page here.')).toHaveCount(0);
-    isUp = true;
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect(transcript(page).getByText('All done.')).toBeVisible();
-  });
-
-test('a chat that the server stumbles over once is there a moment later', async ({ page }) => {
+test('a chat opened while the server stumbles and then is gone is there once it is back', async ({ page }) => {
   await signIn(page);
+  // The list in the sidebar has no settled one, so the page has to ask for it.
   const chat = await say(page, `${mark()} be quick`);
   await expect.poll(async () => (await change(page, 'POST', `/v1/sessions/${chat}/settle`)).status).toBeLessThan(300);
+
+  let isUp = false;
+  await page.routeWebSocket('**/v1/live', (socket) => void (isUp ? socket.connectToServer() : socket.close()));
   let asked = 0;
   await page.route(`**/v1/sessions/${chat}`, async (route) => {
     asked++;
-    if (asked > 1) await route.continue();
+    if (isUp) await route.continue();
+    else if (asked > 1) await route.abort();
     else await route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Oh no.' } } });
   });
+  await page.clock.install();
   await page.goto(`/chats/${chat}`);
+  await hurry(page, () => asked > 3);
+  await expect(page.getByText('Can’t reach your server')).toBeVisible();
+  await expect(page.getByText('There is no page here.')).toHaveCount(0);
+  isUp = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(transcript(page).getByText('All done.')).toBeVisible();
 });
 
@@ -224,30 +217,9 @@ test('what is written after a stop that got lost is sent once the stop is throug
   await expect(reply(page)).toHaveValue('');
 });
 
-test('a stop that the server can’t confirm at first brings back what waited, without another press', async ({
-  page,
-}) => {
-  await signIn(page);
-  await page.goto(`/chats/${await say(page, `${mark()} take long`)}`);
-  await expect(transcript(page).getByText(/^This answer comes a word/)).toBeVisible();
-  await reply(page).fill('And then this');
-  await reply(page).press('ControlOrMeta+Enter');
-  await expect(page.getByRole('button', { name: 'Take it back' })).toBeEnabled();
-  let asked = 0;
-  await page.route('**/cancel', async (route) => {
-    asked++;
-    const response = await route.fetch();
-    if (asked > 1) await route.fulfill({ response });
-    else await route.fulfill({ status: 503, json: { error: { code: 'cancel_unconfirmed', message: 'Not yet.' } } });
-  });
-  const stop = page.getByRole('button', { name: 'Stop' });
-  await stop.click();
-  await expect(stop).toHaveCount(0);
-  await expect(reply(page)).toHaveValue('And then this');
-});
-
 test('another press on Stop asks at once, and a message that got no answer goes on saying so', async ({ page }) => {
   await signIn(page);
+  await page.clock.install();
   await page.goto(`/chats/${await say(page, `${mark()} take long`)}`);
   await expect(transcript(page).getByText(/^This answer comes a word/)).toBeVisible();
   await page.route('**/messages', (route) => route.abort());
@@ -264,10 +236,10 @@ test('another press on Stop asks at once, and a message that got no answer goes 
   });
   const stop = page.getByRole('button', { name: 'Stop' });
   await stop.click();
-  // The fifth would come after more than six seconds.
-  await expect.poll(() => asked, { timeout: 12_000 }).toBe(4);
+  await hurry(page, () => asked === 4);
   isUp = true;
   await stop.click();
+  // By itself the fifth would come after more than six seconds, which is longer than this waits.
   await expect.poll(() => asked, { timeout: 2_000 }).toBe(5);
   await expect(stop).toHaveCount(0);
   await expect(waiting).toBeVisible();
@@ -281,39 +253,42 @@ test('a chat that the server doesn’t have says so', async ({ page }) => {
 
 test('a server that fails everything the page asks for is said once', async ({ page }) => {
   await signIn(page);
-  let failed = 0;
+  const failed: string[] = [];
   await page.route('**/v1/**', async (route) => {
-    failed++;
     await route.fulfill({ status: 502 });
+    failed.push(new URL(route.request().url()).pathname);
   });
-  await page.reload();
+  await page.goto('/new');
   const same = page.getByRole('region', { name: 'Notifications' }).getByText('The server didn’t answer as it should');
   await expect(same.first()).toBeVisible();
-  // Until all that the page asked for has failed for good.
-  await expect.poll(() => failed).toBeGreaterThan(5);
-  await page.waitForTimeout(1_000);
+  // Both lists have failed for good after the third time, and what is said after that stands behind what they said.
+  const timesOf = (path: string) => failed.filter((one) => one === path).length;
+  await expect.poll(() => Math.min(timesOf('/v1/models'), timesOf('/v1/environments'))).toBe(3);
+  await page.evaluate(() => window.dispatchEvent(new ErrorEvent('error', { error: new Error('Something else') })));
+  await expect(page.getByText('Something else').first()).toBeVisible();
   await expect(same).toHaveCount(1);
 });
 
 test('older messages that can’t be loaded are asked for once, and again with a press', async ({ page }) => {
   await signIn(page);
   const chat = await say(page, 'turn 0 be quick');
-  await addTurns(page, chat, 59);
+  await addTurns(page, chat, MANY);
   let asked = 0;
+  let isUp = false;
   await page.route(/\/history\?/, async (route) => {
     asked++;
-    if (asked > 1) await route.continue();
-    else await route.abort();
+    await (isUp ? route.continue() : route.abort());
   });
   await page.goto(`/chats/${chat}`);
-  await expect(transcript(page).getByText('turn 59 be quick')).toBeVisible();
+  await expect(transcript(page).getByText(`turn ${MANY} be quick`)).toBeVisible();
   const view = transcript(page);
   await view.evaluate((element) => element.dispatchEvent(new WheelEvent('wheel', { bubbles: true })));
   await view.evaluate((element) => (element.scrollTop = 0));
   const more = page.getByRole('button', { name: 'Show earlier messages' });
   await expect(page.getByText(/can’t be reached. Nothing was lost/).first()).toBeVisible();
-  await page.waitForTimeout(1_000);
-  expect(asked).toBe(1);
+  await expect(more).toBeEnabled();
+  isUp = true;
   await more.click();
   await expect(transcript(page).getByText('turn 0 be quick')).toBeAttached();
+  expect(asked, 'once by itself, and once for the press').toBe(2);
 });

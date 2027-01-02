@@ -37,7 +37,7 @@ test("a new chat's first words arrive before its sandbox does, and its tools wai
 
     await stream.until(({ history }) => JSON.stringify(history.entries).includes('Test answer'));
     assert.equal((await rig.session(id)).workspace.state, 'starting');
-    // A quiet period: the tools neither give up nor go on.
+    // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming tools neither fail nor run while sandbox starts
     await setTimeout(1_000);
     assert.equal(rig.bodies.length, 1, 'no tool has ended');
     assert.equal(await rig.boxState(workspace.id), 'deleted', 'and there is no sandbox yet');

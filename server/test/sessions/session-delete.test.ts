@@ -164,17 +164,20 @@ test('a message racing the deletion is refused with 404, or it keeps the session
     return modelAnswer(model.id);
   });
 
-  // Each session's message is sent its own moment after the deletion or before it, the timing under test.
-  const leads = [200, 20, 5, 0, -5, -20, -200];
+  // How long before the deletion each session's message is sent. Between the two that are in order, either may win.
+  const leads = [Infinity, 20, 5, 0, -5, -20, -Infinity];
   const kept: string[] = [];
 
-  for (const [index, lead] of leads.entries()) {
+  for (const lead of leads) {
     const { id } = await rig.create();
-    const sending = setTimeout(Math.max(0, -lead)).then(() => rig.send(id, 'Still here'));
-    // The head start is what this test varies.
-    await setTimeout(Math.max(0, lead));
-    const deletion = await rig.api(`/v1/sessions/${id}`, {}, 'DELETE');
-    const message = await sending;
+    const send = () => rig.send(id, 'Still here');
+    const remove = () => rig.api(`/v1/sessions/${id}`, {}, 'DELETE');
+    const [begin, follow] = lead < 0 ? [remove, send] : [send, remove];
+    const first = begin();
+    // oxlint-disable-next-line tests/no-real-time-wait -- varies head start between racing message and deletion requests
+    await (Number.isFinite(lead) ? setTimeout(Math.abs(lead)) : first);
+    const second = follow();
+    const [message, deletion] = await Promise.all(lead < 0 ? [second, first] : [first, second]);
 
     if (message.status === 202) {
       assert.deepEqual(await refusal(deletion), { status: 409, code: 'session_not_idle' });
@@ -184,8 +187,8 @@ test('a message racing the deletion is refused with 404, or it keeps the session
       assert.deepEqual(await refusal(message), { status: 404, code: 'session_not_found' });
     }
 
-    if (index === 0) assert.equal(message.status, 202, 'a message well before the deletion keeps the session');
-    if (index === leads.length - 1) assert.equal(message.status, 404, 'a message well after it is refused');
+    if (lead === Infinity) assert.equal(message.status, 202, 'a message before the deletion keeps the session');
+    if (lead === -Infinity) assert.equal(message.status, 404, 'a message after it is refused');
   }
 
   answers.resolve();
