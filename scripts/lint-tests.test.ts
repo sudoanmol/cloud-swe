@@ -76,21 +76,27 @@ await nap(5); // !
 await setTimeout(5); // !
 await delay(5); // !
 await timers.setTimeout(5); // !
+await scheduler.wait(5); // !
 await Promise.race([work(), Bun.sleep(5)]); // !`,
 );
 check(
   REAL_TIME,
-  'a timer that ends a promise',
-  `await new Promise((resolve) => setTimeout(resolve, 5)); // !
+  'a timer that ends a promise or fires on a delay',
+  `import { setTimeout as rawTimeout } from 'node:timers';
+await new Promise((resolve) => setTimeout(resolve, 5)); // !
 await new Promise<void>((resolve) => {
   globalThis.setTimeout(() => resolve(), 5); // !
-});`,
+});
+const gate = Promise.withResolvers<void>();
+setTimeout(gate.resolve, 200); // !
+rawTimeout(() => gate.resolve(), 200); // !`,
 );
 check(
   REAL_TIME,
-  'a timer that nothing waits for',
-  `setTimeout(() => gate.resolve(), 200);
-await new Promise((resolve) => server.on('close', () => setTimeout(resolve, 5)));
+  'a cancellable timer handle or zero-delay macrotask',
+  `const limit = setTimeout(() => gate.reject(new Error('timeout')), 5000);
+clearTimeout(limit);
+setTimeout(() => seen.push(1));
 clock.setTimeout(5);`,
 );
 check(REAL_TIME, 'Playwright', `await page.waitForTimeout(500); // !\nawait page.waitForURL('/');`, E2E);
@@ -212,6 +218,8 @@ check(
   'every way to read the clock',
   `const at = Date.now(); // !
 const now = new Date().toISOString(); // !
+const text = Date(); // !
+const { now: readNow } = Date; // !
 const since = performance.now(); // !
 const [seconds] = process.hrtime(); // !
 const exact = process.hrtime.bigint(); // !
@@ -289,6 +297,9 @@ it.skip('two', () => {}); // !
 describe.skip('three', () => {}); // !
 test.describe.skip('four', () => {}); // !
 test.skip.each([1])('five', () => {}); // !
+test.fixme('fixme', () => {}); // !
+test.todo('todo'); // !
+test('opt-skip', { skip: true }, () => {}); // !
 // Too far away.
 
 test.skip('six', () => {}); // !
@@ -302,6 +313,10 @@ check(
   'skips that say why',
   `// Boat refuses a second login until its next release.
 test.skip('one', () => {});
+// Waiting on provider fix.
+test('opt-skip-comment', { skip: true }, () => {});
+test('opt-skip-reason', { skip: 'Needs real key' }, () => {});
+test('opt-skip-cond', { skip: !process.env.KEY }, () => {});
 /** The double has no GraphQL. */
 describe.skip('two', () => {});
 test.skipIf(!process.env.KEY)('three', () => {});

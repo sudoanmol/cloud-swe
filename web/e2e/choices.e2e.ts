@@ -53,16 +53,19 @@ test('a model that a newer one replaced in the list still runs', async ({ page }
   expect(await start(page)).toMatchObject({ model: { ...HAIKU, effort: 'low' } });
 });
 
-test('a chat started before the lists are there gets the environment and the model that were chosen', async ({
-  page,
-}) => {
-  const environment = `env-${mark()}`;
-  await signIn(page, { environment, model: HAIKU, effort: 'low' });
-  await change(page, 'PUT', `/v1/environments/${environment}`, {});
-  await page.route(/\/v1\/(environments|models)$/, () => undefined);
-  await page.goto('/new');
-  expect(await start(page)).toMatchObject({ environment, model: { ...HAIKU, effort: 'low' } });
-});
+for (const how of ['slow', 'broken'] as const)
+  test(`a chat started while the lists are ${how} gets the environment and the model that were chosen`, async ({
+    page,
+  }) => {
+    const environment = `env-${mark()}`;
+    await signIn(page, { environment, model: HAIKU, effort: 'low' });
+    await change(page, 'PUT', `/v1/environments/${environment}`, {});
+    await page.route(/\/v1\/(environments|models)$/, async (route) => {
+      if (how === 'broken') await route.fulfill({ status: 500, json: {} });
+    });
+    await page.goto('/new');
+    expect(await start(page)).toMatchObject({ environment, model: { ...HAIKU, effort: 'low' } });
+  });
 
 test('a picked model keeps an effort that it takes, also for when the lists are gone', async ({ page }) => {
   await signIn(page, { effort: 'max' });

@@ -2,7 +2,6 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
@@ -325,8 +324,8 @@ test("a stop of a subagent's command that could not be sent is sent again", asyn
   await rig.run(child, 'Serve it', background('echo $$ > pid; exec sleep 60'));
   const [command] = await commands(rig, child);
   assert.ok(command);
-  // oxlint-disable-next-line tests/no-real-time-wait -- waits past 1s post-run keep-alive tick of subagent before intercepting cancel
-  await delay(2000);
+  // Wait for the subagent's post-run keep-alive job to finish before intercepting cancel.
+  await waitFor(() => !rig.services().sessions.get(child)?.['keepAlive'].active, Boolean);
 
   rig.setIntercept(({ path, body }) =>
     path.endsWith('/file') && body.includes('.cancel') ? new Response('unreachable', { status: 503 }) : undefined,
@@ -498,8 +497,8 @@ test('a subagent at work brings the keys of the sandbox up to date', async () =>
   const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).map(({ body }) => body);
   assert.match(sent().at(-1) ?? '', /api\.example\.test/);
 
-  // oxlint-disable-next-line tests/no-real-time-wait -- waits past 1s post-run keep-alive tick of parent so only child can sync headers
-  await delay(2500);
+  // Wait for the parent's post-run keep-alive job to finish so only the child's run can sync headers.
+  await waitFor(() => !rig.services().sessions.get(rig.id)?.['keepAlive'].active, Boolean);
   const letGo = await thinking(rig, rig.child);
   deleteNetworkSecret(db, 'dev', 'KEY');
   await waitFor(() => !sent().at(-1)?.includes('api.example.test'), Boolean);

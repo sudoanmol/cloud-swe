@@ -11,7 +11,7 @@ const WRAPPERS = new Set([
 const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
 // What `setTimeout` and `setImmediate` from here are called below, under whatever name a file imports them.
 const TIMERS = 'timers/promises';
-const REAL_WAITS = new Set(['Bun.sleep', 'Bun.sleepSync', `${TIMERS}.setTimeout`]);
+const REAL_WAITS = new Set(['Bun.sleep', 'Bun.sleepSync', `${TIMERS}.setTimeout`, 'scheduler.wait']);
 const LOOP_WAITS = new Set([
   ...REAL_WAITS,
   `${TIMERS}.setImmediate`,
@@ -22,12 +22,14 @@ const LOOP_WAITS = new Set([
 ]);
 const TICKS = new Set(['setImmediate', 'setTimeout']);
 const CLOCKS = new Set(['Date.now', 'performance.now', 'process.hrtime', 'process.hrtime.bigint']);
+const CLOCK_OBJECTS = new Set(['Date', 'performance']);
 const ENDS = new Set(['BreakStatement', 'ReturnStatement', 'ThrowStatement']);
 const COMPARISONS = new Set(['<', '<=', '>', '>=']);
 const FRAME_EVENTS = new Set(['animationend', 'transitionend']);
 // `mock.timers.enable({ now: Date.now() })` starts a made-up clock: it measures nothing.
 const STARTS_CLOCK = /(?:^|\.)(?:timers\.(?:enable|setTime)|setSystemTime|useFakeTimers)$/;
-const SKIP = /^(?:test|it|describe|test\.describe)\.skip$/;
+const SKIP = /^(?:test|it|describe|test\.describe)\.(?:skip|fixme|todo)$/;
+const TEST_CALL = /^(?:test|it|describe|test\.describe)$/;
 const DISABLE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?![\w-])/;
 // Turns off every rule, or the one that asks for a reason, from where it stands: a report on it would be hidden too.
 const HIDES_ITSELF = /-disable(?:-line)?(?:[\s*]*$|\s(?:.*[\s,])?tests\/require-suppression-reason(?![\w-]))/s;
@@ -60,6 +62,12 @@ function keyOf({ computed, property }) {
   return typeof property.value === 'string' ? property.value : '?';
 }
 
+function propKey({ computed, key }) {
+  if (!computed) return key.name ?? (typeof key.value === 'string' ? key.value : '?');
+
+  return typeof key.value === 'string' ? key.value : '?';
+}
+
 /** `Bun.sleep` for that expression, and nothing before the dot when the object has no name. */
 function nameOf(node) {
   const expression = unwrap(node);
@@ -76,12 +84,20 @@ function namesIn(program) {
 
   for (const { type, source, specifiers } of program.body) {
     if (type !== 'ImportDeclaration') continue;
-    const from = { bun: 'Bun', 'node:timers/promises': TIMERS, 'timers/promises': TIMERS }[source.value];
+    const from = {
+      bun: 'Bun',
+      'node:timers/promises': TIMERS,
+      'timers/promises': TIMERS,
+      'node:timers': '',
+      timers: '',
+    }[source.value];
 
-    if (!from) continue;
+    if (from === undefined) continue;
     for (const specifier of specifiers) {
       const name = specifier.imported?.name ?? specifier.imported?.value;
-      imported.set(specifier.local.name, name ? `${from}.${name}` : from);
+      let target = from;
+      if (name) target = from ? `${from}.${name}` : name;
+      if (target) imported.set(specifier.local.name, target);
     }
   }
 
@@ -112,6 +128,12 @@ function isInExecutor(node) {
   return isPromise(current?.parent) && current.parent.arguments[0] === current;
 }
 
+/** A `setTimeout` whose handle is kept can be cancelled as a limit; a fire-and-forget timed `setTimeout(..., ms)` races the clock. */
+const isUnkeptTimedSetTimeout = (node) =>
+  node.arguments.length >= 2 &&
+  node.parent.type !== 'VariableDeclarator' &&
+  node.parent.type !== 'AssignmentExpression';
+
 const noRealTimeWait = (context) => {
   let name = nameOf;
   let knowsTestClock = false;
@@ -134,7 +156,7 @@ const noRealTimeWait = (context) => {
       if (
         REAL_WAITS.has(called) ||
         called.endsWith('.waitForTimeout') ||
-        (called === 'setTimeout' && isInExecutor(node))
+        (called === 'setTimeout' && (isInExecutor(node) || isUnkeptTimedSetTimeout(node)))
       )
         context.report({ node, message: MESSAGES.realTime });
     },
@@ -229,10 +251,16 @@ const noWallClock = (context) => {
 
   return {
     CallExpression(node) {
-      if (CLOCKS.has(nameOf(node.callee))) check(node);
+      const called = nameOf(node.callee);
+      if (CLOCKS.has(called) || called === 'Date') check(node);
     },
     NewExpression(node) {
       if (nameOf(node.callee) === 'Date' && node.arguments.length === 0) check(node);
+    },
+    VariableDeclarator(node) {
+      if (node.id.type !== 'ObjectPattern' || !CLOCK_OBJECTS.has(nameOf(node.init))) return;
+      for (const property of node.id.properties)
+        if (property.type === 'Property' && propKey(property) === 'now') check(property);
     },
   };
 };
@@ -284,6 +312,17 @@ const noUnreasonedSkip = (context) => {
     MemberExpression(node) {
       if (SKIP.test(nameOf(node)) && !saysWhy(node) && !isExplained(node))
         context.report({ node, message: MESSAGES.skip });
+    },
+    CallExpression(node) {
+      if (!TEST_CALL.test(nameOf(node.callee))) return;
+      const options = unwrap(node.arguments[1]);
+      if (options?.type !== 'ObjectExpression') return;
+      const skip = options.properties.find((prop) => prop.type === 'Property' && propKey(prop) === 'skip');
+      if (!skip) return;
+      const value = unwrap(skip.value);
+      // `{ skip: !key }` is a runtime condition and `{ skip: 'reason' }` explains itself; `{ skip: true }` needs a comment.
+      if (value?.type === 'Literal' && value.value === true && !isExplained(node))
+        context.report({ node: skip, message: MESSAGES.skip });
     },
   };
 };

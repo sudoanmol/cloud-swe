@@ -42,7 +42,17 @@ test('supervisor handles exit, timeout, and a background child holding stdout', 
 
   const holder = supervise('sleep 15 & echo $! > child; printf started');
   const child = readFileSync('/tmp/child', 'utf8').trim();
-  assert.ok(existsSync(`/proc/${child}`), 'completion follows the shell, not its background child');
+  try {
+    // Reject zombie state (`Z`) as well: an unreaped child still has `/proc/<pid>` after `sleep 15` finishes.
+    const status = readFileSync(`/proc/${child}/status`, 'utf8');
+    assert.doesNotMatch(status, /^State:\s+Z/m, 'completion follows the shell, not its background child');
+  } finally {
+    try {
+      process.kill(Number(child), 'SIGKILL');
+    } catch {
+      // Already exited.
+    }
+  }
   assert.equal(holder.kind, 'exited');
 
   if (holder.kind === 'exited')

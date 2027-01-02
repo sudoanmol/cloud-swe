@@ -40,7 +40,7 @@ test('the page before goes at once, also when the code of the next one takes lon
   if (isMobile) await page.getByRole('link', { name: 'All chats' }).click();
   await page.getByRole('link', { name: 'New chat' }).first().click();
   await expect(page).toHaveURL('/new');
-  await expect(title(page, mark)).toHaveCount(0);
+  await expect(title(page, mark)).toHaveCount(0, { timeout: 1000 });
   await letGo();
   await expect(greeting(page)).toBeVisible();
 });

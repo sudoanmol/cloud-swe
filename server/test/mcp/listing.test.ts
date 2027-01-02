@@ -53,29 +53,47 @@ test('an answer stays within 8 KB: the best whole, the others as lines, the rest
   assert.equal(lines.at(-1), 'a note');
 });
 
-// The limit is for the last part: going through it once takes some 50 ms, and once more at every level over a minute.
-test(
-  'a tool too large for the answer loses its descriptions first, and then all but its argument names',
-  { timeout: 10_000 },
-  () => {
-    const long = 'word '.repeat(2000);
-    const wordy = searchText(
-      offers([tool('wordy', 'Short.', { description: { type: 'string', description: long } }, ['description'])]),
-      [],
-    );
-    assert.match(wordy, /"properties":\{"description":\{"type":"string"\}\}/);
+test('a tool too large for the answer loses its descriptions first, and then all but its argument names', () => {
+  const long = 'word '.repeat(2000);
+  const wordy = searchText(
+    offers([tool('wordy', 'Short.', { description: { type: 'string', description: long } }, ['description'])]),
+    [],
+  );
+  assert.match(wordy, /"properties":\{"description":\{"type":"string"\}\}/);
 
-    const properties = Object.fromEntries(
-      Array.from({ length: 300 }, (_, index) => [`field_${index}`, { type: 'string', enum: ['one', 'two'] }]),
-    );
-    const huge = searchText(offers([tool('huge', 'Short.', properties, ['field_1'])]), []);
-    assert.ok(bytes(huge) <= 8192);
-    assert.match(huge, /"arguments":\["field_0",.*"required":\["field_1"\],"note":"Too long to show whole/);
+  const properties = Object.fromEntries(
+    Array.from({ length: 300 }, (_, index) => [`field_${index}`, { type: 'string', enum: ['one', 'two'] }]),
+  );
+  const huge = searchText(offers([tool('huge', 'Short.', properties, ['field_1'])]), []);
+  assert.ok(bytes(huge) <= 8192);
+  assert.match(huge, /"arguments":\["field_0",.*"required":\["field_1"\],"note":"Too long to show whole/);
 
-    const deep = JSON.parse('{"a":'.repeat(4000) + '1' + '}'.repeat(4000));
-    assert.match(searchText(offers([tool('deep', 'Short.', deep)]), []), /"arguments":\["a"\]/);
-  },
-);
+  // Count property reads at every level: a linear walk visits each node O(1) times (~12k), whereas re-parsing at every
+  // level visits O(depth^2) times (~8M).
+  type Deep = { a: number | Deep };
+  let visits = 0;
+  let deep: Deep = { a: 1 };
+  for (let level = 1; level < 4000; level++) {
+    const inner = deep;
+    const next = {} as Deep;
+    Object.defineProperty(next, 'a', {
+      enumerable: true,
+      get() {
+        visits++;
+
+        return inner;
+      },
+    });
+    deep = next;
+  }
+  const deepTool: McpTool = {
+    name: 'deep',
+    description: 'Short.',
+    inputSchema: { type: 'object', properties: deep, required: [] },
+  };
+  assert.match(searchText(offers([deepTool]), []), /"arguments":\["a"\]/);
+  assert.ok(visits < 20_000, `expected linear schema walk, saw ${visits} visits`);
+});
 
 test('the catalog says as much as fits in 4 KB, and names every server whatever they offer', () => {
   assert.equal(catalogText([], true), undefined);

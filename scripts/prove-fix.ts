@@ -41,11 +41,22 @@ async function passOn(from: ReadableStream<Uint8Array>, to: NodeJS.WriteStream):
   return text;
 }
 
-async function run(command: string[], cwd: string) {
-  const child = Bun.spawn(command, { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
-  const output = await Promise.all([passOn(child.stdout, process.stdout), passOn(child.stderr, process.stderr)]);
+let activeChild: Bun.Subprocess | undefined;
+let interrupted = false;
 
-  return { code: await child.exited, output: output.join('\n') };
+async function run(command: string[], cwd: string) {
+  if (interrupted) throw new SetupError('Interrupted.');
+  const child = Bun.spawn(command, { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  activeChild = child;
+  try {
+    const output = await Promise.all([passOn(child.stdout, process.stdout), passOn(child.stderr, process.stderr)]);
+    const code = await child.exited;
+    if (interrupted) throw new SetupError('Interrupted.');
+
+    return { code, output: output.join('\n') };
+  } finally {
+    if (activeChild === child) activeChild = undefined;
+  }
 }
 
 /**
@@ -75,9 +86,14 @@ async function olderCheckout(commit: string, files: string[]) {
   const checkout = {
     path,
     async [Symbol.asyncDispose]() {
-      // The name that scripts/test.mjs gives the image of a checkout.
-      const name = createHash('sha256').update(path).digest('hex').slice(0, 8);
-      spawnSync('docker', ['image', 'rm', '--force', `cloud-swe-tests-${name}-sandbox`], { stdio: 'ignore' });
+      // The project and image names that scripts/test.mjs gives a checkout.
+      const project = `cloud-swe-tests-${createHash('sha256').update(path).digest('hex').slice(0, 8)}`;
+      // Tear down containers and network before removing the worktree and image, so an interrupted run never blocks later ones.
+      spawnSync('docker', ['compose', '--project-name', project, 'down', '--remove-orphans', '--timeout', '0'], {
+        cwd: path,
+        stdio: 'ignore',
+      });
+      spawnSync('docker', ['image', 'rm', '--force', `${project}-sandbox`], { stdio: 'ignore' });
       spawnSync('git', ['worktree', 'remove', '--force', path], { stdio: 'ignore' });
       await rm(path, { recursive: true, force: true });
       git('worktree', 'prune');
@@ -95,7 +111,11 @@ async function olderCheckout(commit: string, files: string[]) {
   }
 }
 
-async function prove(base: string, test: string, helpers: string[]): Promise<number> {
+const normalize = (file: string) => file.replace(/^(?:\.\/)+/, '');
+
+async function prove(base: string, rawTest: string, rawHelpers: string[]): Promise<number> {
+  const test = normalize(rawTest);
+  const helpers = rawHelpers.map(normalize);
   if (!/^(server|protocol|web)\/test\/.+\.test\.ts$/.test(test)) throw new SetupError(USAGE);
   process.chdir(git('rev-parse', '--show-toplevel'));
   // The proof is about two commits, so nothing else may be in it.
@@ -131,8 +151,12 @@ async function prove(base: string, test: string, helpers: string[]): Promise<num
   return EXIT.proved;
 }
 
-// Ctrl-C ends the command that runs, and what was made is then still removed.
-process.on('SIGINT', () => undefined);
+// Ctrl-C or SIGTERM stops the active command so `await using` tears down the containers, image and worktree cleanly.
+for (const signal of ['SIGINT', 'SIGTERM'] as const)
+  process.on(signal, () => {
+    interrupted = true;
+    activeChild?.kill(signal);
+  });
 
 try {
   const { values, positionals } = parseArgs({
