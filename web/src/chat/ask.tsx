@@ -12,6 +12,7 @@ import { api } from '../data/api.ts';
 import { color, font, radius, screen } from '../tokens.stylex.ts';
 import { Button } from '../ui/button.tsx';
 import { field } from '../ui/field.ts';
+import { hasKeyboard } from '../ui/has-keyboard.ts';
 
 const styles = stylex.create({
   card: {
@@ -120,8 +121,6 @@ const styles = stylex.create({
   value: { overflowWrap: 'anywhere' },
   secret: { paddingBlock: '14px 0', paddingInline: 18 },
 });
-
-const hasKeyboard = () => matchMedia('(pointer: fine)').matches;
 
 /** The choice as the form sends it, which nobody types. */
 const OPTION = '\u0000option ';

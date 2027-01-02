@@ -13,7 +13,7 @@ import { ShownPage } from './shown-page.tsx';
 import { spaceOver } from './space.ts';
 import { StepRow } from './step-row.tsx';
 import { lasted, summaryOf, viewOf } from './steps.ts';
-import type { Item, Step } from './turns.ts';
+import type { Item, Said as Message, Step } from './turns.ts';
 
 const styles = stylex.create({
   list: { display: 'flex', flexDirection: 'column' },
@@ -61,6 +61,13 @@ function Steps({ chat, steps }: { chat: string; steps: readonly Step[] }) {
   );
 }
 
+/** What a message that the agent hasn't read waits for. */
+function waitOf({ isLate, steer }: Message) {
+  if (isLate) return 'Waiting for the server';
+
+  return steer === 'unread' ? 'Waiting to be read' : undefined;
+}
+
 export type ItemProps = { chat: string; item: Item; isLast?: boolean; isAnswer?: boolean };
 
 /** One thing of the transcript. `isLast`: nothing is below it. `isAnswer`: the last words of a turn that is over. */
@@ -68,7 +75,7 @@ export function ItemView({ chat, item, isLast, isAnswer }: ItemProps) {
   switch (item.kind) {
     case 'said':
       // Once for all that wait.
-      return <Said chat={chat} said={item} isWaiting={isLast === true && item.steer === 'unread'} />;
+      return <Said chat={chat} said={item} waits={isLast ? waitOf(item) : undefined} />;
     case 'news':
       return <News from={item.from} text={item.text} />;
     case 'compaction':

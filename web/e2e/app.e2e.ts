@@ -347,6 +347,37 @@ test.describe('without a service worker', () => {
   // WebKit lets no test answer a request that goes through one.
   test.use({ serviceWorkers: 'block' });
 
+  test('words and files that are added while a chat starts are in it, unsent', async ({ page }) => {
+    await signIn(page);
+    await page.goto('/new');
+    const letUpload = Promise.withResolvers<void>();
+    const letStart = Promise.withResolvers<void>();
+    await page.route('**/v1/attachments/*?name=*', async (route) => {
+      await letUpload.promise;
+      await route.continue();
+    });
+    await page.route('**/v1/sessions', async (route) => {
+      await letStart.promise;
+      await route.continue();
+    });
+    const field = page.getByRole('textbox', { name: 'Describe a task' });
+    await field.fill('First words');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await field.pressSequentially(' and more');
+    await give(field, 'drop', { name: 'notes.txt' });
+    await expect(page.getByText('notes.txt')).toBeVisible();
+    letStart.resolve();
+    await expect(page).toHaveURL(/\/chats\//);
+    await expect(page.getByRole('region', { name: 'Transcript' }).getByText('First words')).toBeVisible();
+    const reply = page.getByRole('textbox', { name: 'Reply' });
+    await expect(reply).toHaveValue('and more');
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await expect(send).toBeDisabled();
+    letUpload.resolve();
+    await expect(send).toBeEnabled();
+    await expect(page.getByText('notes.txt')).toBeVisible();
+  });
+
   test('an upload that finds no server goes again by itself', async ({ page }) => {
     await signIn(page);
     await page.goto('/new');

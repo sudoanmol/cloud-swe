@@ -4,16 +4,7 @@ import assert from 'node:assert/strict';
 import type { Attachment } from '@cloud-swe/protocol/attachments';
 
 import { isLongPaste, plainName, textFile } from '../src/composer/file.ts';
-
-/** What the browser has and Bun hasn't. Each test uses a chat of its own, as the module keeps its drafts. */
-const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-const kept = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => kept.get(key) ?? null,
-  setItem: (key: string, value: string) => kept.set(key, value),
-  removeItem: (key: string) => kept.delete(key),
-};
-Object.assign(globalThis, { window: page, document: page, localStorage: storage });
+import { kept, page, settle } from './browser.ts';
 
 /** The browser's request for an upload, with the test as the server. */
 class FakeRequest extends EventTarget {
@@ -79,22 +70,18 @@ const filesOf = (chat: string) => readDraft(chat).files;
 const statesOf = (chat: string) => filesOf(chat).map(({ upload }) => upload.kind);
 const open = () => FakeRequest.made.filter(({ isOver }) => !isOver);
 
-/** Lets everything that waits for no timer happen. */
-async function settle() {
-  for (let turn = 0; turn < 30; turn++) await Promise.resolve();
-}
-
 async function pass(ms: number) {
   jest.advanceTimersByTime(ms);
   await settle();
 }
 
+// Each test uses a chat of its own, as the module keeps its drafts.
 let chats = 0;
 let chat = '';
 
 beforeEach(() => {
   jest.useFakeTimers();
-  chat = `chat-${++chats}`;
+  chat = `uploading-${++chats}`;
   FakeRequest.made = [];
   asked.length = 0;
   answer = () => new Response(null, { status: 204 });
@@ -245,7 +232,7 @@ test('a draft keeps its files without any text, and asks whether the server stil
 
   // The same browser, opened again.
   const later = `${chat}-later`;
-  kept.set(`draft-files:${later}`, kept.get(`draft-files:${chat}`) ?? '');
+  kept.setItem(`draft-files:${later}`, kept.getItem(`draft-files:${chat}`) ?? '');
   answer = (path) =>
     path.endsWith(a.id)
       ? Response.json({ id: a.id, name: 'a', kind: 'image', mediaType: 'image/png', bytes: 10 })
@@ -262,7 +249,10 @@ test('a draft keeps its files without any text, and asks whether the server stil
 
 test('a file that the server does not have is marked, until it has', async () => {
   const id = crypto.randomUUID();
-  kept.set(`draft-files:${chat}`, JSON.stringify([{ id, name: 'a', kind: 'file', mediaType: 'text/plain', bytes: 1 }]));
+  kept.setItem(
+    `draft-files:${chat}`,
+    JSON.stringify([{ id, name: 'a', kind: 'file', mediaType: 'text/plain', bytes: 1 }]),
+  );
   answer = () => Response.json({ error: { code: 'attachment_not_found', message: 'Gone.' } }, { status: 404 });
   checkKept(chat);
   await settle();
@@ -276,7 +266,7 @@ test('a file that the server does not have is marked, until it has', async () =>
 });
 
 test('what the browser kept can be spoilt, and the draft still opens', () => {
-  kept.set(`draft-files:${chat}`, '[{"id":');
+  kept.setItem(`draft-files:${chat}`, '[{"id":');
   assert.deepEqual(filesOf(chat), []);
 });
 

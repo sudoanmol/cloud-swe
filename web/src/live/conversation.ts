@@ -1,10 +1,11 @@
-import type { ApiErrorCode, Session, Snapshot } from '@cloud-swe/protocol';
+import type { Session, Snapshot } from '@cloud-swe/protocol';
 import { applyConversation, resumeAfter } from '@cloud-swe/protocol/apply';
 import { type QueryClient, queryOptions, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { api } from '../data/api.ts';
 import type { ConversationId, SessionId } from '../data/ids.ts';
+import { untilAnswered } from '../data/until-answered.ts';
 import { sessionsQuery } from './sessions.ts';
 import type { LiveSocket } from './socket.ts';
 
@@ -25,17 +26,19 @@ export const conversationQuery = (chat: SessionId) =>
 const chatQuery = (chat: SessionId) =>
   queryOptions({
     queryKey: ['chat', chat],
-    queryFn: () => api<Session>('GET', `/sessions/${chat}`),
+    // Only the server can say that there is no such chat, and nothing else makes this fail.
+    queryFn: () => untilAnswered(() => api<Session>('GET', `/sessions/${chat}`)),
+    retry: false,
     staleTime: HALF_HOUR,
   });
 
-/** Follows one conversation until the returned function is called. `ended` hears why, when the server won't go on. */
+/** Follows one conversation until the returned function is called. `ended` hears when the server won't go on. */
 function followConversation(
   live: LiveSocket,
   client: QueryClient,
   sessionId: SessionId,
   conversationId: ConversationId,
-  ended: (code: ApiErrorCode) => void,
+  ended: () => void,
 ) {
   const { queryKey } = conversationQuery(sessionId);
   let stop: () => void = () => undefined;
@@ -57,7 +60,7 @@ function followConversation(
       },
       (frame) => {
         if (frame.kind === 'ended') {
-          if (frame.code !== 'internal_error') return ended(frame.code);
+          if (frame.code !== 'internal_error') return ended();
           stop();
           retry = setTimeout(follow, RETRY_MS);
 
@@ -92,7 +95,7 @@ function followConversation(
   };
 }
 
-/** The chat as it is now, undefined until it is there, and why it can't be followed when it can't. */
+/** The chat as it is now, undefined until it is there, and whether the server said that there is no such chat. */
 export function useConversation(live: LiveSocket, chat: SessionId) {
   const client = useQueryClient();
   const { data: snapshot } = useQuery(conversationQuery(chat));
@@ -105,12 +108,13 @@ export function useConversation(live: LiveSocket, chat: SessionId) {
   const known = snapshot?.session.activeConversationId ?? listed;
   const { data: asked, error } = useQuery({ ...chatQuery(chat), enabled: !known, meta: { isShown: true } });
   const conversation = known ?? asked?.activeConversationId;
-  const [ended, setEnded] = useState<ApiErrorCode>();
+  const [ended, setEnded] = useState<ConversationId>();
 
   useEffect(
-    () => (conversation ? followConversation(live, client, chat, conversation, setEnded) : undefined),
+    () =>
+      conversation ? followConversation(live, client, chat, conversation, () => setEnded(conversation)) : undefined,
     [live, client, chat, conversation],
   );
 
-  return { snapshot, isGone: ended !== undefined || error !== null };
+  return { snapshot, isGone: conversation ? ended === conversation : error !== null };
 }

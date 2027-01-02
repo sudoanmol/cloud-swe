@@ -4,8 +4,9 @@ import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, use
 
 import { color, radius, screen } from '../tokens.stylex.ts';
 import { IconButton } from '../ui/button.tsx';
+import { hasKeyboard } from '../ui/has-keyboard.ts';
 import { showError } from '../ui/toast.ts';
-import { type Attached, readDraft, useDraft, writeDraft } from './draft.ts';
+import { type Attached, isBlank, readDraft, useDraft, writeDraft } from './draft.ts';
 import { isLongPaste, MOST_TEXT, textFile } from './file.ts';
 import { Files } from './files.tsx';
 import { canSend } from './send.ts';
@@ -51,8 +52,6 @@ const styles = stylex.create({
   dropping: { borderColor: color.sky },
 });
 
-const hasKeyboard = () => matchMedia('(pointer: fine)').matches;
-
 type Props = {
   /** Whose draft it is. */
   chat: string;
@@ -68,7 +67,8 @@ type Props = {
   onSend: (isLater: boolean) => void;
   /** Stops what the agent does. In place of sending while nothing is written. */
   onStop?: (() => void) | undefined;
-  isSending?: boolean;
+  /** Nothing can be sent right now. */
+  isBlocked?: boolean;
 };
 
 function attachOrSay(chat: string, files: readonly File[]) {
@@ -143,10 +143,9 @@ function SendButton({ isReady, onStop }: { isReady: boolean; onStop: (() => void
 
 /** Where a message to an agent is written. */
 export function Composer(props: Props) {
-  const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isSending } = props;
+  const { chat, placeholder, tools, strip, isFocused, isLow, onSend, onStop, isBlocked } = props;
   const draft = useDraft(chat);
-  const isReady = canSend(draft) && !isSending;
-  const isEmpty = draft.text.trim() === '' && draft.files.length === 0;
+  const isReady = canSend(draft) && !isBlocked;
   const picker = useRef<HTMLInputElement>(null);
 
   const { form, isOver } = useDrop(chat);
@@ -219,6 +218,7 @@ export function Composer(props: Props) {
           placeholder={placeholder}
           rows={isLow ? 1 : 2}
           value={draft.text}
+          data-kept=""
           // oxlint-disable-next-line jsx-a11y/no-autofocus -- writing is what the page is for. Only set where no keyboard slides in.
           autoFocus={isFocused === true && hasKeyboard()}
           onChange={({ target }) => writeDraft(chat, { text: target.value })}
@@ -242,7 +242,7 @@ export function Composer(props: Props) {
           </IconButton>
           <span {...stylex.props(styles.space)} />
           {tools}
-          <SendButton isReady={isReady} onStop={isEmpty ? onStop : undefined} />
+          <SendButton isReady={isReady} onStop={isBlank(draft) ? onStop : undefined} />
         </div>
       </div>
       {strip && <div {...stylex.props(styles.strip)}>{strip}</div>}

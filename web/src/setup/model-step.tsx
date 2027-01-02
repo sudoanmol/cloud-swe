@@ -104,7 +104,8 @@ function ChatGptForm({ signIn, onDone }: { signIn: SignIn; onDone: () => void })
   };
 
   return (
-    <div {...stylex.props(setup.body)}>
+    // It goes on in another tab, and there is nothing in the field until that is done.
+    <div data-begun="" {...stylex.props(setup.body)}>
       <ol {...stylex.props(field.note, styles.steps)}>
         <li>
           Sign in to ChatGPT{' '}

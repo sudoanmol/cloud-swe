@@ -23,5 +23,11 @@ const MAKERS: readonly (readonly [string, Brand])[] = [
   ['deepseek', 'deepseek'],
 ];
 
-export const brandOf = (provider: ModelProvider, model: string): Brand =>
-  MAKERS.find(([start]) => model.startsWith(start))?.[1] ?? PROVIDERS[provider].brand;
+/** A chat can have one that this app doesn't know any more. */
+const aboutOf = (provider: string): About | undefined =>
+  Object.entries(PROVIDERS).find(([known]) => known === provider)?.[1];
+
+export const providerName = (provider: string) => aboutOf(provider)?.name ?? provider;
+
+export const brandOf = (provider: string, model: string): Brand | undefined =>
+  MAKERS.find(([start]) => model.startsWith(start))?.[1] ?? aboutOf(provider)?.brand;

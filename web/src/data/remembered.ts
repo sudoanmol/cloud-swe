@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
+import { keep } from './kept.ts';
+import { listeners } from './listeners.ts';
+
 /** One choice that this browser keeps, also after a reload. */
 export type Remembered<T> = {
   read: () => T;
@@ -9,7 +12,7 @@ export type Remembered<T> = {
 
 /** `isValid` turns away what an older build wrote. */
 export function remembered<T>(key: string, first: T, isValid: (value: unknown) => value is T): Remembered<T> {
-  const listeners = new Set<() => void>();
+  const { tell, subscribe } = listeners();
 
   const saved = (): T => {
     try {
@@ -28,14 +31,10 @@ export function remembered<T>(key: string, first: T, isValid: (value: unknown) =
     read: () => (current ??= { value: saved() }).value,
     write(value) {
       current = { value };
-      localStorage.setItem(key, JSON.stringify(value));
-      for (const changed of listeners) changed();
+      keep(key, JSON.stringify(value));
+      tell();
     },
-    subscribe(changed) {
-      listeners.add(changed);
-
-      return () => listeners.delete(changed);
-    },
+    subscribe,
   };
 }
 

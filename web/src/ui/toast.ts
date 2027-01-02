@@ -16,14 +16,14 @@ export function showToasts(toasts: ToastManager) {
   for (const act of waiting.splice(0)) act(toasts);
 }
 
-/** For an error that no part of the page has a place for. One that has, shows it there. */
-export const showError = (error: unknown) =>
-  toast((toasts) =>
-    toasts.add({
-      title: error instanceof Error ? error.message : 'Something went wrong.',
-      priority: 'high',
-    }),
-  );
+/**
+ * For an error that no part of the page has a place for. One that has, shows it there. The same words show once: a server
+ * that stumbles fails everything that the page asks for.
+ */
+export const showError = (error: unknown) => {
+  const title = error instanceof Error ? error.message : 'Something went wrong.';
+  toast((toasts) => toasts.add({ id: title, title, priority: 'high' }));
+};
 
 const UNREACHABLE = 'unreachable';
 

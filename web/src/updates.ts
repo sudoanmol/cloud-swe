@@ -1,6 +1,20 @@
+/** What a person has begun on the page: something open, a picked answer, or words in a field that keeps none of them. */
+const BEGUN = [
+  '[data-begun]',
+  // A toast is one to a screen reader.
+  ':is([role=dialog], [role=alertdialog]):not([data-toast])',
+  ':checked',
+  ':is(input, textarea)[placeholder]:not(:placeholder-shown, [data-kept])',
+].join(', ');
+
+const held = [() => document.querySelector(BEGUN) !== null];
+
+/** Keeps the page while something goes on that a reload would lose and that the page doesn't show. */
+export const stayWhile = (isAtWork: () => boolean) => void held.push(isAtWork);
+
 /**
  * Keeps the installed app at the server's version. The service worker fetches a new build by itself (worker/sw.ts), and
- * the page moves to it while nobody looks. Returns the check for a new build.
+ * the page moves to it while nobody looks and nothing would be lost. Returns the check for a new build.
  */
 export function keepUpdated(): () => void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return () => {};
@@ -10,7 +24,7 @@ export function keepUpdated(): () => void {
   let isOld = false;
 
   const move = () => {
-    if (isOld && document.visibilityState === 'hidden') location.reload();
+    if (isOld && document.visibilityState === 'hidden' && !held.some((isAtWork) => isAtWork())) location.reload();
   };
 
   serviceWorker.addEventListener('controllerchange', () => {

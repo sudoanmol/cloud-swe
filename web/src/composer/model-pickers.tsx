@@ -33,6 +33,12 @@ function EffortBars({ effort }: { effort: ThinkingEffort }) {
   );
 }
 
+function markOf({ provider, id }: ModelRef) {
+  const brand = brandOf(provider, id);
+
+  return brand && <Mark brand={brand} size={15} />;
+}
+
 const groupsOf = (providers: readonly Provider[]) =>
   providers
     .filter(({ configured, models }) => configured && models.length > 0)
@@ -41,14 +47,14 @@ const groupsOf = (providers: readonly Provider[]) =>
       items: models.map(({ id, name }) => ({
         value: modelKey({ provider, id }),
         label: name,
-        icon: <Mark brand={brandOf(provider, id)} size={15} />,
+        icon: markOf({ provider, id }),
       })),
     }));
 
 /** Picks the model, of all that the person can use. */
 export function ModelPicker({ value, onPick }: { value: ModelRef | null; onPick: (model: ModelRef) => void }) {
   const { data: providers, isPending } = useQuery(modelsQuery);
-  const picked = pickModel(providers ?? [], value);
+  const picked = pickModel(providers, value);
 
   return (
     <Picker
@@ -56,8 +62,8 @@ export function ModelPicker({ value, onPick }: { value: ModelRef | null; onPick:
       groups={groupsOf(providers ?? [])}
       value={picked ? modelKey(picked) : null}
       onPick={(key) => {
-        const end = key.indexOf('/');
-        onPick({ provider: key.slice(0, end), id: key.slice(end + 1) });
+        for (const { provider, models } of providers ?? [])
+          for (const { id } of models) if (modelKey({ provider, id }) === key) onPick({ provider, id });
       }}
       placeholder="Find a model"
       nothing={isPending ? 'Loading models…' : 'No model found.'}
@@ -74,7 +80,7 @@ export function ModelPicker({ value, onPick }: { value: ModelRef | null; onPick:
           Subscriptions and API keys
         </Link>
       )}
-      icon={picked && <Mark brand={brandOf(picked.provider, picked.id)} size={15} />}
+      icon={picked && markOf(picked)}
       shown={picked?.name ?? (isPending ? 'Model' : 'No model')}
     />
   );

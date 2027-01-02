@@ -1,12 +1,14 @@
 import type { CodeHighlighterPlugin } from '@pierre/words/react';
 import { useSyncExternalStore } from 'react';
 
+import { listeners } from '../data/listeners.ts';
+
 // The code that colours code is large, so it comes with the first text that has some.
 type Plugins = { code: CodeHighlighterPlugin };
 
 let plugins: Plugins | undefined;
 let loading: Promise<void> | undefined;
-const listeners = new Set<() => void>();
+const { tell, subscribe } = listeners();
 
 async function load() {
   const [{ createHighlightsPlugin }, light, dark] = await Promise.all([
@@ -21,13 +23,7 @@ async function load() {
       defaultColor: 'light-dark()',
     }),
   };
-  for (const changed of listeners) changed();
-}
-
-function subscribe(changed: () => void) {
-  listeners.add(changed);
-
-  return () => listeners.delete(changed);
+  tell();
 }
 
 function subscribeWithCode(changed: () => void) {

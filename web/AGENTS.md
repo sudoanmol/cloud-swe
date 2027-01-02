@@ -43,6 +43,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **Import only types from `@cloud-swe/protocol`,** and code only from its `apply.ts`. A schema brings zod into the first load.
 - **No inline script, and nothing from another host:** the page's policy refuses them (`server/src/web-app.ts`). Styles in the page are let in for libraries only.
 - **The service worker keeps the app's own files only,** never an answer of the API.
+- **A page moves to a new build while it is hidden, and only when nothing would be lost** (2027-01-01, `src/updates.ts`). A dialog, a picked answer and a filled field hold it by themselves, so a field needs a `placeholder`, and `data-kept` if its text outlives the page. What else a person has begun has `data-begun`, such as a sign-in that goes on in another tab. What the page doesn't show says so with `stayWhile`, as the uploads do.
 - **Three fonts** (2026-12-31, `src/tokens.stylex.ts`): Geist Sans for the app, Geist Mono for code and what is like it, Geist Pixel for the name and the headings of pages, at the sizes of `pixelSize` only.
 - **Nothing bounces at its ends** (2026-12-31). Whatever scrolls has `overscrollBehaviorY: 'none'`, and the page has it from the plain stylesheet.
 - **An error shows where it happened.** One that has no place on the page is a toast (2026-12-31): a query's or a mutation's becomes one by itself, and for others there is `showError` (`src/ui/toast.ts`).
@@ -55,6 +56,7 @@ From the root: `bun run dev` starts the server and this, at `http://localhost:87
 - **The chat's frame is in the first load, and its transcript, questions and changes are not** (`src/chat/parts.ts`): they bring the libraries for Markdown and diffs. The loader asks for the transcript's code together with the data.
 - **Dialogs, menus, toasts and the like are [Base UI](https://base-ui.com)'s,** with our own StyleX.
 - **A tool the page needs is a `devDependency`.** The server gets the finished files, and would install the others.
+- **A request with an operation ID is asked until the server answers** (2027-01-01), with `untilAnswered` (`src/data/until-answered.ts`). `isRefusal` says what is an answer: not an `internal_error`, which can come after the work was done. What holds up others gives up after a few of those (`mostFaults`). What must outlive the page is also kept in `src/composer/errands.ts`.
 - **Files upload as soon as they are attached,** in `src/composer/uploads.ts`, outside React: they go on when the page changes. A message may name only files whose `upload` is `ready`.
 
 ## Lessons

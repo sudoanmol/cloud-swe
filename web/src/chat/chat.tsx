@@ -55,7 +55,7 @@ function useOlder({ session: { id }, conversationId, history }: Snapshot) {
   const client = useQueryClient();
   const cursor = history.nextCursor;
 
-  const { mutate, isPending } = useMutation({
+  const { mutate, isPending, isError } = useMutation({
     mutationFn: (from: string) =>
       api<History>(
         'GET',
@@ -73,7 +73,7 @@ function useOlder({ session: { id }, conversationId, history }: Snapshot) {
       }),
   });
 
-  return cursor === null ? undefined : { load: () => mutate(cursor), isPending };
+  return cursor === null ? undefined : { load: () => mutate(cursor), isPending, isError };
 }
 
 /** What the agent asked for first, of what still waits for an answer. */
@@ -93,8 +93,8 @@ function Conversation({ snapshot }: { snapshot: Snapshot }) {
   const request = requestIn(session);
 
   useEffect(() => {
-    if (outgoing.length > 0) arrived(session.id, heldIn(snapshot));
-  }, [session.id, snapshot, outgoing]);
+    if (outgoing.length > 0) arrived(session.id, heldIn(snapshot), session.updatedAt);
+  }, [session, snapshot, outgoing]);
 
   return (
     <div {...stylex.props(styles.body)}>

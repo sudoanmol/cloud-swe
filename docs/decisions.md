@@ -48,7 +48,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **Opening files or changes wakes a sleeping sandbox** (2026-12-03), and it stays awake for the usual idle time, that of a subagent that has reported too. Clients must not poll these reads.
 - **Changes are compared by Git scopes only** (2026-12-02): branch, uncommitted, or one commit. A per-turn scope would need a snapshot of every working tree at every turn.
 - **Decided, not built: one preview address per repository and port, the same for every chat** (2026-10-31), so an OAuth provider needs it once; a provider's own address differs per sandbox. A small Cloudflare Worker on the owner's domain picks the chat by a signed cookie, which is also the access check, strips it, and adds the provider's token. Rejected: numbered addresses, which need registering one by one, and a provider's shared domain. Settle first that no login of the owner's relies on cookies for the whole domain, because previews run the agent's code.
-- **Six TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
+- **Seven TLA+ models cover the places where the order of steps is the risk** (2026-11-29). One is written only where a missed ordering does real harm.
 
 ## GitHub
 
@@ -124,7 +124,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 ## The contract with the app
 
 - **One WebSocket per open page carries every live topic** (2026-12-30), first the chat list and the open chat. A page that is open twice shows the same everywhere without asking. What a person does stays an HTTP request, because a retry under the same ID needs an answer of its own. Each topic starts with a snapshot, then sends changes, and a chat resumes from the last entry: the transcript is the log, so there is no other. Not sent, because they are read when shown: files and changes (reading them wakes a sandbox), search, older history and the model list. Environments, MCP servers and sign-ins come later.
-- **A client that got no answer sends the same request again under the same ID** (2026-11-16, 2026-12-14). It is never handed back to the composer, where sending it again would run it twice.
+- **A client that got no answer sends the same request again under the same ID** (2027-01-01), until there is one. It isn't handed back to the composer, where sending it again would run it twice. The web app keeps a message, and a stop, in the browser until then, so closing the page loses neither: the answer to a stop is the only copy of what it withdrew. Only the server's own refusal counts as an answer, not an error of something in between, nor its own `internal_error`. After five of those the app gives up, or a message that always fails would hold up every later one: work that was done at the first would have been the answer to the second. The message then goes back to the composer, and the next press on Stop asks for the same stop. One that the server can't confirm is asked for until it can. That starts no sandbox that the server wouldn't, which tries every few seconds itself.
 
 ## The web app
 
@@ -153,7 +153,7 @@ What was decided, and why. [`architecture.md`](architecture.md) says how the res
 - **The page's policy gives way to a library that needs it, where that lets no code in** (2026-12-31): styles written in the page, and WebAssembly from the build's own files. Scripts still come from the build only, and nothing comes from another host.
 - **Size limits fail the build, and speed targets fail the browser tests** (2026-12-30, the numbers are in [`web/AGENTS.md`](../web/AGENTS.md#fast-is-the-feature-2026-12-30)). An app gets slow one harmless addition at a time.
 - **Our own live client, about 150 lines, not socket.io** (2026-12-30). socket.io brings its own server and message format and more code to load, and going on from the last entry would still be ours to write.
-- **A new build takes over when nobody looks** (2026-12-30). The installed app opens from its own copy at once, asks for a new build whenever it connects, and moves to it while it is hidden, so nothing changes under a person's hands.
+- **A new build takes over when nobody looks** (2027-01-01). The installed app opens from its own copy at once, asks for a new build whenever it connects, and moves to it while it is hidden and nothing begun on it would be lost, so nothing changes under a person's hands.
 
 ## The code
 

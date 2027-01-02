@@ -12,6 +12,8 @@ export type Outgoing = {
   mode: 'start' | 'steer' | 'followUp';
   text: string;
   files: readonly File[];
+  /** The server hasn't answered for a while. */
+  isLate: boolean;
 };
 type Pending = Session['pending'][number];
 
@@ -31,18 +33,22 @@ export const heldIn = (snapshot: Snapshot): ReadonlySet<string> =>
   new Set([...readIn(snapshot), ...snapshot.session.pending.map(({ operationId }) => operationId)]);
 
 /** `runId` is missing while the message is on its way. */
-export type Queued = { operationId: string; runId: string | undefined; text: string; files: readonly File[] };
+export type Queued = Pick<Outgoing, 'operationId' | 'text' | 'files' | 'isLate'> & { runId: string | undefined };
 
 /** What the person wrote for after the work that goes on now. */
 export function queuedIn(snapshot: Snapshot, outgoing: readonly Outgoing[]): Queued[] {
   const held = heldIn(snapshot);
 
   return [
-    ...snapshot.session.pending
-      .filter(isQueued)
-      .map(({ operationId, runId, text, attachments }) => ({ operationId, runId, text, files: attachments })),
+    ...snapshot.session.pending.filter(isQueued).map(({ operationId, runId, text, attachments }) => ({
+      operationId,
+      runId,
+      text,
+      files: attachments,
+      isLate: false,
+    })),
     ...outgoing
       .filter(({ operationId, mode }) => mode === 'followUp' && !held.has(operationId))
-      .map(({ operationId, text, files }) => ({ operationId, runId: undefined, text, files })),
+      .map(({ operationId, text, files, isLate }) => ({ operationId, runId: undefined, text, files, isLate })),
   ];
 }

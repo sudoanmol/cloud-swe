@@ -21,10 +21,14 @@ export function useChosenRepo() {
   };
 }
 
-/** The name of the environment that the next chat works with, while there is one with it. */
+/**
+ * The name of the environment that the next chat works with. One that was deleted is none, but that takes the list to say:
+ * until it is there the choice stands, and the server refuses a chat with one that is gone.
+ */
 export function useChosenEnvironment() {
   const [chosen] = useRemembered(environmentChoice);
   const { data: environments } = useQuery(environmentsQuery);
+  const isGone = environments?.every(({ name }) => name !== chosen);
 
-  return environments?.find(({ name }) => name === chosen)?.name;
+  return isGone ? undefined : (chosen ?? undefined);
 }

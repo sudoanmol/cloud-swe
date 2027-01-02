@@ -4,10 +4,19 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ChevronLeft } from 'lucide-react';
 import { useEffect } from 'react';
 
-import { effortChoice, modelChoice, nearestEffort, pickModel } from '../composer/choices.ts';
+import {
+  effortChoice,
+  effortsOf,
+  keyIsMissing,
+  modelChoice,
+  type ModelRef,
+  nearestEffort,
+  pickModel,
+} from '../composer/choices.ts';
 import { useChosenEnvironment, useChosenRepo } from '../composer/chosen-places.ts';
 import { Composer } from '../composer/composer.tsx';
-import { NEW, readDraft } from '../composer/draft.ts';
+import { type Draft, NEW, readDraft } from '../composer/draft.ts';
+import { KeyNotice } from '../composer/key-notice.tsx';
 import { EffortPicker, ModelPicker } from '../composer/model-pickers.tsx';
 import { Places } from '../composer/places.tsx';
 import { type Setting, startChat } from '../composer/send.ts';
@@ -70,6 +79,7 @@ const styles = stylex.create({
     textAlign: 'center',
     textWrap: 'balance',
   },
+  write: { width: '100%' },
 });
 
 /** Whether everything a chat needs is there. When something is missing, it leads to the setup. */
@@ -92,40 +102,54 @@ function NewChat() {
   const [model, setModel] = useRemembered(modelChoice);
   const [effort, setEffort] = useRemembered(effortChoice);
   const { data: providers } = useQuery(modelsQuery);
-  const picked = pickModel(providers ?? [], model);
-  const usable = picked ? nearestEffort(effort, picked.efforts) : effort;
+  const picked = pickModel(providers, model);
+  const usable = picked?.efforts ? nearestEffort(effort, picked.efforts) : effort;
   const repo = useChosenRepo();
   const environment = useChosenEnvironment();
   const navigate = useNavigate();
 
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- the live socket brings the change.
   const { mutate, isPending } = useMutation({
-    mutationFn: (setting: Setting) => startChat(readDraft(NEW), setting),
+    mutationFn: ({ draft, setting }: { draft: Draft; setting: Setting }) => startChat(draft, setting),
     onSuccess: (id) => navigate({ to: '/chats/$id', params: { id } }),
   });
 
   const start = () =>
     mutate({
-      ...(repo && { repo: { url: repo.url, ...(repo.branch !== repo.usual && { branch: repo.branch }) } }),
-      ...(environment && { environment }),
-      ...(picked && { model: { provider: picked.provider, id: picked.id, effort: usable } }),
+      // As it is now: what is written from here on is for the next message.
+      draft: readDraft(NEW),
+      setting: {
+        ...(repo && { repo: { url: repo.url, ...(repo.branch !== repo.usual && { branch: repo.branch }) } }),
+        ...(environment && { environment }),
+        ...(picked && { model: { provider: picked.provider, id: picked.id, effort: usable } }),
+      },
     });
 
+  // The two are remembered as a pair that works, for when the lists aren't there to say so.
+  const pick = (next: ModelRef) => {
+    const efforts = effortsOf(providers, next);
+    setModel(next);
+    if (efforts) setEffort(nearestEffort(effort, efforts));
+  };
+
   return (
-    <Composer
-      chat={NEW}
-      placeholder="Describe a task, or ask about the code"
-      isFocused
-      onSend={start}
-      isSending={isPending}
-      tools={
-        <>
-          <ModelPicker value={model} onPick={setModel} />
-          {picked && <EffortPicker value={usable} efforts={picked.efforts} onPick={setEffort} />}
-        </>
-      }
-      strip={<Places />}
-    />
+    <div {...stylex.props(styles.write)}>
+      <KeyNotice model={picked} />
+      <Composer
+        chat={NEW}
+        placeholder="Describe a task, or ask about the code"
+        isFocused
+        onSend={start}
+        isBlocked={isPending || (picked !== undefined && keyIsMissing(providers, picked))}
+        tools={
+          <>
+            <ModelPicker value={model} onPick={pick} />
+            {picked && <EffortPicker value={usable} efforts={picked.efforts ?? [usable]} onPick={setEffort} />}
+          </>
+        }
+        strip={<Places />}
+      />
+    </div>
   );
 }
 
