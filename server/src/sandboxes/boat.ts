@@ -9,7 +9,7 @@ import { json } from 'node:stream/consumers';
 import { Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
-import { oneAtATime, runAbortable, tryAsync, untilAborted } from '../lib/concurrency.ts';
+import { oneAtATime, runAbortable, timeoutSignal, tryAsync, untilAborted } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { BOAT_POLICY, boatIdleSeconds, containersOf, removeContainers, removeTraces } from './boat-copy.ts';
 import { madeNothing, WorkspaceError } from './errors.ts';
@@ -44,7 +44,7 @@ export const WORKSPACE_LABEL = 'cloud-swe-workspace';
 const INSTALLATION_LABEL = 'cloud-swe-installation';
 
 function within(signal: AbortSignal, ms: number) {
-  return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  return AbortSignal.any([signal, timeoutSignal(ms)]);
 }
 
 /**
@@ -435,7 +435,7 @@ async function started(env: ProviderKeys, sandboxId: string, chat: string | unde
       if (starting.get(sandboxId) !== mine) return;
       starting.delete(sandboxId);
       // What was made early for a start that came to nothing.
-      if (state !== 'running') void closeTunnel(env, sandboxId, AbortSignal.timeout(CALL_MS)).catch(() => undefined);
+      if (state !== 'running') void closeTunnel(env, sandboxId, timeoutSignal(CALL_MS)).catch(() => undefined);
     };
 
     // It may fail when nobody waits any more.
@@ -473,7 +473,7 @@ function open(env: ProviderKeys, sandboxId: string, chat?: string): SandboxApi {
     connect: (signal) => guest.info('.', signal),
     async setHeaders(headers) {
       headersOf.set(sandboxId, headers);
-      const response = await send('PUT', '/headers', AbortSignal.timeout(10_000), { headers });
+      const response = await send('PUT', '/headers', timeoutSignal(10_000), { headers });
 
       // One that sleeps has no tunnel, and gets them with its next one.
       if (!response.ok && (await errorName(response)) !== 'paused') throw new WorkspaceError('unavailable');
@@ -575,7 +575,7 @@ export async function save(env: BoatKey, sandboxId: string, name: string, signal
 
 /** Deletes a save. Boat refuses that until the save is done, also of one that nobody waits for any more. */
 function dropSave(env: BoatKey, name: string) {
-  const signal = AbortSignal.timeout(DROP_MS);
+  const signal = timeoutSignal(DROP_MS);
   const removeSave = () =>
     ask(env, 'DELETE', savePath(name), within(signal, CALL_MS), undefined, { 'X-Ascii-Confirm-Delete': name });
 
@@ -606,7 +606,7 @@ function startFrom(env: ProviderKeys, name: string, wanted: object, heard: CopyR
   const isCleanRefusal = (error: unknown): error is WorkspaceError =>
     error instanceof WorkspaceError && madeNothing(error);
 
-  return tryAsync(() => make(env, '/sandboxes', name, { from: name, ...wanted }, AbortSignal.timeout(CALL_MS))).pipe(
+  return tryAsync(() => make(env, '/sandboxes', name, { from: name, ...wanted }, timeoutSignal(CALL_MS))).pipe(
     Effect.tap(() => Effect.sync(() => heard?.())),
     Effect.tapError((error) => Effect.sync(() => isCleanRefusal(error) && heard?.(error))),
     // Boat may still be at work on it.
@@ -670,7 +670,7 @@ async function copy(env: ProviderKeys, request: CopyRequest, signal: AbortSignal
   const { id, containers } = await saveAndStart(env, request, wanted, signal);
 
   // Whoever waited has given up, and may have looked for it too early.
-  if (signal.aborted) await erase(env, id, AbortSignal.timeout(CALL_MS));
+  if (signal.aborted) await erase(env, id, timeoutSignal(CALL_MS));
   signal.throwIfAborted();
 
   try {

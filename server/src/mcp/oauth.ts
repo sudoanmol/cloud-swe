@@ -11,7 +11,7 @@ import {
 } from '@modelcontextprotocol/client';
 
 import type { Env } from '../env.ts';
-import { singleFlight } from '../lib/concurrency.ts';
+import { singleFlight, timeoutSignal } from '../lib/concurrency.ts';
 import { sameSecret } from '../lib/ids.ts';
 import { boundedFetch } from './bounded-fetch.ts';
 import type { Grant, McpServers } from './servers.ts';
@@ -127,7 +127,7 @@ export class McpSignIns {
       if (!McpUrl.safeParse(String(url)).success || (!isLocal && new URL(url).protocol === 'http:'))
         throw new Error('A sign-in address is neither https nor on the same machine as its server');
 
-      return fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(this.#env.MCP_CONNECT_MS) });
+      return fetch(url, { ...init, redirect: 'manual', signal: timeoutSignal(this.#env.MCP_CONNECT_MS) });
     };
   }
 

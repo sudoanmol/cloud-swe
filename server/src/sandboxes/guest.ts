@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 
 import { z } from 'zod';
 
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import {
   checkFileSize,
@@ -117,7 +118,7 @@ export function guestApi(request: Send): Omit<SandboxApi, 'setHeaders' | 'hasHea
       void readToEnd(reader).then(listener.ended, listener.ended);
     },
     exec: async (command, timeoutMs) => {
-      const response = await request('POST', '/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });
+      const response = await request('POST', '/exec', timeoutSignal(timeoutMs + 5000), { command, timeoutMs });
 
       return ExecResult.parse(await response.json());
     },

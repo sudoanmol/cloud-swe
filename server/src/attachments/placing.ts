@@ -8,7 +8,7 @@ import { attachedPath } from '../harness/attached.ts';
 import { SessionStore } from '../harness/session-store.ts';
 import { Transcript } from '../harness/store.ts';
 import { sharing } from '../harness/threads.ts';
-import { singleFlight, untilAborted } from '../lib/concurrency.ts';
+import { singleFlight, timeoutSignal, untilAborted } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
@@ -56,8 +56,8 @@ async function present(sandbox: Sandbox, files: readonly string[]): Promise<Set<
 
 async function write(sandbox: Sandbox, file: string, from: string) {
   const partial = `${file}.part`;
-  await sandbox.mkdir(posix.dirname(file), AbortSignal.timeout(LOOK_MS));
-  await sandbox.write(partial, await readFile(from), AbortSignal.timeout(WRITE_MS), MAX_TRANSFER_BYTES);
+  await sandbox.mkdir(posix.dirname(file), timeoutSignal(LOOK_MS));
+  await sandbox.write(partial, await readFile(from), timeoutSignal(WRITE_MS), MAX_TRANSFER_BYTES);
   const { exitCode } = await sandbox.exec(`mv -f ${quote(partial)} ${quote(file)}`, LOOK_MS);
 
   if (exitCode !== 0) throw new Error('An attached file could not be put in place');

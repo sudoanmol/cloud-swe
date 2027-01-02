@@ -9,6 +9,7 @@ import { saidOrNamed } from '../harness/attached.ts';
 import { messageText } from '../harness/entries.ts';
 import type { Inputs } from '../harness/inputs.ts';
 import type { SessionStore } from '../harness/session-store.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { redactSecrets } from '../lib/redact.ts';
 import { cutText } from '../lib/text.ts';
@@ -153,7 +154,7 @@ export async function writeTitle(host: TitleHost): Promise<void> {
       {
         reasoning: TITLE_EFFORT,
         maxTokens: TITLE_MAX_TOKENS,
-        signal: AbortSignal.timeout(host.env.TITLE_TIMEOUT_MS),
+        signal: timeoutSignal(host.env.TITLE_TIMEOUT_MS),
         onPayload: WITH_FORMAT[model.api],
         // Undefined elsewhere. pi-ai adds it to the requests of a chat, and this one isn't told to be of any.
         headers: getOpenCodeSessionHeaders(model, store.id),

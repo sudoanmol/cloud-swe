@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 
 import { type Duration, Effect, Schedule } from 'effect';
 
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import { boat } from './boat.ts';
 import { docker } from './docker.ts';
@@ -176,7 +177,7 @@ export type Sandbox = SandboxApi & {
 const roots = new Map<string, Promise<string>>();
 
 async function findRoot(api: SandboxApi): Promise<string> {
-  const { path } = await api.info('.', AbortSignal.timeout(5000));
+  const { path } = await api.info('.', timeoutSignal(5000));
 
   if (!path.startsWith('/')) throw new Error('Sandbox did not return an absolute working directory');
 

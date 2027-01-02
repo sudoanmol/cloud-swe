@@ -5,6 +5,7 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 import { Cache, Effect, Exit } from 'effect';
 import { z } from 'zod';
 
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import type { Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
@@ -90,7 +91,7 @@ async function ask({ provider, secret }: Account): Promise<readonly string[]> {
     const response = await fetch(url, {
       headers: headers(secret),
       redirect: 'error',
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: timeoutSignal(ANSWER_MS),
     });
     ({ status } = response);
     if (!response.ok) throw new Error('No list');

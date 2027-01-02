@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { type ToolHost, toolWorkspace } from '../../harness/tool-host.ts';
 import { defineTool, type Tool } from '../../harness/tools.ts';
+import { timeoutSignal } from '../../lib/concurrency.ts';
 import { copyJson } from '../../lib/json.ts';
 import { platformPath } from '../../sandboxes/index.ts';
 import { MAX_FILE_BYTES } from '../../sandboxes/provider.ts';
@@ -237,7 +238,7 @@ async function saveOutput(
     const suffix = start === 0 ? '' : `.${start / size + 1}`;
     const path = platformPath(root, `web/${name}${suffix}.md`);
 
-    await sandbox.write(path, text.slice(start, start + size), AbortSignal.timeout(30_000));
+    await sandbox.write(path, text.slice(start, start + size), timeoutSignal(30_000));
     paths.push(path);
   }
 

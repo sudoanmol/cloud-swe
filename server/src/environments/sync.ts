@@ -5,7 +5,7 @@ import { encode } from '../db/state.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
-import { oneAtATime } from '../lib/concurrency.ts';
+import { oneAtATime, timeoutSignal } from '../lib/concurrency.ts';
 import { logFault } from '../lib/errors.ts';
 import { sha256 } from '../lib/ids.ts';
 import { quote } from '../lib/text.ts';
@@ -107,8 +107,8 @@ export const envFilePath = async (sandbox: Sandbox) => platformPath(await sandbo
 async function writeEnvFile(sandbox: Sandbox, path: string, content: string, first: boolean) {
   // The content goes through the files API; the command's text, which other programs can read, holds only paths. Until a sync
   // succeeded no command is told of the file, so nothing can read the first one half written.
-  if (first) return sandbox.write(path, content, AbortSignal.timeout(10_000));
-  await sandbox.write(path + '.next', content, AbortSignal.timeout(10_000));
+  if (first) return sandbox.write(path, content, timeoutSignal(10_000));
+  await sandbox.write(path + '.next', content, timeoutSignal(10_000));
   const [next, current] = [quote(path + '.next'), quote(path)];
 
   const { exitCode } = await sandbox.exec(`mv -f ${next} ${current}`, 30_000);
