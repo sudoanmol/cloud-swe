@@ -96,7 +96,6 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bun run doctor
       - run: bun run --cwd web build
       # WebKit is built for one release of Ubuntu, so the runner's image is part of the version.
       - id: playwright
@@ -117,9 +116,22 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ steps.browsers.outputs.cache-primary-key }}
-      # The first command fails when a package is missing. Unlike ldd, it knows the libraries that a browser loads later.
-      - run: bun x --bun playwright install-deps --dry-run chromium webkit || bun x --bun playwright install-deps chromium webkit
+      # React Doctor only reads the checkout, so it runs while the system packages of the browsers are installed.
+      - shell: bash
         working-directory: web
+        run: |
+          log=$(mktemp)
+          bun run doctor >"$log" 2>&1 &
+          doctor=$!
+
+          # The first command fails when a package is missing. Unlike ldd, it knows the libraries that a browser loads later.
+          failed=0
+          bun x --bun playwright install-deps --dry-run chromium webkit ||
+            bun x --bun playwright install-deps chromium webkit || failed=1
+
+          wait "$doctor" || { failed=1; echo '::error::React Doctor found something'; }
+          cat "$log"
+          exit "$failed"
       - run: bun run --cwd web e2e
 
   # The TLA+ models in specs/.
