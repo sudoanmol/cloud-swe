@@ -61,7 +61,8 @@
   Last confirmed against the code on 2027-01-01. The files that a stop gives back change no step. Where a sandbox keeps the records of its commands, and
   how a subagent's sandbox is made, change no step. A settled chat takes its message in once it is unsettled.
   A stop by the chat's parent takes back all that is here, as one by the person does, and leaves only what they wrote.
-  Neither logging that a prompt cache was lost nor the effort of a summary changes a step. Routing timeout signals
+  Neither logging that a prompt cache was lost, nor the effort of a summary, nor starting a copy's save early in
+  runner.ts or reading uncommitted files beside a copy in registry.ts changes a step. Routing timeout signals
   through one helper, taking a command check's time from the same clock as its timers, and making the time that a command
   gets past its limit a setting change no step.
 *)
