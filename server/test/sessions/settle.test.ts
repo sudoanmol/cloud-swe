@@ -120,6 +120,7 @@ test('an answer the chat still owes its agent waits until the chat is unsettled'
   assert.ok((await rig.putAway(id)).settledAt);
   const { length } = rig.bodies;
   key({ kind: 'api_key', key: 'fake-key-fake-key' });
+  // Two quiet periods, each of several tries to deliver.
   await setTimeout(300);
   await rig.restart();
   await setTimeout(300);

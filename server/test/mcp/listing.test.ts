@@ -53,26 +53,29 @@ test('an answer stays within 8 KB: the best whole, the others as lines, the rest
   assert.equal(lines.at(-1), 'a note');
 });
 
-test('a tool too large for the answer loses its descriptions first, and then all but its argument names', () => {
-  const long = 'word '.repeat(2000);
-  const wordy = searchText(
-    offers([tool('wordy', 'Short.', { description: { type: 'string', description: long } }, ['description'])]),
-    [],
-  );
-  assert.match(wordy, /"properties":\{"description":\{"type":"string"\}\}/);
+// The limit is for the last part: going through it once takes some 50 ms, and once more at every level over a minute.
+test(
+  'a tool too large for the answer loses its descriptions first, and then all but its argument names',
+  { timeout: 10_000 },
+  () => {
+    const long = 'word '.repeat(2000);
+    const wordy = searchText(
+      offers([tool('wordy', 'Short.', { description: { type: 'string', description: long } }, ['description'])]),
+      [],
+    );
+    assert.match(wordy, /"properties":\{"description":\{"type":"string"\}\}/);
 
-  const properties = Object.fromEntries(
-    Array.from({ length: 300 }, (_, index) => [`field_${index}`, { type: 'string', enum: ['one', 'two'] }]),
-  );
-  const huge = searchText(offers([tool('huge', 'Short.', properties, ['field_1'])]), []);
-  assert.ok(bytes(huge) <= 8192);
-  assert.match(huge, /"arguments":\["field_0",.*"required":\["field_1"\],"note":"Too long to show whole/);
+    const properties = Object.fromEntries(
+      Array.from({ length: 300 }, (_, index) => [`field_${index}`, { type: 'string', enum: ['one', 'two'] }]),
+    );
+    const huge = searchText(offers([tool('huge', 'Short.', properties, ['field_1'])]), []);
+    assert.ok(bytes(huge) <= 8192);
+    assert.match(huge, /"arguments":\["field_0",.*"required":\["field_1"\],"note":"Too long to show whole/);
 
-  const deep = JSON.parse('{"a":'.repeat(4000) + '1' + '}'.repeat(4000));
-  const start = performance.now();
-  assert.match(searchText(offers([tool('deep', 'Short.', deep)]), []), /"arguments":\["a"\]/);
-  assert.ok(performance.now() - start < 500);
-});
+    const deep = JSON.parse('{"a":'.repeat(4000) + '1' + '}'.repeat(4000));
+    assert.match(searchText(offers([tool('deep', 'Short.', deep)]), []), /"arguments":\["a"\]/);
+  },
+);
 
 test('the catalog says as much as fits in 4 KB, and names every server whatever they offer', () => {
   assert.equal(catalogText([], true), undefined);

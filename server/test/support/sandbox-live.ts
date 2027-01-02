@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { setTimeout } from 'node:timers/promises';
 
 import { CommandIdentity, commandPrefix, ShellProgress, supervisorCommand } from '../../src/commands/supervisor.ts';
 import { WorkspaceError } from '../../src/sandboxes/errors.ts';
@@ -66,13 +65,11 @@ export async function checkSandboxListing(
   sandboxId: string,
 ): Promise<void> {
   const list = (installation: string) => run(listSandboxes(env, provider, installation));
-  let listed = await list(installationId);
-
   // A list may take a moment to show a new sandbox.
-  for (let attempt = 0; listed.length === 0 && attempt < 40; attempt++) {
-    await setTimeout(250);
-    listed = await list(installationId);
-  }
+  const listed = await waitFor(
+    () => list(installationId),
+    ({ length }) => length > 0,
+  );
 
   assert.deepEqual(
     listed.map((sandbox) => sandbox.sandboxId),
@@ -82,22 +79,18 @@ export async function checkSandboxListing(
   assert.deepEqual(await list(crypto.randomUUID()), [], 'another installation sees none of these sandboxes');
 }
 
-async function commandExited(sandbox: Sandbox, identity: ReturnType<typeof CommandIdentity.parse>) {
-  for (let attempt = 0; attempt < 60; attempt++) {
-    try {
-      const json = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', signal());
-      const progress = ShellProgress.parse(JSON.parse(json));
+const commandExited = (sandbox: Sandbox, identity: ReturnType<typeof CommandIdentity.parse>) =>
+  waitFor(
+    async () => {
+      // Missing until the supervisor has written its first record.
+      const json = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', signal()).catch(() => undefined);
+      const progress = json === undefined ? undefined : ShellProgress.parse(JSON.parse(json));
 
-      if (progress.kind === 'exited') return progress;
-    } catch {
-      // The supervisor has not written its first record yet.
-    }
-
-    await setTimeout(1000);
-  }
-
-  throw new Error('Command did not exit');
-}
+      return progress?.kind === 'exited' ? progress : undefined;
+    },
+    undefined,
+    60_000,
+  );
 
 const newCommand = (sandbox: Sandbox) =>
   CommandIdentity.parse({ workspaceId: sandbox.id, operationId: crypto.randomUUID() });

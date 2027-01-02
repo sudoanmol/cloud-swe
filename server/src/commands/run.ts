@@ -139,7 +139,7 @@ export async function runCommand(
             every: '500 millis',
             ended,
             // Counted from when its sandbox is reached. A command without a timeout runs until it exits or its heartbeat stops.
-            deadline: timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000 + 15_000,
+            deadline: timeoutSeconds === undefined ? undefined : timeoutSeconds * 1000 + host.env.COMMAND_GRACE_MS,
             onProgress(seen) {
               last = seen;
               onProgress(seen);

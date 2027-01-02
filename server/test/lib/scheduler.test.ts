@@ -23,6 +23,7 @@ test('a job runs until its step has nothing left, and a repeated watch arms it o
 
   for (let index = 0; index < 5; index++) job.watch();
   await reaches(() => runs, 3);
+  // A quiet period of six intervals, in which a job that went on would run again.
   await sleep(30);
   assert.equal(runs, 3);
 
@@ -50,6 +51,7 @@ test('a watch during a step runs another, whatever that step returns', async () 
   job.watch();
   gate.resolve();
   await reaches(() => runs, 2);
+  // A quiet period: no third step.
   await sleep(20);
   assert.equal(runs, 2);
   await job.stop();
@@ -65,6 +67,7 @@ test('a failed step is logged without its message and tried again; a stopped job
       everyMs: 5,
       step: async () => {
         if (++runs === 1) throw new TypeError('secret upstream detail');
+        // Going on while the job is stopped.
         await sleep(20);
         ended = true;
 
@@ -77,6 +80,7 @@ test('a failed step is logged without its message and tried again; a stopped job
     await job.stop();
     assert.ok(ended, 'stop waits for the running step');
     job.watch();
+    // A quiet period: a stopped job stays stopped.
     await sleep(30);
     assert.equal(runs, 2);
   });

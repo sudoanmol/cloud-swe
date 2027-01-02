@@ -98,7 +98,7 @@ for (const provider of ModelProvider.options)
     });
 
     const remote = mcpServer();
-    await using rig = await lifecycleRig({ ...FAKE_KEYS, FIRECRAWL_API_KEY: 'fake-key' });
+    await using rig = await lifecycleRig({ ...FAKE_KEYS, FIRECRAWL_API_KEY: 'fake-key', COMMAND_RECONCILE_MS: '300' });
     await rig.services().credentials.signIn(TOKENS);
     rig.setAnswer(world.answer);
 

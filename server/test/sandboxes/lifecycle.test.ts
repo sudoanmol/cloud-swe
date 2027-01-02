@@ -306,6 +306,7 @@ test('an orphaned command is stopped by the reconcile job after a restart, with 
   await using rig = await lifecycleRig({
     COMMAND_STOP_MS: '1500',
     COMMAND_SILENCE_MS: '2500',
+    COMMAND_RECONCILE_MS: '500',
   });
 
   const session = await rig.create();

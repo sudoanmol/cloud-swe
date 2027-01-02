@@ -40,7 +40,7 @@ type World = {
 
 /** A session whose environment, GitHub access and sandbox state follow `world`, and whose sandbox records what it is sent. */
 function syncRig(t: TestContext, { base = 'octo', variable = 'FOO' }: { base?: string; variable?: string } = {}) {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 29) });
   const store = storedSession();
   const workspace = { id: store.requireSession().workspace.id, sessionId: store.id };
   store.saveRepos(baseRepo(`https://github.com/${base}/hello`, 'hello'));

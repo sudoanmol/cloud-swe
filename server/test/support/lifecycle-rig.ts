@@ -395,6 +395,7 @@ export async function commandSession(intercept: Intercept = () => undefined, set
     lastResult: rig.lastResult,
     lastOutput: rig.lastOutput,
     sandbox: rig.sandbox,
+    restart: rig.restart,
     [Symbol.asyncDispose]: rig[Symbol.asyncDispose],
   };
 }

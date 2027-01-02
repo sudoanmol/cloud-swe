@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 
 import { SessionId } from '@cloud-swe/protocol';
 import { ListEnvironmentsResponse } from '@cloud-swe/protocol/environments';
@@ -151,11 +151,20 @@ test('headers that fail while the env file is written fail that update only, and
   const old = '0'.repeat(64);
   rig.store(id).saveSandboxSync(JSON.stringify({ workspaceId: workspace.id, envFile: old, secrets: old }));
 
-  rig.setIntercept(async ({ path }) => {
-    if (path.endsWith('/headers')) return new Response('down', { status: 503 });
+  const failed = Promise.withResolvers<void>();
 
-    // Long enough for the headers to have failed meanwhile.
-    if (path.endsWith('/exec')) await setTimeout(200);
+  rig.setIntercept(async ({ path }) => {
+    if (path.endsWith('/headers')) {
+      failed.resolve();
+
+      return new Response('down', { status: 503 });
+    }
+
+    if (path.endsWith('/exec')) {
+      await failed.promise;
+      // The server hears of it before the write goes on.
+      await setImmediate();
+    }
 
     return undefined;
   });

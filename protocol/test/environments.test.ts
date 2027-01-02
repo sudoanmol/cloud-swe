@@ -115,7 +115,7 @@ test('values enforce UTF-8 byte bounds and reject NUL, and network values reject
 });
 
 test('client views and secret requests never carry secret values or placeholders', () => {
-  const now = new Date().toISOString();
+  const now = '2026-10-29T12:00:00Z';
   const placeholder = `cloudswe_ph_OPENAI_API_KEY_${'0'.repeat(32)}`;
 
   const view = {

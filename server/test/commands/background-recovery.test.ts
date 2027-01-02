@@ -5,7 +5,15 @@ import { setTimeout } from 'node:timers/promises';
 import { FAST_COMMANDS, background, commands, output, run } from '../support/background-rig.ts';
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { waitFor } from '../support/rig.ts';
-import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+import { commandIdentity, commandProgress, sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
+
+/** When the supervisor of a running command last reported. */
+async function beat(identity: Parameters<typeof commandProgress>[0]) {
+  const progress = await commandProgress(identity);
+  assert.ok(progress?.kind === 'running');
+
+  return progress.heartbeat;
+}
 
 test('a start whose dispatch never arrived never runs and ends lost; a restart keeps tracking a running one', async () => {
   await using rig = await lifecycleRig(FAST_COMMANDS);
@@ -83,7 +91,14 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
 
   // Its last heartbeats before dying come after the server's last look, so the next look sees progress it never
   // saw: that alone must not count as alive.
-  await setTimeout(300);
+  const sent = rig.dispatches().find(({ body }) => body.includes(ticking.id));
+  assert.ok(sent);
+  const identity = commandIdentity(sent.body);
+  const seen = await beat(identity);
+  await waitFor(
+    () => beat(identity),
+    (now) => now > seen,
+  );
 
   // The image has no pkill. The bracket keeps this script's own command line from matching.
   const supervisor = `[s]upervise .*${ticking.id}`;

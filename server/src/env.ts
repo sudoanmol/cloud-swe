@@ -92,6 +92,8 @@ const Env = z.object({
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
   COMMAND_CONFIRM_MS: positive(2_000),
+  // How long past its own time limit a command may take to report its end.
+  COMMAND_GRACE_MS: positive(15_000),
   // How long an MCP server may take to connect, or to list its tools, and how long one of its tools may run.
   MCP_CONNECT_MS: positive(10_000),
   MCP_CALL_MS: positive(120_000),

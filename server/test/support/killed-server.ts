@@ -38,6 +38,7 @@ answerFetch(async (request) => {
   if (KILL_AT === 'making' && request.method === 'PUT' && /^\/workspaces\/[^/]+$/.test(pathname)) {
     await realFetch(request);
     await answered.promise;
+    // A quiet period, in which a command that did not wait for the sandbox would be sent.
     await setTimeout(500);
     die();
   }
@@ -69,6 +70,7 @@ const { server } = start(DATA_DIR, {
   MASTER_KEY,
   ANTHROPIC_API_KEY: 'fake-key',
   COMMAND_SILENCE_MS: '2500',
+  COMMAND_CONFIRM_MS: '800',
   SANDBOX_LANDING_MS: '500',
 });
 

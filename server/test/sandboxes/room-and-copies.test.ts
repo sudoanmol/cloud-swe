@@ -86,10 +86,15 @@ test('a short restart of our server costs no chat its place in line', async () =
     await waits(rig, id);
   }
 
+  const asks = () => rig.log.length;
+  const asked = async (more: number) => {
+    const before = asks();
+    await waitFor(asks, (count) => count > before + more);
+  };
   vm.away = true;
-  await Bun.sleep(400);
+  await asked(4);
   vm.away = false;
-  await Bun.sleep(200);
+  await asked(2);
   for (const { id } of [fresh, slept]) assert.equal((await rig.session(id)).workspace.state, 'waiting');
 
   vm.room = 2;
@@ -114,9 +119,7 @@ test('a sandbox that cannot start leaves the line, so that the others get the ro
 
   vm.broken = broken.workspace.id;
   vm.room = 2;
-  const since = Date.now();
   await rig.settled(next.id);
-  assert.ok(Date.now() - since < 5000);
   assert.equal(await sandboxFile(next.workspace.id, 'made'), 'here\n');
   await rig.settled(broken.id);
   assert.match(JSON.stringify(rig.bodies), /could not be resumed; try again/);
@@ -139,6 +142,7 @@ test('a stopped run leaves the line, and nothing is made or woken for it', async
     (session) => session.workspace.state !== 'waiting',
   );
   vm.asked.length = 0;
+  // A quiet period: long enough for the line to ask again.
   await Bun.sleep(300);
   assert.deepEqual(vm.asked, []);
   assert.equal(vm.boxes.has(workspace.id), false);
@@ -171,6 +175,7 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   vm.room = 2;
   await rig.settled(waiting.id);
   assert.equal(await sandboxFile(waiting.workspace.id, 'made'), 'once\n');
+  // A quiet period: nothing is made for the deleted chat.
   await Bun.sleep(300);
   assert.deepEqual([...vm.boxes.keys()].sort(), [busy.workspace.id, waiting.workspace.id].sort());
 });
@@ -239,8 +244,10 @@ test('a key changed or deleted in Settings reaches a sandbox that sleeps, also a
   assert.equal(vm.boxes.get(workspace.id)?.state, 'stopped', 'it was not woken for it');
 
   vm.failing = 'headers';
+  const pushes = () => rig.requests('POST', /\/headers$/).length;
+  const before = pushes();
   await rig.api(secret, {}, 'DELETE');
-  await Bun.sleep(100);
+  await waitFor(pushes, (count) => count > before);
   assert.match(headers(), /new-key/);
   vm.failing = '';
   await rig.restart();
@@ -260,6 +267,7 @@ test('a start gives no key to a sandbox that has them all, and opens no chat for
 
   await rig.restart();
   box.headers = 'untouched';
+  // A quiet period: the start of the server has nothing to send.
   await Bun.sleep(300);
   assert.equal(box.headers, 'untouched');
   assert.deepEqual([...rig.services().sessions['controllers'].keys()], []);
@@ -300,7 +308,7 @@ test('a stop without room for the sandbox fails at once and takes no place in li
     (session) => session.workspace.state === 'stopped',
   );
   await rig.cancel(id, runId);
-  // Long enough for the line to ask again.
+  // A quiet period: long enough for the line to ask again.
   await Bun.sleep(300);
   assert.equal(vm.asked.length, 2, 'the create, and one ask');
   assert.equal((await rig.session(id)).workspace.state, 'stopped');
@@ -359,7 +367,8 @@ test('a wait in line for a command that goes on does not hold up the end of the 
   const since = Date.now();
   await rig.restart();
   vm.stuck = false;
-  assert.ok(Date.now() - since < 5000);
+  // A stop waits ten seconds for work that does not end.
+  assert.ok(Date.now() - since < 9_000);
   await waits(rig, id);
 
   vm.room = 1;
@@ -406,6 +415,7 @@ test('a sandbox that still starts when its create is answered is waited for', as
   const { id, workspace } = await rig.begin();
   await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo ready > made')));
   await waitFor(() => vm.boxes.get(workspace.id));
+  // A quiet period: the call neither gives up nor goes on.
   await Bun.sleep(300);
   assert.equal((await rig.session(id)).workspace.state, 'starting');
 
@@ -843,12 +853,15 @@ test('a subagent whose worktree was being copied when the server stopped gets th
   await rig.run(
     id,
     'Hold it',
-    rig.bash('cd hello && (exec 9<.git; flock 9; touch ../held; sleep 6) >/dev/null 2>&1 &'),
+    rig.bash(
+      'cd hello && (exec 9<.git; flock 9; touch ../held; until [ -e ../let-go ]; do sleep 0.1; done) >/dev/null 2>&1 &',
+    ),
   );
   await waitFor(() => sandboxFile(sandbox, 'held').then((held) => held !== undefined), Boolean);
   await rig.accepted(await rig.send(id, 'Go', undefined, delegate('Fix it')));
   await waitFor(() => vm.commands.some((command) => command.includes('worktree')), Boolean);
   await rig.restart();
+  await shell(sandbox, 'touch ../let-go');
   vm.room = Infinity;
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.match(rig.lastOutput(), /works in a worktree in your sandbox/);

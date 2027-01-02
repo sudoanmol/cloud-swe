@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { ListSessionsResponse } from '@cloud-swe/protocol';
 
@@ -13,6 +12,10 @@ import { type Call, call, waitFor } from '../support/rig.ts';
 import { sandboxFetch, sandboxFile, sandboxRun, sandboxSleeps, wakeSandbox } from '../support/sandbox-reader.ts';
 
 const REPO = 'https://github.com/octo/hello';
+
+// More than the 64 MiB that a handover takes. Random data doesn't compress, so Git need not try.
+const LARGE =
+  'git config core.compression 0 && head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null';
 
 /** A chat on a repository, and a shell in it. Its subagents have sandboxes of their own. */
 async function onRepository(settings?: Record<string, string>, tokenLifeMs?: number) {
@@ -241,7 +244,7 @@ test("a subagent's commits come back also when its parent lost the one it began 
 test('a report comes also when its commits are too large, and the next one brings what is left of them', async () => {
   await using rig = await onRepository();
   const { child, shell: inChild } = await rig.delegate('Look');
-  await inChild('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  await inChild(LARGE);
   assert.match(await rig.report(child), /did not come to your clone\. [^]*more than 64 MiB, or too long/);
   await inChild(`git reset -q --hard HEAD~1 && ${commit('small')}`);
   assert.match(await rig.report(child), /^[0-9a-f]+ small$/m);
@@ -249,14 +252,15 @@ test('a report comes also when its commits are too large, and the next one bring
 
 test("a subagent's commits come back alone when its parent's own are too large to go along", async () => {
   await using rig = await onRepository();
-  await rig.shell('head -c 68000000 /dev/urandom > large && git add large && git commit -qm large 2>/dev/null');
+  await rig.shell(LARGE);
   const { child, shell: inChild } = await rig.delegate('Look');
   await inChild(commit('fix'));
   assert.match(await rig.report(child), /\n[0-9a-f]+ fix\n 1 file changed/);
 });
 
 test("commits come with new access to GitHub when the parent's has ended while its sandbox slept", async () => {
-  await using rig = await onRepository({}, GITHUB_TOKEN_MARGIN_MS + 2000);
+  // Each token is due for a new one from the start, as after an hour, and works until the test ends it.
+  await using rig = await onRepository({}, GITHUB_TOKEN_MARGIN_MS);
   const { github } = rig;
   const { child, shell: inChild } = await rig.delegate('Look');
   // The subagent builds on a commit that its parent has to get from GitHub.
@@ -264,7 +268,6 @@ test("commits come with new access to GitHub when the parent's has ended while i
   await inChild(`git pull -q --no-rebase --no-edit origin main 2>/dev/null && ${commit('fix')}`);
 
   for (const { token, readOnly } of github.minted) if (!readOnly) github.expired.add(token);
-  await setTimeout(2000);
   await sandboxFetch(rig.sandbox, '/stop', { method: 'POST', body: '{}' });
   assert.match(await rig.report(child), / fix$/m);
 });

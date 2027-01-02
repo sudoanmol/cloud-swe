@@ -1,93 +1,52 @@
-import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { Snapshot } from '@cloud-swe/protocol';
 
-import { lifecycleRig, type Rig } from '../support/lifecycle-rig.ts';
+import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { sameState } from '../support/live-client.ts';
 
-// The server looks for what a client lacks every 15 seconds, so seeing a change sooner proves it was pushed.
-const BEFORE_CHECK_MS = 5_000;
-
-async function client(rig: Rig, session: string) {
-  const stream = await rig.events(session);
-  let last = await stream.next();
-  let closed = false;
-  const waiters = new Set<() => void>();
-
-  const pump = (async () => {
-    while (!closed) {
-      last = await stream.next();
-
-      for (const waiter of waiters) waiter();
-    }
-  })().catch(() => {});
-
-  const sees = async (what: string, matches: (snapshot: Snapshot) => boolean, limit = BEFORE_CHECK_MS) => {
-    const started = Date.now();
-
-    while (!matches(last)) {
-      const remaining = limit - (Date.now() - started);
-      assert.ok(remaining > 0, `${what}: not seen within ${limit} ms`);
-
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, remaining);
-
-        const waiter = () => {
-          clearTimeout(timer);
-          waiters.delete(waiter);
-          resolve();
-        };
-
-        waiters.add(waiter);
-      });
-    }
-  };
-
-  const close = async () => {
-    closed = true;
-    stream.close();
-    await pump;
-  };
-
-  return { sees, close };
-}
-
 test('two clients stay in sync on messages, queued input, tools and renames', async () => {
-  await using rig = await lifecycleRig();
+  // The server never looks for what a client lacks while the test runs, so whatever a client sees was pushed.
+  await using rig = await lifecycleRig({ LIVE_CHECK_MS: '600000' });
 
   const session = await rig.create();
-  const clients = [await client(rig, session.id), await client(rig, session.id)];
+  const clients = [await rig.events(session.id), await rig.events(session.id)];
 
-  const both = (what: string, matches: (snapshot: Snapshot) => boolean, limit?: number) =>
-    Promise.all(clients.map((each) => each.sees(what, matches, limit)));
+  /** Waits until both have seen it, in what they hold already or in what comes next. */
+  const both = (matches: (snapshot: Snapshot) => boolean) =>
+    Promise.all(
+      clients.map(async (client) => {
+        const held = client.held();
+        if (held === undefined || !matches(held)) await client.until(matches, 30_000);
+      }),
+    );
 
   const inTranscript = (text: string) => (snapshot: Snapshot) =>
     JSON.stringify(snapshot.history.entries).includes(text);
 
   const slow = { id: 'slow', name: 'bash', arguments: { command: 'until [ -f release ]; do sleep 0.05; done' } };
   await rig.accepted(await rig.send(session.id, 'first prompt', undefined, slow));
-  await both('the prompt', inTranscript('first prompt'));
-  await both('the tool call', (snapshot) => snapshot.live.tools.some((tool) => tool.toolCallId === 'slow'));
+  await both(inTranscript('first prompt'));
+  await both((snapshot) => snapshot.live.tools.some((tool) => tool.toolCallId === 'slow'));
 
   await rig.accepted(await rig.submit(session.id, { text: 'queued prompt', mode: 'followUp' }));
 
-  await both('the queued text', (snapshot) =>
+  await both((snapshot) =>
     snapshot.session.pending.some((input) => input.mode === 'followUp' && input.text === 'queued prompt'),
   );
 
   // Release the bash tool now that both clients saw it running and queued.
   await rig.sandbox(session.workspace.id, '/file', JSON.stringify({ path: 'release', content: 'go' }));
 
-  await both('the queued message running', inTranscript('queued prompt'), 15_000);
+  await both(inTranscript('queued prompt'));
   await rig.settled(session.id);
 
   // A rename changes nothing in the transcript, so it is announced by itself.
   await rig.update(session.id, { title: 'Renamed' });
-  await both('the rename', (snapshot) => snapshot.session.title === 'Renamed');
+  await both((snapshot) => snapshot.session.title === 'Renamed');
 
   const expected = await rig.snapshot(session.id);
-  await both('the server snapshot', (snapshot) => sameState(snapshot, expected));
+  await both((snapshot) => sameState(snapshot, expected));
 
-  await Promise.all(clients.map((each) => each.close()));
+  for (const client of clients) client.close();
 });
