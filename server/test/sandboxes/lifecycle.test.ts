@@ -150,7 +150,7 @@ test('a deadline goes by what every chat in the sandbox does as it is set, and w
 });
 
 test('a sandbox paused mid-run keeps its command, which the run resumes; a paused idle sandbox shows stopped and the next tool call resumes it', async () => {
-  // Waking takes the double 1.5 seconds, which the deadline of three intervals must outlast.
+  // The deadline of three intervals must outlast a wake, also on a busy computer.
   await using rig = await lifecycleRig({ ...KEEPALIVE, KEEPALIVE_INTERVAL_SECONDS: '2' });
 
   const session = await rig.create();

@@ -96,7 +96,7 @@ async function answer(request: IncomingMessage, response: ServerResponse) {
   const ttl = action ? DockerTtl.partial().parse(await requestJson(request)).ttlSeconds : undefined;
 
   if (request.method === 'POST' && action === 'stop') boxes.stop(id.data);
-  if (request.method === 'POST' && action === 'resume') boxes.resume(id.data, ttl);
+  if (request.method === 'POST' && action === 'resume') await boxes.resume(id.data, ttl);
   if (request.method === 'POST' && action === 'ttl' && ttl) boxes.renew(id.data, ttl);
 
   const state = boxes.stateOf(id.data) ?? 'stopped';

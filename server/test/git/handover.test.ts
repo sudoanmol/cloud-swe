@@ -277,9 +277,9 @@ test('a stop while the commits are on their way takes the report back, and the n
   const { server, id, bodies } = rig;
   const { child, sandbox, shell: inChild } = await rig.delegate('Look');
   await inChild(commit('fix'));
-  // To say what changed, Git puts a file whose time is new through this filter, which takes its time.
+  // To say what changed, Git puts a file whose time is new through this filter, which goes on once it is let go.
   await inChild(
-    "echo '* filter=slow' > .git/info/attributes && git config filter.slow.clean 'touch ../packing; sleep 5; cat' && touch README",
+    "echo '* filter=slow' > .git/info/attributes && git config filter.slow.clean 'touch ../packing; until [ -e ../let-go ]; do sleep 0.05; done; cat' && touch README",
   );
   const { length } = bodies;
   const sent = server.agent(id, 'thread_send', { session: child, message: 'Report again' });
@@ -292,7 +292,7 @@ test('a stop while the commits are on their way takes the report back, and the n
     runId: run.runId,
   });
   await sent;
-  await inChild('rm .git/info/attributes');
+  await inChild('rm .git/info/attributes && touch ../let-go');
   assert.match(await rig.report(child), / fix$/m);
   const reports = bodies.slice(length).map(newReport).filter(Boolean);
   assert.equal(reports.length, 1, 'the one that was stopped never came');

@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 
 import { type Duration, Effect, Schedule } from 'effect';
 
+import type { Env } from '../env.ts';
 import { timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 import { boat } from './boat.ts';
@@ -134,12 +135,14 @@ export const sleepWorkspace = (env: ProviderKeys, made: Made) =>
 export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
   call(made, '30 seconds', (provider, signal) => provider.delete(env, made.sandboxId, signal));
 
+type Looking = ProviderKeys & Pick<Env, 'SANDBOX_LOOK_MS'>;
+
 /**
  * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At our
  * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
-export function waitingForWorkspace(env: ProviderKeys, made: Made): Effect.Effect<WorkspaceState | WorkspaceError> {
+export function waitingForWorkspace(env: Looking, made: Made): Effect.Effect<WorkspaceState | WorkspaceError> {
   const { started } = PROVIDERS[made.provider];
 
   if (started)
@@ -157,12 +160,12 @@ export function waitingForWorkspace(env: ProviderKeys, made: Made): Effect.Effec
     Effect.repeat({
       until: (state) => (state !== 'starting' && unanswered === 0) || unanswered === 5,
       times: 29,
-      schedule: Schedule.spaced('2 seconds'),
+      schedule: Schedule.spaced(env.SANDBOX_LOOK_MS),
     }),
   );
 }
 
-export const waitForWorkspace = (env: ProviderKeys, made: Made): Promise<WorkspaceState | WorkspaceError> =>
+export const waitForWorkspace = (env: Looking, made: Made): Promise<WorkspaceState | WorkspaceError> =>
   Effect.runPromise(waitingForWorkspace(env, made));
 
 /** A session's sandbox, by its workspace ID, and what the server can do in it. */

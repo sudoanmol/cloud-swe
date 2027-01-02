@@ -14,7 +14,7 @@ import { call, model, refusal, runEnded, waitFor } from '../support/rig.ts';
 import { sandboxDouble } from '../support/sandbox-double.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 
-const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50' };
+const FAST = { ROOM_RETRY_MS: '50', SANDBOX_LOOK_MS: '50', SANDBOX_STATE_CACHE_MS: '50' };
 
 const isCopyCreate = ({ method, path }: SandboxRequest, parentId: string) =>
   method === 'PUT' && /^\/workspaces\/[^/]+$/.test(path) && !path.endsWith(`/${parentId}`);

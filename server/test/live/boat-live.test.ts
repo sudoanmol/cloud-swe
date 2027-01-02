@@ -47,6 +47,7 @@ const env = {
   BOAT_SNAPSHOT,
   BOAT_IDLE_MINUTES: 15,
   TUNNELS_SOCKET,
+  SANDBOX_LOOK_MS: 2000,
 };
 
 const signal = (seconds = 20) => AbortSignal.timeout(seconds * 1000);
