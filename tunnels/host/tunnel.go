@@ -28,13 +28,16 @@ type tunnel struct {
 	id, address string
 	ctx         context.Context
 	end         context.CancelFunc
-	// Closed when hostKey is set. Until then the connection is made, but nothing is done over it.
+	// Closed when hostKey is set, or gateway. Until then the connection is made, but nothing is done over it.
 	pinned chan struct{}
 
 	// Held while the sandbox is told something. Before mu, when both are needed.
 	telling sync.Mutex
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// How the sandbox is reached, unless at an address of its own. A newer token takes the place of the last one.
+	gateway *gateway
+	// Which key the sandbox must have. Behind a gateway it is nil.
 	hostKey ssh.PublicKey
 	// The hosts that have a rule, and the port in the sandbox where connections to them go in.
 	hosts []string
@@ -65,6 +68,7 @@ const (
 var (
 	errNoAnswer = errors.New("no answer")
 	errLogin    = errors.New("no login")
+	errToken    = errors.New("the gateway lets nobody in")
 	errHostKey  = errors.New("another host key")
 	errSetup    = errors.New("not set up")
 	errLost     = errors.New("connection lost")
@@ -72,15 +76,24 @@ var (
 	errStuck    = errors.New("connection doesn't end")
 )
 
-// pin says which host key the sandbox has, and returns false when the tunnel is for another one. From the first time on the
-// tunnel is used, so that brings the hosts too.
-func (t *tunnel) pin(key ssh.PublicKey, hosts []string) bool {
+// pin says which host key the sandbox has, or which gateway knows it, and returns false when the tunnel is for another one.
+// From the first time on the tunnel is used, so that brings the hosts too.
+func (t *tunnel) pin(key ssh.PublicKey, by *gateway, hosts []string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.hostKey != nil {
-		return sameKey(t.hostKey, key)
+	select {
+	case <-t.pinned:
+		if by == nil || t.gateway == nil {
+			return by == nil && t.gateway == nil && sameKey(t.hostKey, key)
+		}
+		same := t.gateway.Address == by.Address
+		if same {
+			t.gateway = by
+		}
+		return same
+	default:
 	}
-	t.hostKey, t.hosts = key, hosts
+	t.hostKey, t.gateway, t.hosts = key, by, hosts
 	close(t.pinned)
 	return true
 }
@@ -91,6 +104,22 @@ func sameKey(a, b ssh.PublicKey) bool { return bytes.Equal(a.Marshal(), b.Marsha
 func (s *tunnels) keep(t *tunnel) {
 	defer s.forget(t)
 	limit, pause := 350*time.Millisecond, 50*time.Millisecond
+	// A gateway is always there, and further off. It is asked only once the sandbox runs, and retries quickly at first
+	// while the sandbox's SSH server finishes starting.
+	t.mu.Lock()
+	isGateway := t.gateway != nil
+	if isGateway {
+		limit, pause = 5*time.Second, 100*time.Millisecond
+	}
+	t.mu.Unlock()
+	// For an early tunnel, pinning the host key wakes a sleeping retry at once, because the provider has just confirmed the
+	// sandbox is ready and added the key.
+	var pinned <-chan struct{}
+	select {
+	case <-t.pinned:
+	default:
+		pinned = t.pinned
+	}
 	var said error
 	for began, lastUp := time.Now(), time.Now(); ; {
 		wasUp, err := s.connect(t, limit)
@@ -105,7 +134,8 @@ func (s *tunnels) keep(t *tunnel) {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "down", "reason", err)
 			said = err
 		}
-		if time.Since(lastUp) > s.patience || err == errStuck {
+		// The app server gets a new token for the next one.
+		if time.Since(lastUp) > s.patience || err == errStuck || err == errToken {
 			slog.Warn("tunnel", "sandbox", t.id, "state", "given up", "reason", err)
 			return
 		}
@@ -116,21 +146,24 @@ func (s *tunnels) keep(t *tunnel) {
 		select {
 		case <-t.ctx.Done():
 			return
+		case <-pinned:
+			pinned = nil
+			if !wasUp && !isGateway {
+				limit, pause = 350*time.Millisecond, 50*time.Millisecond
+			}
 		case <-time.After(pause):
 		}
 	}
 }
 
+// loginTime is how long a login may take, by how long a connection may.
+func loginTime(limit time.Duration) time.Duration { return min(10*limit, 10*time.Second) }
+
 // connect makes the connection and holds it until it breaks. Its errors are our own words, because they are logged.
 func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error) {
-	dialing, cancel := context.WithTimeout(t.ctx, limit)
-	defer cancel()
-	conn, err := s.proxy.connect(dialing, "tcp4", t.address)
-	if errors.Is(err, errRefused) {
-		return false, errRefused
-	}
+	conn, err := s.reach(t, limit)
 	if err != nil {
-		return false, errNoAnswer
+		return false, err
 	}
 	defer conn.Close()
 	defer context.AfterFunc(t.ctx, func() { conn.Close() })()
@@ -139,7 +172,8 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 
 	var seen ssh.PublicKey
 	// A login takes a few round trips. One that began while the sandbox started may never be answered.
-	_ = conn.SetDeadline(time.Now().Add(min(10*limit, 10*time.Second)))
+	late := time.AfterFunc(loginTime(limit), func() { conn.Close() })
+	defer late.Stop()
 	secure, offered, requests, err := ssh.NewClientConn(in, t.address, &ssh.ClientConfig{
 		// The sandbox's end changes the session's keys. If this one began it and got no answer, the library would wait for
 		// ever, also after the connection has closed.
@@ -164,7 +198,9 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 	if err != nil {
 		return false, errLogin
 	}
-	_ = conn.SetDeadline(time.Time{})
+	if !late.Stop() {
+		return false, errLogin
+	}
 	broken := make(chan struct{})
 	go func() {
 		_ = secure.Wait()
@@ -192,7 +228,7 @@ func (s *tunnels) connect(t *tunnel, limit time.Duration) (wasUp bool, err error
 		return false, errLost
 	}
 	t.mu.Lock()
-	right := sameKey(t.hostKey, seen)
+	right := t.gateway != nil || sameKey(t.hostKey, seen)
 	t.mu.Unlock()
 	if !right {
 		return false, errHostKey

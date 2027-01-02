@@ -25,17 +25,17 @@ const LOOK_MS = 10_000;
 const WRITE_MS = 2 * 60_000;
 
 /**
- * The files of every chat that works in the sandbox made for `owner` which aren't known to be in `sandbox`. Only those of
- * messages the agent was given and still has: the person can take back one that waits, and go back to before one.
+ * The files of every chat that works in the sandbox made for `owner` which aren't known to be in `workspaceId`. Only those
+ * of messages the agent was given and still has: the person can take back one that waits, and go back to before one.
  */
-function dueIn({ db }: Host, owner: string, sandbox: Sandbox): Due[] {
+function dueIn(db: StateDb, owner: string, workspaceId: string): Due[] {
   const files = db.sql.query<Due, [string, string]>(
     `SELECT id, session_id, record ->> 'name' AS name FROM attachments
      WHERE session_id = ? AND record ->> 'name' IS NOT NULL AND placed_in IS NOT ?`,
   );
 
   return sharing(db, owner).flatMap((session) => {
-    const due = files.all(session, sandbox.id);
+    const due = files.all(session, workspaceId);
     if (due.length === 0) return [];
     const { conversationId } = new SessionStore(db, session).requireSession();
     const attached = new Transcript(db, session, () => []).attached(conversationId);
@@ -43,6 +43,10 @@ function dueIn({ db }: Host, owner: string, sandbox: Sandbox): Due[] {
     return due.filter(({ id }) => attached.has(id));
   });
 }
+
+/** Whether `owner`'s sandbox still lacks an attached file that must be placed before a copy save. */
+export const hasUnplacedAttachments = (db: StateDb, owner: string, workspaceId: string) =>
+  dueIn(db, owner, workspaceId).length > 0;
 
 /** Which of the files are in the sandbox, by one look. One that is there is there in full. */
 async function present(sandbox: Sandbox, files: readonly string[]): Promise<Set<string>> {
@@ -97,7 +101,7 @@ function tell(db: StateDb, files: readonly Due[], notice: (names: string) => str
 /** Returns whether all of them are there now. What isn't is told to the agent, and tried again at its next call. */
 async function place(host: Host, owner: string, sandbox: Sandbox): Promise<boolean> {
   const { db } = host;
-  const due = dueIn(host, owner, sandbox);
+  const due = dueIn(db, owner, sandbox.id);
   if (due.length === 0) return true;
   const left = new Set(due);
   // The sandbox may be started while this looks and writes, on files of an older save. `forgetPlaced` then removes the
@@ -137,7 +141,7 @@ const placing = singleFlight<boolean>();
  * one try. It never fails the call, which may have no use for the files.
  */
 export async function placeAttachments(host: Host, owner: string, sandbox: Sandbox, signal: AbortSignal) {
-  while (dueIn(host, owner, sandbox).length > 0)
+  while (dueIn(host.db, owner, sandbox.id).length > 0)
     if (
       !(await untilAborted(
         placing.run(sandbox.id, () => place(host, owner, sandbox)),

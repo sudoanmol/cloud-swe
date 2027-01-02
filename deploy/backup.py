@@ -48,7 +48,7 @@ create_repository()
 files = DATA / "attachments"
 folders = [STAGE, *([files] if files.is_dir() else [])]
 
-# Only a server with sandboxes at Boat has these (cloud-swe-backup-tunnels.conf).
+# Only a server with sandboxes in the cloud has these (cloud-swe-backup-tunnels.conf).
 if keys := os.environ.get("CREDENTIALS_DIRECTORY"):
     folders.append(Path(keys))
 

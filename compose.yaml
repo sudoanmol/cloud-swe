@@ -9,7 +9,8 @@ services:
       - /workspace:uid=1000,gid=1000,mode=0700
       - /tmp:uid=1000,gid=1000,mode=0700
       - /run:uid=1000,gid=1000,mode=0700
-      # Where a sandbox at Boat keeps the records of its commands.
+      # Where a sandbox in the cloud keeps the records of its commands, and the note that it is being copied.
+      - /var/lib/cswe:uid=1000,gid=1000,mode=0700
       - /var/lib/cswe/commands:uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

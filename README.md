@@ -8,7 +8,7 @@ flowchart TD
     Server["Your server, one Bun process<br/>sign-in, API, one agent loop per chat"]
     Disk["SQLite and attached files<br/>chats, history, encrypted keys"]
     Models["Anthropic, Google, OpenAI or OpenCode"]
-    Sandbox["A sandbox per chat<br/>at Boat (cloud VM)"]
+    Sandbox["A sandbox per chat<br/>at Boat or InstaBox (cloud VM)"]
     GitHub["GitHub"]
 
     Client -- "HTTPS and a live socket, over Tailscale only" --> Server
@@ -26,7 +26,7 @@ It is one person's server: one GitHub account can sign in, and every device sign
    - Callback URL: `<APP_URL>/v1/auth/callback/github`. Leave "Request user authorization during installation" off, and the webhook off.
    - Repository permissions: Contents and Pull requests read and write. Add what else agents should reach with `gh`, such as Issues or Actions.
    - Nothing an agent does on GitHub asks you first. These permissions, the repositories you pick and your branch rules are the only limits, so put a ruleset on `main`.
-2. **Somewhere to run sandboxes:** a [Boat](https://boat.dev) account ([`deploy/README.md`](deploy/README.md#sandboxes-at-boat)). The standalone self-hosted VM host lives in [`sudoanmol/sandbox-host`](https://github.com/sudoanmol/sandbox-host).
+2. **Somewhere to run sandboxes:** a [Boat](https://boat.dev) or [InstaBox](https://instabox.sh) account ([`deploy/README.md`](deploy/README.md#sandboxes-in-the-cloud)). The standalone self-hosted VM host lives in [`sudoanmol/sandbox-host`](https://github.com/sudoanmol/sandbox-host).
 3. **The settings,** described in [`.env.example`](.env.example). Copy it to `.env` for a local server (`bun install`, then `bun run dev`), or follow [`deploy/README.md`](deploy/README.md) for a real one.
 4. **A way to pay for models:** an API key of Anthropic, Google, OpenAI or OpenCode, from the settings or a client, or a ChatGPT plan, which a client signs in to ([how](protocol/README.md)).
 

@@ -20,8 +20,8 @@ chmod 755 "$staging"
 
 # Only what runs there. The rest of the repository stays here.
 files=(.bun-version bunfig.toml package.json tsconfig.json bun.lock protocol server deploy)
-git cat-file -e "$release:tunnels/image/boat.sh" 2>/dev/null && boat=yes || boat=
-git archive "$release" "${files[@]}" ${boat:+tunnels/image} | tar -xf - -C "$staging"
+git cat-file -e "$release:tunnels/image/boat.sh" 2>/dev/null && cloud=yes || cloud=
+git archive "$release" "${files[@]}" ${cloud:+tunnels/image} | tar -xf - -C "$staging"
 
 # The web app is built here and goes along as its finished files, so the server installs none of its packages: their
 # names are all that the locked install there asks for.
@@ -35,8 +35,8 @@ if git cat-file -e "$release:web/package.json" 2>/dev/null; then
   rm -rf "$build"
 fi
 
-# For sandboxes at Boat, the tunnel daemon, guest redirector, and pinned sandbox-exec binary.
-if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env"; then
+# For sandboxes in the cloud, the tunnel daemon, guest redirector, and pinned sandbox-exec binary.
+if [[ $cloud ]] && ssh -n "$host" "sudo grep -qsE '^(BOAT|INSTABOX)_API_KEY=.*[[:alnum:]]' /etc/cloud-swe.env"; then
   machine=$(ssh -n "$host" uname -m)
   source=$staging/source
   mkdir "$source" "$staging/bin"
@@ -46,9 +46,9 @@ if [[ $boat ]] && ssh -n "$host" "sudo grep -qsE '^BOAT_API_KEY=.*[[:alnum:]]' /
   # The same commit gives the same program, so an update that doesn't touch it restarts nothing.
   (cd "$source/tunnels/host" && CGO_ENABLED=0 GOOS=linux GOARCH=$(sed 's/x86_64/amd64/; s/aarch64/arm64/' <<<"$machine") \
     go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$staging/bin/cloud-swe-tunnels" .)
-  # What sandboxes there start from: the snapshot is made again when one of these has changed.
+  # What sandboxes there start from: a snapshot is made again when one of these has changed.
   git ls-tree -r "$release" deploy/sandbox-exec.sh tunnels/guest/src tunnels/guest/Cargo.toml tunnels/guest/Cargo.lock \
-    tunnels/image/boat.sh tunnels/image/files/sandbox.sh tunnels/image/files/runc >"$staging/bin/recipe"
+    tunnels/image >"$staging/bin/recipe"
   rm -rf "$source"
 fi
 

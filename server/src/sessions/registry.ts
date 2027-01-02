@@ -81,6 +81,7 @@ export class Sessions implements Threads {
     });
 
     if (!made.ok || !(task.hasOwnSandbox || task.hasWorktree)) return made;
+    if ('leftOut' in made.value) return made;
 
     return success({ ...made.value, leftOut: await above.leftOut(task.asking.signal) });
   }

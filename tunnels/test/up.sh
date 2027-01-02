@@ -36,7 +36,7 @@ began=$(date +%s%N)
 up 61101 '"key.test"'
 echo "up took $((($(date +%s%N) - began) / 1000000)) ms"
 check 'the agent reaches a host with a key' 'tunnel 61101' "$(in_slice "$agents" "${key[@]}")"
-check 'a service of the system does not' '' "$(in_slice system.slice "${key[@]}" 2>/dev/null)"
+check 'so does a service of the system' 'tunnel 61101' "$(in_slice system.slice "${key[@]}")"
 check 'the agent reaches others as before' 200 "$(systemd-run --quiet --pipe --wait --collect --slice="$agents" curl -sS -o /dev/null -w '%{http_code}' https://github.com/)"
 # Without a route, the kernel refuses the connection before the firewall sees it.
 if ip -6 route get 2001:db8::1 >/dev/null 2>&1; then

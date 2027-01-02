@@ -673,7 +673,7 @@ test("a subagent's sandbox sleeps once its work was taken, never while it works,
   await using server = await ownServer({ KEEPALIVE_INTERVAL_SECONDS: '1' });
   const { rig, vm } = server;
   const { id, sandbox } = await midMerge(rig);
-  const { spent } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1, BOAT_IDLE_MINUTES: 15 }, 'docker');
+  const { spent } = sandboxTtls({ KEEPALIVE_INTERVAL_SECONDS: 1, SANDBOX_IDLE_MINUTES: 15 }, 'docker');
   const renewed: string[] = [];
 
   rig.setIntercept((request) => {

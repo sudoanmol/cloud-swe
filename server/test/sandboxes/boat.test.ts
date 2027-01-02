@@ -16,7 +16,7 @@ import { call, printed, refusal, waitFor } from '../support/rig.ts';
 import { sandboxDouble } from '../support/sandbox-double.ts';
 import { sandboxFile, sandboxRun } from '../support/sandbox-reader.ts';
 
-const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', BOAT_REST_MS: '200' };
+const FAST = { ROOM_RETRY_MS: '50', SANDBOX_STATE_CACHE_MS: '50', SANDBOX_LANDING_MS: '100', CLOUD_REST_MS: '200' };
 
 const NO_KEYS = {
   DOCKER_SANDBOX_URL: undefined,
@@ -75,7 +75,7 @@ async function withKey(rig: Rig) {
 }
 
 test('a sandbox at Boat is made and woken without logins of the account, for this server only, and runs commands', async () => {
-  await using server = await atBoat({ BOAT_SNAPSHOT: 'ours', BOAT_IDLE_MINUTES: '7' });
+  await using server = await atBoat({ BOAT_SNAPSHOT: 'ours', SANDBOX_IDLE_MINUTES: '7' });
   const { rig, double } = server;
   double.address = '192.0.2.40';
   const { id, workspace } = await rig.create(await withKey(rig));
@@ -292,7 +292,7 @@ test('a create whose answer got lost is found again, and never makes a second sa
 });
 
 test('a chat for which Boat may hold more than one sandbox gets no other one', async () => {
-  await using server = await atBoat({ BOAT_SILENT_MS: '300' });
+  await using server = await atBoat({ CLOUD_SILENT_MS: '300' });
   const { rig, double } = server;
   double.loses = true;
   // Two that carry the chat's label. Nobody can say which one is its own.
@@ -357,7 +357,7 @@ test('while Boat gives no answer the chats keep their places, and go on when it 
 });
 
 test('a chat gives up on a Boat that does not answer, and the time of the next begins when it is first', async () => {
-  await using server = await atBoat({ BOAT_SILENT_MS: '1000' });
+  await using server = await atBoat({ CLOUD_SILENT_MS: '1000' });
   const { rig, double } = server;
   const chats = [await asleep(rig, double), await asleep(rig, double)];
   double.away = true;
@@ -549,7 +549,7 @@ test('while a limit of the account is reached, the chats keep their order', asyn
 
 test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, until it does', async (t) => {
   const restMs = 1000;
-  await using server = await atBoat({ BOAT_REST_MS: String(restMs) });
+  await using server = await atBoat({ CLOUD_REST_MS: String(restMs) });
   const { rig, double } = server;
   const { id, workspace } = await asleep(rig, double);
   const other = await asleep(rig, double);
@@ -601,7 +601,7 @@ test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, u
 
 test('a first sandbox that never comes up gets fewer starts too, and is made once it can be', async (t) => {
   const restMs = 1000;
-  await using server = await atBoat({ BOAT_REST_MS: String(restMs) });
+  await using server = await atBoat({ CLOUD_REST_MS: String(restMs) });
   const { rig, double } = server;
   double.fails = true;
   const starts = () => rig.requests('POST', /sandboxes$|resume$/).length;
@@ -634,7 +634,7 @@ test('a first sandbox that never comes up gets fewer starts too, and is made onc
 });
 
 test('a sandbox that may still come up from its last start does not rest', async () => {
-  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  await using server = await atBoat({ CLOUD_REST_MS: '60000' });
   const { rig, double } = server;
   const { id, workspace } = await asleep(rig, double);
   double.fails = true;
@@ -666,7 +666,7 @@ test('a sandbox that may still come up from its last start does not rest', async
 });
 
 test('a start that is found to have failed only after its wait counts too', async () => {
-  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  await using server = await atBoat({ CLOUD_REST_MS: '60000' });
   const { rig, double } = server;
   const { id, workspace } = await asleep(rig, double);
   double.fails = true;
@@ -795,7 +795,7 @@ test('a call that waits on after the start of another call failed still says so'
 });
 
 test('a look that Boat gives no answer to starts no sandbox that rests', async () => {
-  await using server = await atBoat({ BOAT_REST_MS: '60000' });
+  await using server = await atBoat({ CLOUD_REST_MS: '60000' });
   const { rig, double } = server;
   const { id, workspace } = await rig.create();
   double.sleep(workspace.id);
@@ -1029,8 +1029,8 @@ test('keeping a chat awake takes a place in line, for as long as its run needs i
 test('the last starts are kept for messages', async () => {
   await using server = await atBoat();
   const { rig, double } = server;
-  double.left = '"ip";r=599;t=60, "starts-hour";r=10;t=3600';
   const { id, workspace } = await rig.create();
+  double.left.hour = 10;
   double.sleep(workspace.id);
 
   const refused = await refusal(await rig.api(`/v1/sessions/${id}/files`));
@@ -1050,7 +1050,7 @@ test('the last starts are kept for messages', async () => {
   assert.equal(double.starts.length, 2);
 
   // A subagent works in its parent's.
-  double.left = '"ip";r=599;t=60, "starts-minute";r=9;t=60';
+  double.left = { hour: 50, day: 11, sandboxes: 100 };
   await rig.run(
     id,
     'go',
@@ -1063,18 +1063,26 @@ test('the last starts are kept for messages', async () => {
   await rig.run(id, 'go', call('delegate_task', { title: 'Help', task: 'Work', isolation: 'sandbox', wait: true }));
   assert.match(rig.lastOutput(), /too few sandbox starts are left/);
   double.sleep(workspace.id);
-  // So few of the minute say nothing of the hour.
   assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_no_starts');
 
-  double.left = '"ip";r=599;t=60, "starts-minute";r=11;t=60';
+  // A bigger plan counts at once, and a person gets a start in any case.
+  double.left.day = 12;
   await rig.run(id, 'go', rig.bash('echo here'));
   assert.match(rig.lastOutput(), /here/);
+  double.sleep(workspace.id);
+  assert.equal((await rig.api(`/v1/sessions/${id}/files`)).status, 200);
+
+  // When nobody says how many are left, Boat refuses by itself what it doesn't allow.
+  rig.setIntercept(async (request) =>
+    request.path.endsWith('/limits') ? new Response('from a proxy', { status: 502 }) : double.intercept(request),
+  );
+  double.left.day = 0;
   double.sleep(workspace.id);
   assert.equal((await rig.api(`/v1/sessions/${id}/files`)).status, 200);
 });
 
 test('a chat gives up on Boat after a time of its own, and the agent is told why', async () => {
-  await using server = await atBoat({ BOAT_WAIT_MS: '1000', ROOM_WAIT_MS: '60000' });
+  await using server = await atBoat({ CLOUD_WAIT_MS: '1000', ROOM_WAIT_MS: '60000' });
   const { rig, double } = server;
   const { id, workspace } = await rig.create();
   double.sleep(workspace.id);
@@ -1306,7 +1314,7 @@ test('a key deleted in Settings reaches a sandbox that sleeps when it wakes', as
 });
 
 test('sandboxes are listed from every page, and one that is gone is replaced', async () => {
-  await using server = await atBoat({ BOAT_IDLE_MINUTES: '15' });
+  await using server = await atBoat({ SANDBOX_IDLE_MINUTES: '15' });
   const { rig, double } = server;
   double.pageSize = 1;
   const chats = [await rig.create(), await rig.create(), await rig.create()];
@@ -1539,7 +1547,7 @@ test('of two subagents that ask at once, only one gets the last start that is no
   const { rig, double } = server;
   const other = await asleep(rig, double);
   const { id } = await working(server);
-  double.left = '"starts-hour";r=10;t=1';
+  double.left.hour = 11;
   rig.setIntercept(async (request) => {
     double.boots = request.method === 'POST' && request.body.includes('"from":"cloud-swe-copy-');
     const response = await double.intercept(request);
@@ -1561,8 +1569,6 @@ test('of two subagents that ask at once, only one gets the last start that is no
   assert.equal(copiesOf(double).length, 1);
   assert.equal(double.boxes.size, 3);
   assert.equal((await rig.list()).sessions.length, 4);
-  // oxlint-disable-next-line tests/no-real-time-wait -- lets the 1s Boat rate-limit window expire before the next test
-  await Bun.sleep(1000);
 });
 
 for (const [cause, told, arrange] of [
@@ -1570,6 +1576,11 @@ for (const [cause, told, arrange] of [
     'Boat has no machine',
     /the sandbox service can start none now/,
     (double) => void (double.refuses = 'no_ready_machine'),
+  ],
+  [
+    'the plan allows no more at once',
+    /allows no more at once/,
+    (double) => void Object.assign(double.left, { sandboxes: 1 }),
   ],
   ['the copy may hold logins', /a copy of yours could not be made/, (double) => void (double.logins = undefined)],
   [
@@ -1654,20 +1665,9 @@ test('what a restart left of a copy goes with the next try, also with one that i
   assert.ok(typeof first !== 'string' && typeof second !== 'string');
   assert.equal(await shell(to.workspaceId, 'cat later'), 'later\n');
   assert.equal(double.boxes.size, 2);
-  double.left = '"starts-hour";r=10;t=60';
-  const wake = () => workspaces.binding(id, from.workspaceId, AbortSignal.timeout(20_000));
-  double.sleep(sandbox);
-  await wake();
+  double.left.hour = 10;
   assert.equal(await copy(), 'no_starts');
   assert.equal(double.boxes.size, 1);
-  // Nothing was asked for, so that is certain also when the delete gets no answer.
-  double.away = true;
-  assert.equal(await copy(), 'no_starts');
-  // The next test has starts again.
-  double.away = false;
-  double.left = '"starts-hour";r=50;t=60';
-  double.sleep(sandbox);
-  await wake();
 });
 
 test('the sweep deletes the names that copies of this installation left, and no others', async () => {
@@ -1689,4 +1689,49 @@ test('the sweep deletes the names that copies of this installation left, and no 
   double.saves = 'ready';
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.deepEqual([...double.names.keys()], others);
+});
+
+test('parallel subagents in one turn share a single Boat save and each gets its own copy', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id } = await working(server);
+  const task = { task: 'Work', isolation: 'sandbox', wait: true };
+  const three = ['One', 'Two', 'Three'].map((title) => call('delegate_task', { title, ...task }));
+
+  await rig.run(id, 'Go', three);
+  const copies = copiesOf(double);
+  assert.equal(double.saved.length, 1, 'all three subagents share one Boat save');
+  assert.equal(copies.length, 3);
+  assert.equal(new Set(copies.map(({ once }) => once)).size, 3, 'each copy uses its own idempotency key');
+  assert.equal(double.boxes.size, 4);
+  assert.equal(double.names.size, 0);
+});
+
+test('an early Boat save is reused by a matching batch copy and dropped when unused', async () => {
+  await using server = await atBoat();
+  const { rig, double } = server;
+  const { id, sandbox } = await working(server);
+  const { workspaces } = rig.services();
+
+  const unused = workspaces.prepareCopy(id, sandbox);
+  assert.ok(unused);
+  await waitFor(() => double.saved.length === 1, Boolean);
+  unused.release();
+  await waitFor(() => double.names.size === 0, Boolean);
+
+  const reused = workspaces.prepareCopy(id, sandbox);
+  assert.ok(reused);
+  await waitFor(() => double.saved.length === 2, Boolean);
+  reused.bind('turn-99');
+
+  const to = { sessionId: SessionId.parse(crypto.randomUUID()), workspaceId: WorkspaceId.parse(crypto.randomUUID()) };
+  const copied = await workspaces.copy({ sessionId: id, workspaceId: sandbox }, to, {
+    batch: 'turn-99',
+    prepare: async () => undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  assert.ok(typeof copied !== 'string');
+  assert.equal(double.saved.length, 2, 'copy reused the early save instead of taking a second one');
+  reused.release();
+  await waitFor(() => double.names.size === 0, Boolean);
 });

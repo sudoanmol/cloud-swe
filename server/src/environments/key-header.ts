@@ -31,6 +31,15 @@ export const HeaderFormat = z
     'Use {key} or {base64} once, as in Bearer {key}',
   );
 
+/**
+ * A format an agent may ask for. A server reads `Authorization` as a scheme, a space and the key, and some name a scheme
+ * they don't know in their error. So nothing may follow a key that is in the first word: it would be read as the scheme.
+ */
+export const KeyFormat = HeaderFormat.refine(
+  (format) => !/^ *[^ ]*\{(key|base64)\}.* /.test(format),
+  'Put the scheme before the key, as in Bearer {key}',
+);
+
 /** How most APIs take a key: as a bearer token in `Authorization`, and bare in a header of their own. */
 export const defaultFormat = (header: string) => (header.toLowerCase() === 'authorization' ? 'Bearer {key}' : '{key}');
 
@@ -53,7 +62,7 @@ export const fitsHeader = (secret: HeaderParts): boolean => HEADER_VALUE.test(he
 export const NetworkAccess = z.strictObject({
   hosts: SecretHosts,
   header: KeyHeaderName.optional(),
-  format: HeaderFormat.optional(),
+  format: KeyFormat.optional(),
 });
 
 export type NetworkAccess = z.infer<typeof NetworkAccess>;

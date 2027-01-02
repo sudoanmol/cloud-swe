@@ -37,8 +37,10 @@ test('requested network secrets reach the environment, require an environment, a
   const answer = (id: string, body: Record<string, string | string[] | true>) =>
     rig.api(`${path}/secret-requests/${id}`, body);
 
-  script.push([ask('STRIPE_KEY', { format: 'Token {key}' })], []);
+  script.push([ask('STRIPE_KEY', { format: '{key} x' }), ask('STRIPE_KEY', { format: 'Token {key}' })], []);
   const asked = await rig.run(session.id, 'Use Stripe');
+  assert.match(rig.bodies[1] ?? '', /Put the scheme before the key/);
+  assert.equal(asked.secretRequests.length, 1, 'the refused format never reached the user');
   assert.match(rig.lastOutput(), /sent to the user/);
   const [request] = asked.secretRequests;
   assert.equal(request?.state, 'pending');

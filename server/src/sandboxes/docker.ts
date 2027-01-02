@@ -144,7 +144,7 @@ export const docker: Provider = {
     keepDays: 7,
     idleSeconds: () => 600,
     activeFloorIdle: false,
-    copyDropsEphemeral: false,
+    copyLacks: [],
     room: (env) => ({
       waitMs: env.ROOM_WAIT_MS,
       silentMs: env.ROOM_SILENT_MS,

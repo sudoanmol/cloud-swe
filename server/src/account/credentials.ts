@@ -96,6 +96,7 @@ const PLATFORM_KEYS = [
   'FIRECRAWL_API_KEY',
   'GITHUB_APP_CLIENT_SECRET',
   'GITHUB_APP_PRIVATE_KEY',
+  'INSTABOX_API_KEY',
   'MASTER_KEY',
 ] as const satisfies ReadonlyArray<keyof Env>;
 

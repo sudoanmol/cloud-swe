@@ -1,6 +1,6 @@
 ---- MODULE Variables ----
 (*
-  A model of what a command finds in its sandbox at Boat: its variables, and the key that a request of its gets outside.
+  A model of what a command finds in its sandbox in the cloud: its variables, and the key that a request of its gets outside.
   Three programs hold them, and each forgets something.
 
   The cast: the app server, whose record of what it brought survives a restart, and whose memory of the headers doesn't.
@@ -16,8 +16,9 @@
 
   Code it stands for:
     server/src/environments/sync.ts    syncOnce, pushOnce, forgetEnvFile
-    server/src/sandboxes/boat.ts       openTunnel, setHeaders, headersOf, hasHeaders
-    server/src/services.ts             headersFrom, starts
+    server/src/sandboxes/cloud.ts      openTunnel, setHeaders, hasHeaders
+    server/src/sandboxes/tunnels.ts    giveTunnel, headersOf, headersFrom
+    server/src/services.ts             starts
     server/src/sessions/registry.ts    keyPush
     tunnels/host/tunnels.go            open, setHeaders
     tunnels/guest/src/up.rs            keep
@@ -45,8 +46,11 @@
   Run it: bun run verify
 
   Last confirmed against the code on 2027-01-01. That a start also forgets which attached files the sandbox has changes
-  nothing here: they are in columns of their own. Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
-  Nor do routing timeout signals through one helper in sync.ts and boat.ts.
+  nothing here: they are in columns of their own. The layer that cloud providers share keeps every step in its order.
+  At InstaBox a sandbox wakes as it was, with the list of the hosts that go through the tunnel. That is less to go wrong:
+  until the tunnel is open their requests fail, and what is on the list is written anew as it opens.
+  Polling and retrying with Effect in boat.ts, moving tunnels into tunnels/, and setting arg0 on sandbox-exec serve change no step.
+  Nor do routing timeout signals through one helper in sync.ts, cloud.ts, and boat.ts.
   Nor do the sign-in with ChatGPT and the lists of models in services.ts, whose keys never go to a tunnel,
   or the live sockets there, which only read.
 *)

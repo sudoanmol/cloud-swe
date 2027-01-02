@@ -25,7 +25,7 @@ export const EnvironmentName = z
   .brand<'EnvironmentName'>();
 
 export const RESERVED_NAMES = [
-  // Set in every sandbox (sandbox-host/image/files/sandbox.sh), so a secret can't shadow them.
+  // Set in every sandbox (tunnels/image/files/zzz-sandbox.sh), so a secret can't shadow them.
   'NODE_EXTRA_CA_CERTS',
   'REQUESTS_CA_BUNDLE',
   'SSL_CERT_FILE',
@@ -48,9 +48,9 @@ export const SecretName = z
 
 /**
  * Domains, with every host under them, a network secret may never be sent to. GitHub's carry the GitHub App's token.
- * Boat's API and its sandboxes' port URLs are under one domain, and such a URL would hand a key back to the agent.
+ * The others are the sandbox providers': the URL of a sandbox's port there would hand a key back to the agent.
  */
-const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'boat.dev'];
+const EXCLUDED_DOMAINS = ['github.com', 'githubusercontent.com', 'boat.dev', 'instabox.sh', 'instabox.tech'];
 
 /** Package registries: they would get the key with every install. */
 const EXCLUDED_HOSTS = new Set([

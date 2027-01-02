@@ -41,9 +41,10 @@ const Env = z.object({
   GITHUB_APP_CLIENT_ID: required,
   GITHUB_APP_CLIENT_SECRET: required,
   GITHUB_APP_PRIVATE_KEY: z.string().refine(isPrivateKey),
-  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), and `docker` is the test double inside
+  // Where new sandboxes are made: `boat` is Boat (sandboxes/boat.ts), `instabox` is InstaBox
+  // (sandboxes/instabox.ts), and `docker` is the test double inside
   // `bun run test`.
-  WORKSPACE_BACKEND: z.enum(['boat', 'docker']),
+  WORKSPACE_BACKEND: z.enum(['boat', 'docker', 'instabox']),
   // The default model for a session that names none, at the first provider that has it. It runs at DEFAULT_EFFORT.
   MODEL_ID: z
     .string()
@@ -62,13 +63,16 @@ const Env = z.object({
   OPENCODE_API_KEY: optional,
   DOCKER_SANDBOX_URL: optional,
   DOCKER_SANDBOX_TOKEN: optional,
-  // Boat's key, the saved snapshot that its sandboxes start from (scripts/boat-snapshot.ts), and how long one stays awake
-  // after its last use.
+  // Boat's key, and the saved snapshot that its sandboxes start from (scripts/snapshot.ts).
   BOAT_API_KEY: optional,
   BOAT_SNAPSHOT: z.string().default('cloud-swe'),
-  // Never shorter than what a run asks for each time (sandboxes/settings.ts).
-  BOAT_IDLE_MINUTES: positive(15).refine((minutes) => minutes >= 6, 'must be 6 or more'),
-  // Where the service answers that holds the tunnels to sandboxes at Boat (deploy/cloud-swe-tunnels.service).
+  // The same for InstaBox.
+  INSTABOX_API_KEY: optional,
+  INSTABOX_SNAPSHOT: z.string().default('cloud-swe'),
+  // How long a sandbox in the cloud stays awake after its last use. Never shorter than what a run asks for each time
+  // (sandboxes/settings.ts).
+  SANDBOX_IDLE_MINUTES: positive(15).refine((minutes) => minutes >= 6, 'must be 6 or more'),
+  // Where the service answers that holds the tunnels to sandboxes in the cloud (deploy/cloud-swe-tunnels.service).
   TUNNELS_SOCKET: z.string().default('/run/cloud-swe-tunnels/api.sock'),
   // Enables the web_search and web_fetch tools; never enters a sandbox.
   FIRECRAWL_API_KEY: optional,
@@ -81,15 +85,15 @@ const Env = z.object({
   // How long a sandbox may take to turn up at the provider when its create got no clear answer (sandboxes/provision.ts).
   SANDBOX_LANDING_MS: positive(5_000),
   // How often the first chat in line asks for a sandbox again, unless the provider says when, and how long any waits: for
-  // memory on our own server, and for Boat (sandboxes/room.ts), whose key of a create is good for 24 hours. A provider
-  // that doesn't answer is asked for the shorter time (`SILENT`). A sandbox at Boat that got two starts and didn't come
-  // up is left alone for `BOAT_REST_MS`, and for longer after each further start.
+  // memory on our own server, and for a provider in the cloud (sandboxes/room.ts), where the key of a create is good for 24
+  // hours at least. One that doesn't answer is asked for the shorter time (`SILENT`). A sandbox in the cloud that got two
+  // starts and didn't come up is left alone for `CLOUD_REST_MS`, and for longer after each further start.
   ROOM_RETRY_MS: positive(3_000),
   ROOM_WAIT_MS: positive(600_000),
   ROOM_SILENT_MS: positive(60_000),
-  BOAT_WAIT_MS: positive(23 * 3_600_000),
-  BOAT_SILENT_MS: positive(600_000),
-  BOAT_REST_MS: positive(300_000),
+  CLOUD_WAIT_MS: positive(23 * 3_600_000),
+  CLOUD_SILENT_MS: positive(600_000),
+  CLOUD_REST_MS: positive(300_000),
   COMMAND_SILENCE_MS: positive(15_000),
   COMMAND_STOP_MS: positive(5_000),
   COMMAND_RECONCILE_MS: positive(5_000),
@@ -132,7 +136,9 @@ export function readEnv(source: Readonly<Record<string, string | undefined>>): E
   const names = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
   // Nobody should land on a backend without having chosen it.
-  const choices = names.has('WORKSPACE_BACKEND') ? '. WORKSPACE_BACKEND is where sandboxes run: `boat`' : '';
+  const choices = names.has('WORKSPACE_BACKEND')
+    ? '. WORKSPACE_BACKEND is where sandboxes run: `boat` or `instabox`'
+    : '';
 
   throw new Error(`Missing or malformed settings: ${[...names].join(', ')}${choices}`);
 }

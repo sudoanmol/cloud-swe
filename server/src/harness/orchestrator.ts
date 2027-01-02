@@ -132,10 +132,10 @@ One that changes files begins at your last commit, so commit first what it needs
 Its report comes to you as a message, also after you ended your turn, so don't wait or ask for it. With \`wait\` this call returns it instead, unless the user writes first.`,
     parameters: z.object({
       title: SessionTitle.describe('A few words that name the task'),
-      task: z.string().trim().min(1).max(50_000),
       isolation: z
         .enum(['shared', 'sandbox', 'worktree'])
         .describe('`shared` for one that changes nothing, and as a rule `sandbox` for one that changes files'),
+      task: z.string().trim().min(1).max(50_000),
       wait: z.boolean().default(false).describe('Return only when it is done, with its report'),
       model: z
         .string()

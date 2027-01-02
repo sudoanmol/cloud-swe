@@ -8,7 +8,9 @@ import { logCallFailed } from '../lib/errors.ts';
 import { boat } from './boat.ts';
 import { docker } from './docker.ts';
 import { isShortage, WorkspaceError } from './errors.ts';
+import { instabox } from './instabox.ts';
 import type {
+  CopyPrep,
   CopyRequest,
   CreateStamp,
   ListedSandbox,
@@ -21,7 +23,7 @@ import type {
 } from './provider.ts';
 import type { SessionCreation, WorkspaceEntry, WorkspaceProvider } from './store.ts';
 
-const PROVIDERS = { boat, docker } satisfies Record<WorkspaceProvider, Provider>;
+const PROVIDERS = { boat, docker, instabox } satisfies Record<WorkspaceProvider, Provider>;
 
 export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => PROVIDERS[provider].policy;
 
@@ -29,6 +31,7 @@ export const providerPolicy = (provider: WorkspaceProvider): ProviderPolicy => P
 export const configuredProviders = (env: ProviderKeys): WorkspaceProvider[] => [
   ...(env.DOCKER_SANDBOX_URL && env.DOCKER_SANDBOX_TOKEN ? (['docker'] as const) : []),
   ...(env.BOAT_API_KEY ? (['boat'] as const) : []),
+  ...(env.INSTABOX_API_KEY ? (['instabox'] as const) : []),
 ];
 
 /** A sandbox where it was made, which need not be where new ones are. The rest is for the log. */
@@ -86,12 +89,13 @@ export const listSandboxes = (
     ),
   );
 
-/** Whether the provider has starts left for what no person asked for. */
-export const hasSpareStart = (provider: WorkspaceProvider) => PROVIDERS[provider].hasSpareStart?.() ?? true;
+/** Whether the provider has starts left for what no person asked for. When nobody can say, it refuses by itself. */
+export const hasSpareStart = async (env: ProviderKeys, provider: WorkspaceProvider, kind: 'creates' | 'wakes') =>
+  (await PROVIDERS[provider].hasSpareStart?.(env, kind, timeoutSignal(6000)).catch(() => true)) ?? true;
 
 /**
- * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. Boat makes one
- * after the other, each in up to a minute.
+ * Copies a sandbox, which must be awake, at the provider it was made at, and returns the ID of the copy. In the cloud one
+ * is made after the other, each in up to a minute.
  */
 export const copyWorkspace = (
   env: ProviderKeys,
@@ -104,6 +108,10 @@ export const copyWorkspace = (
     PROVIDERS[from.provider].policy.timeouts.copy,
     (provider, signal) => provider.copy(env, { ...request, from: from.sandboxId }, AbortSignal.any([signal, stopped])),
   );
+
+/** Starts preparing a copy's save early at providers where that saves time without consuming a start. */
+export const prepareCopyWorkspace = (env: ProviderKeys, from: Made, installationId: string): CopyPrep | undefined =>
+  PROVIDERS[from.provider].prepareCopy?.(env, from.sandboxId, installationId, from.sessionId);
 
 /** Deletes what copies that were cut off left at a provider, besides the sandboxes, which `listSandboxes` has. */
 export const tidyCopies = (env: ProviderKeys, at: WorkspaceProvider, installationId: string) =>
@@ -123,7 +131,7 @@ export const renewWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number
 
 const ALONE: Resuming = { aside: (wait) => wait(), goesBack: () => undefined };
 
-/** Boat wakes a sandbox only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
+/** One that still falls asleep wakes only once it is saved, which takes as long as its files need. That is waited for in `aside`. */
 export const resumeWorkspace = (env: ProviderKeys, made: Made, ttlSeconds: number, resuming: Resuming = ALONE) =>
   call(made, PROVIDERS[made.provider].policy.timeouts.resume, (provider, signal) =>
     provider.resume(env, made.sandboxId, ttlSeconds, signal, resuming),
@@ -138,8 +146,8 @@ export const deleteWorkspace = (env: ProviderKeys, made: Made) =>
 type Looking = ProviderKeys & Pick<Env, 'SANDBOX_LOOK_MS'>;
 
 /**
- * Waits until the sandbox can be used, and returns the state it has then. Boat can take minutes to find a machine. At our
- * own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
+ * Waits until the sandbox can be used, and returns the state it has then. A provider in the cloud can take minutes to find a
+ * machine. At our own server this inspects until the state leaves `starting`; after 30 inspections it gives up and reports the last state it saw. An
  * inspection without an answer says nothing about the sandbox, so only the fifth in a row counts.
  */
 export function waitingForWorkspace(env: Looking, made: Made): Effect.Effect<WorkspaceState | WorkspaceError> {

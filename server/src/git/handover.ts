@@ -12,7 +12,7 @@ import { timeoutSignal, untilAborted } from '../lib/concurrency.ts';
 import { logFault, renderMessage } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
-import { MAX_TRANSFER_BYTES } from '../sandboxes/provider.ts';
+import { FileError, MAX_TRANSFER_BYTES } from '../sandboxes/provider.ts';
 import { atLastCommit, IN_COPY } from './worktree.ts';
 
 // Commits go between an agent's sandbox and its subagent's as a Git bundle: a file with the commits that
@@ -118,19 +118,16 @@ async function pack(sandbox: Sandbox, { path, start }: Given, signal: AbortSigna
   }
 }
 
-/**
- * What a subagent that begins at this chat's last commit doesn't have, in words for the agent. Undefined when that is
- * nothing. It only looks: the agent may be using Git right now, so not even the index changes.
- */
-export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<string | undefined> {
-  const { baseUrl, repos } = host.store.repos();
-  const path = repos.find(({ url }) => url === baseUrl)?.path ?? '';
-  // The subagent is made, and its parent waits: after a restart the sandbox may have to be woken, or be out of reach.
+/** Lists uncommitted changes in an already-open sandbox clone without touching its index. */
+export async function leftOutFrom(
+  sandbox: Sandbox,
+  path: string,
+  stopped: AbortSignal,
+  chatId: string,
+): Promise<string | undefined> {
   const signal = within(stopped);
 
   try {
-    const sandbox = await toolWorkspace(host, signal);
-
     const script = [
       'set -eo pipefail',
       // What a login shell's profile printed ends here.
@@ -148,6 +145,26 @@ export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<str
     const paths = stdout.split('\n').at(-1);
 
     return paths ? `It began at your last commit, so these changes of yours aren't there: ${paths}.` : undefined;
+  } catch (error) {
+    stopped.throwIfAborted();
+    logFault('Uncommitted changes not listed', error, { chat: chatId });
+
+    return "It began at your last commit. Whether you have changes that aren't committed, and so aren't there, could not be checked.";
+  }
+}
+
+/**
+ * What a subagent that begins at this chat's last commit doesn't have, in words for the agent. Undefined when that is
+ * nothing. It only looks: the agent may be using Git right now, so not even the index changes.
+ */
+export async function leftOut(host: ToolHost, stopped: AbortSignal): Promise<string | undefined> {
+  const { baseUrl, repos } = host.store.repos();
+  const path = repos.find(({ url }) => url === baseUrl)?.path ?? '';
+  // The subagent is made, and its parent waits: after a restart the sandbox may have to be woken, or be out of reach.
+  const signal = within(stopped);
+
+  try {
+    return await leftOutFrom(await toolWorkspace(host, signal), path, stopped, host.store.id);
   } catch (error) {
     stopped.throwIfAborted();
     logFault('Uncommitted changes not listed', error, { chat: host.store.id });
@@ -203,8 +220,14 @@ export async function startInCopy(
 
 async function upload(sandbox: Sandbox, name: string, bundle: Uint8Array, signal?: AbortSignal): Promise<string> {
   const file = platformPath(await sandbox.root(), name);
-  await sandbox.mkdir(posix.dirname(file), within(signal));
-  await sandbox.write(file, bundle, within(signal), MAX_TRANSFER_BYTES);
+
+  try {
+    await sandbox.write(file, bundle, within(signal), MAX_TRANSFER_BYTES);
+  } catch (error) {
+    if (!(error instanceof FileError && error.code === 'not_found')) throw error;
+    await sandbox.mkdir(posix.dirname(file), within(signal));
+    await sandbox.write(file, bundle, within(signal), MAX_TRANSFER_BYTES);
+  }
 
   return file;
 }
@@ -293,8 +316,14 @@ const findPlace = (branch: string, commit: string) => [
   'echo "free $name"',
 ];
 
-/** Loads a bundle into the chat's clone as a branch. */
-async function load(
+const listSummary = (name: string) => [
+  `git log --oneline -${LISTED_COMMITS} ${quote(`HEAD..${name}`)}`,
+  // Histories that share nothing have no such difference.
+  `git diff --shortstat ${quote(`HEAD...${name}`)} 2>/dev/null || true`,
+];
+
+/** Loads a bundle into the chat's clone as a branch, deletes the bundle, and returns the commit summary. */
+async function loadAndList(
   host: ToolHost,
   sandbox: Sandbox,
   target: { path: string; name: string; file: string; ref: string },
@@ -304,15 +333,17 @@ async function load(
   const into = [`refs/heads/${name}`, `${BROUGHT}/${name}`].map((to) => quote(`+${ref}:${to}`)).join(' ');
   // The agent may be using Git right now, and what it fetched last stays what it fetched last.
   const fetch = `git fetch -q --no-tags --no-write-fetch-head ${quote(file)} ${into}`;
+  const after = [`rm -f ${quote(file)}`, ...listSummary(name)];
 
   try {
-    await inClone(sandbox, path, [fetch], signal);
+    return await inClone(sandbox, path, [`${fetch} || exit 1`, ...after], signal);
   } catch {
     signal.throwIfAborted();
     // The subagent may build on commits that GitHub has and this clone hasn't seen.
     await syncSandbox(host, sandbox);
     const origin = 'GIT_TERMINAL_PROMPT=0 timeout 30 git fetch -q --no-write-fetch-head origin';
-    await inClone(sandbox, path, [`${origin} || exit 1`, fetch], signal);
+
+    return inClone(sandbox, path, [`${origin} || exit 1`, `${fetch} || exit 1`, ...after], signal);
   }
 }
 
@@ -333,27 +364,21 @@ async function unpack(
   if (merged) return `Your checkout ~/${path} has all that it committed.`;
   if (!name) throw new Error(`Your clone ~/${path} could not be looked at`);
 
+  let listed: string;
+
   if (found === 'free') {
     // One name for each subagent, so a server that dies here leaves no second file.
     const file = await upload(sandbox, `brought-${id}.bundle`, packed.bundle, signal);
 
     try {
-      await load(host, sandbox, { path, name, file, ref: packed.ref }, signal);
-    } finally {
+      listed = await loadAndList(host, sandbox, { path, name, file, ref: packed.ref }, signal);
+    } catch (error) {
       await sandbox.exec(`rm -f ${quote(file)}`, 5_000).catch(() => undefined);
+      throw error;
     }
+  } else {
+    listed = await inClone(sandbox, path, listSummary(name), signal);
   }
-
-  const listed = await inClone(
-    sandbox,
-    path,
-    [
-      `git log --oneline -${LISTED_COMMITS} ${quote(`HEAD..${name}`)}`,
-      // Histories that share nothing have no such difference.
-      `git diff --shortstat ${quote(`HEAD...${name}`)} 2>/dev/null || true`,
-    ],
-    signal,
-  );
 
   const why =
     name === branch ? '' : ` \`${branch}\` is open in a worktree or has commits of yours, so it is as it was.`;

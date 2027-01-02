@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -910,4 +911,238 @@ func TestCallsReachTheHelperThroughTheTunnel(t *testing.T) {
 	if strings.Contains(b.log.String(), planted) {
 		t.Error("the log repeats what a sandbox said")
 	}
+}
+
+// A door is a gateway: it lets in whoever knows the token, and connects them to one machine.
+type door struct {
+	gateway
+	mu     sync.Mutex
+	conns  []*ssh.ServerConn
+	wanted []string
+	token  string
+}
+
+func newDoor(t *testing.T, token string, behind *machine) *door {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	key := newKey(t)
+	d := &door{token: token, gateway: gateway{Address: listener.Addr().String(), Token: token, Fingerprint: ssh.FingerprintSHA256(key.PublicKey())}}
+	t.Cleanup(func() { listener.Close(); d.cut() })
+	config := &ssh.ServerConfig{NoClientAuth: true, NoClientAuthCallback: func(who ssh.ConnMetadata) (*ssh.Permissions, error) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if who.User() != d.token {
+			return nil, errLogin
+		}
+		return nil, nil
+	}}
+	config.AddHostKey(key)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				server, offered, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					return
+				}
+				d.mu.Lock()
+				d.conns = append(d.conns, server)
+				d.mu.Unlock()
+				go ssh.DiscardRequests(requests)
+				for one := range offered {
+					var to struct {
+						Host       string
+						Port       uint32
+						Origin     string
+						OriginPort uint32
+					}
+					_ = ssh.Unmarshal(one.ExtraData(), &to)
+					d.mu.Lock()
+					d.wanted = append(d.wanted, one.ChannelType()+" "+net.JoinHostPort(to.Host, strconv.Itoa(int(to.Port))))
+					d.mu.Unlock()
+					far, err := net.Dial("tcp4", behind.address)
+					if err != nil {
+						_ = one.Reject(ssh.ConnectionFailed, "")
+						continue
+					}
+					channel, asked, err := one.Accept()
+					if err != nil {
+						return
+					}
+					go ssh.DiscardRequests(asked)
+					go func() { _, _ = io.Copy(channel, far); channel.Close() }()
+					go func() { _, _ = io.Copy(far, channel); far.Close() }()
+				}
+			}()
+		}
+	}()
+	return d
+}
+
+func (d *door) cut() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, conn := range d.conns {
+		conn.Close()
+	}
+}
+
+func (d *door) allow(token string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.token = token
+}
+
+func (b *tunnelBench) openBehind(id string, by gateway, headers rules) *httptest.ResponseRecorder {
+	return b.ask("PUT", id, object{"address": "127.0.0.1:2222", "gateway": by, "headers": headers})
+}
+
+func TestATunnelGoesThroughAGateway(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	m := newMachine(t)
+	d := newDoor(t, "made-up-token", m)
+	if w := b.openBehind("one", d.gateway, keyed("first")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if got := said(t, b.from(m, true), "https://api.test/"); got != "first" {
+		t.Errorf("got %q", got)
+	}
+	if w := b.ask("GET", "one/file?path=/a", ""); w.Body.String() != "hello" {
+		t.Errorf("a file: %d %s", w.Code, w.Body)
+	}
+	if want := []string{"direct-tcpip 127.0.0.1:2222"}; !slices.Equal(d.wanted, want) {
+		t.Errorf("the gateway was asked for %v", d.wanted)
+	}
+
+	// It comes back by itself, with the token of the last open, which made no new connection.
+	newer := d.gateway
+	newer.Token = "a-newer-token"
+	if w := b.openBehind("one", newer, keyed("second")); w.Code != http.StatusOK || len(d.wanted) != 1 {
+		t.Errorf("open again: %d, %v", w.Code, d.wanted)
+	}
+	d.allow(newer.Token)
+	d.cut()
+	eventually(t, "the tunnel is back", func() bool { _, times := m.lastTold(); return times == 2 })
+	eventually(t, "it has the last key", func() bool { return said(t, b.from(m, true), "https://api.test/") == "second" })
+
+	// One whose token is over is given up at once, so that the next call gets another one.
+	d.allow("yet another one")
+	d.cut()
+	eventually(t, "it is given up", func() bool { return b.ask("GET", "one/file?path=/a", "").Code == http.StatusConflict })
+	if log := b.log.String(); strings.Contains(log, "token\"") || strings.Contains(log, d.Token) || strings.Contains(log, newer.Token) {
+		t.Errorf("a token is in the log: %s", log)
+	}
+}
+
+func TestAGatewayMustBeTheRightOne(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	b.tunnels.patience = 300 * time.Millisecond
+	m := newMachine(t)
+	d := newDoor(t, "made-up-token", m)
+	other := d.gateway
+	other.Fingerprint = ssh.FingerprintSHA256(newKey(t).PublicKey())
+	if w := b.openBehind("one", other, keyed("first")); w.Code == http.StatusOK {
+		t.Error("a tunnel through somebody else")
+	}
+	if len(d.conns) != 0 || m.conn != nil {
+		t.Error("somebody else got the token")
+	}
+	for what, wrong := range map[string]object{
+		"no token":       {"address": "127.0.0.1:2222", "gateway": gateway{Address: d.Address, Fingerprint: d.Fingerprint}, "headers": rules{}},
+		"no fingerprint": {"address": "127.0.0.1:2222", "gateway": gateway{Address: d.Address, Token: d.Token}, "headers": rules{}},
+		"a key as well":  {"address": "127.0.0.1:2222", "gateway": d.gateway, "hostKey": hostKeyOf(m), "headers": rules{}},
+		"neither":        {"address": "127.0.0.1:2222", "headers": rules{}},
+	} {
+		if w := b.ask("PUT", "two", wrong); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", what, w.Code)
+		}
+	}
+}
+
+func TestPinningAnEarlyTunnelWakesRetryAtOnce(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	// Reject auth once so keep() enters a retry pause, then allow auth right before open() pins the host key.
+	var allow atomic.Bool
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	m := &machine{t: t, address: listener.Addr().String(), hostKey: newKey(t), listener: listener}
+	t.Cleanup(func() {
+		listener.Close()
+		m.cut()
+	})
+	var tries atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				tries.Add(1)
+				if !allow.Load() {
+					conn.Close()
+					return
+				}
+				m.serve(conn)
+			}()
+		}
+	}()
+	b.ask("PUT", "one/early", object{"address": m.address})
+	eventually(t, "early try", func() bool { return tries.Load() >= 1 })
+	allow.Store(true)
+	since := time.Now()
+	if w := b.open("one", m, keyed("first")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if took := time.Since(since); took > 500*time.Millisecond {
+		t.Errorf("open took %v after pinning", took)
+	}
+	b.ask("DELETE", "one", "")
+	ends(t)
+}
+
+func TestAGatewayRetriesQuicklyAtStart(t *testing.T) {
+	b := newTunnelBench(t, repeatsKey)
+	m := newMachine(t)
+	// Reject the first dial from the gateway so keep() retries once with the initial 100ms pause.
+	orig := m.address
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { listener.Close() })
+	var dials atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				if dials.Add(1) == 1 {
+					conn.Close()
+					return
+				}
+				real, err := net.Dial("tcp4", orig)
+				if err != nil {
+					conn.Close()
+					return
+				}
+				go func() { _, _ = io.Copy(real, conn); real.Close() }()
+				_, _ = io.Copy(conn, real)
+				conn.Close()
+			}()
+		}
+	}()
+	d := newDoor(t, "made-up-token", &machine{address: listener.Addr().String()})
+	since := time.Now()
+	if w := b.openBehind("one", d.gateway, keyed("first")); w.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", w.Code, w.Body)
+	}
+	if took := time.Since(since); took > 700*time.Millisecond {
+		t.Errorf("gateway retry took %v", took)
+	}
+	b.ask("DELETE", "one", "")
+	ends(t)
 }
