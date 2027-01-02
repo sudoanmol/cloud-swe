@@ -108,7 +108,7 @@ test("GET /v1/models has each provider's own list for the key it has, as far as 
 });
 
 test('a provider that gives no list has the models it had, or else all that the server knows, and is asked again soon', async () => {
-  let now = Date.now();
+  let now = Date.UTC(2026, 0, 1);
   const clock = {
     ...Effect.runSync(Clock.Clock),
     currentTimeMillisUnsafe: () => now,

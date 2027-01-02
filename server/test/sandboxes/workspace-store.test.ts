@@ -36,7 +36,7 @@ const entry = ({ workspaceId, sessionId }: ReturnType<typeof admitted>, state: W
     provider: 'docker',
     sandboxId: workspaceId,
     state,
-    lastActiveAt: new Date().toISOString(),
+    lastActiveAt: '2026-01-01T00:00:00.000Z',
   });
 
 test('a create without an answer is remembered for a day, or until the sandbox has its row', (t) => {

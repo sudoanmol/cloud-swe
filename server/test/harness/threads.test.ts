@@ -226,6 +226,7 @@ test('a message to a subagent whose task was stopped begins a new one, so a rewi
   // By then the subagent works on it.
   db.sql.run("UPDATE thread_deliveries SET status = 'delivered'");
   t.mock.timers.tick(1);
+  // oxlint-disable-next-line tests/no-wall-clock -- reads the mocked clock enabled by mock.timers.
   const between = new Date().toISOString();
   t.mock.timers.tick(1);
   says('And the docs');

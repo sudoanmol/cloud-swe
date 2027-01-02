@@ -115,6 +115,7 @@
     {
       "files": ["web/e2e/speed.e2e.ts"],
       "rules": {
+        "tests/no-frame-waits": "off",
         "tests/no-wall-clock": "off"
       }
     },

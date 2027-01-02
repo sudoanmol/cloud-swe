@@ -49,6 +49,7 @@ const waits = (rig: Rig, id: string) =>
 const restsFor = (rig: Rig, id: string, ms: number) =>
   waitFor(
     () => rig.session(id),
+    // oxlint-disable-next-line tests/no-wall-clock -- callers freeze Date with mock.timers; Date.now() reads the frozen clock
     ({ workspace: { wait } }) => wait?.for === 'sandbox' && Date.parse(wait.nextTryAt ?? '') === Date.now() + ms,
   );
 
@@ -168,7 +169,7 @@ test('a new sandbox that Boat lets nobody log in to is kept, and used once it do
   );
   const { id, workspace } = await rig.begin();
   await waitFor(tried, (times) => times >= 2);
-  // A quiet period: nothing else is made in its place.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming no second sandbox is created while sshkey is refused
   await Bun.sleep(300);
   isRefused = false;
   await rig.run(id, 'go', rig.bash('echo mine > kept'));
@@ -366,6 +367,7 @@ test('a chat gives up on a Boat that does not answer, and the time of the next b
       await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('true')));
       await rig.settled(id);
 
+      // oxlint-disable-next-line tests/no-wall-clock -- measures real-server BOAT_SILENT_MS gap between queued chats
       return Date.now();
     }),
   );
@@ -448,6 +450,7 @@ test('chats that wait say for what and until when, nobody asks before, and those
     await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo done > made')));
     const { wait } = (await waits(rig, id)).workspace;
     assert.equal(wait?.for, 'machine');
+    // oxlint-disable-next-line tests/no-wall-clock -- checks live server wait.since against current time
     assert.ok(Date.parse(wait.since) <= Date.now());
   }
 
@@ -468,8 +471,9 @@ test('chats that wait say for what and until when, nobody asks before, and those
   await waitFor(asked, (count) => count > before);
   const { wait } = (await rig.session(second.id)).workspace;
   assert.equal(wait?.for, 'starts');
+  // oxlint-disable-next-line tests/no-wall-clock -- checks live server retryAfter deadline against current time
   assert.ok(Date.parse(wait.nextTryAt ?? '') > Date.now() + 1_000_000);
-  // A quiet period: nothing is asked for before then.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming no start is requested before retryAfter
   await Bun.sleep(300);
   assert.equal(asked(), before + 1);
 
@@ -638,6 +642,7 @@ test('a sandbox that may still come up from its last start does not rest', async
     if (request.path.endsWith('/resume') && double.starts.length === 2) double.fails = false;
     if (!isStuck || !request.path.endsWith('/sshkey')) return double.intercept(request);
     logins += 1;
+    // oxlint-disable-next-line tests/no-real-time-wait -- simulates slow 502 response so second caller overlaps
     await Bun.sleep(200);
 
     return new Response('from a proxy', { status: 502 });
@@ -932,10 +937,12 @@ test('a sandbox that was made and failed is no sign that Boat has machines again
   }
 
   const renewed = () => rig.requests('PATCH', new RegExp(`/${double.of(awake.workspace.id)?.id}$`)).length;
+  // oxlint-disable-next-line tests/no-wall-clock -- measures outage quiet window against live server
   const started = Date.now();
   await waitFor(renewed, (count) => count >= 1);
-  // A quiet period: the outage renews each awake sandbox once, and the refused chats don't start in a loop.
+  // oxlint-disable-next-line tests/no-wall-clock -- computes remaining time in outage quiet window
   const left = 4000 - (Date.now() - started);
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period verifying outage renews awake sandbox once and does not loop
   if (left > 0) await Bun.sleep(left);
   assert.equal(renewed(), 1, 'it is one outage');
   assert.ok(double.starts.length < 20, `${double.starts.length} starts were asked for`);
@@ -1541,7 +1548,7 @@ test('of two subagents that ask at once, only one gets the last start that is no
   const both = ['One', 'Two'].map((title) => call('delegate_task', { title, ...task }));
   await rig.accepted(await rig.send(id, 'Go', undefined, both));
   await waitFor(() => copiesOf(double).length === 1, Boolean);
-  // A quiet period: this server refuses the second one without asking Boat.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming second subagent is refused locally without asking Boat
   await Bun.sleep(300);
   // So nobody has to pause while the first one still starts.
   const log = await printed(async () => void (await rig.run(other.id, 'Go', rig.bash('echo here'))), /Run ended/);
@@ -1551,7 +1558,7 @@ test('of two subagents that ask at once, only one gets the last start that is no
   assert.equal(copiesOf(double).length, 1);
   assert.equal(double.boxes.size, 3);
   assert.equal((await rig.list()).sessions.length, 4);
-  // The next test may have starts again.
+  // oxlint-disable-next-line tests/no-real-time-wait -- lets the 1s Boat rate-limit window expire before the next test
   await Bun.sleep(1000);
 });
 
@@ -1604,7 +1611,7 @@ test('a chat that is stopped while Boat makes a copy for it leaves none', async 
   const { runId } = await rig.accepted(await rig.send(id, 'Go', undefined, delegate));
   await asked.promise;
   await rig.cancelled(await rig.cancel(id, runId));
-  // Long enough for the stop to have given up on the copy, if it could, before Boat has made it.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming cancel waits instead of abandoning in-flight copy
   await Bun.sleep(200);
   answered.resolve();
   assert.equal((await rig.settled(id)).run.kind, 'cancelled');

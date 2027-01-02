@@ -101,6 +101,7 @@ test('real generations retry, fail and report their code without saving provider
   await submit();
   const retrying = await until((run) => run.kind === 'retrying');
   assert.equal(retrying.run.kind === 'retrying' && retrying.run.code, 'rate_limited');
+  // oxlint-disable-next-line tests/no-wall-clock -- checks live server retry nextAttemptAt against current time
   assert.ok(retrying.run.kind === 'retrying' && Date.parse(retrying.run.nextAttemptAt) > Date.now() - 5000);
   assert.equal((await settled()).run.kind, 'completed');
   assert.equal(calls, 2);

@@ -205,10 +205,13 @@ test('a session lasts 30 days from its last use', async () => {
   const day = 86_400_000;
   const expiry = () => sql.query<{ expires_at: number }, []>('SELECT expires_at FROM auth_sessions').get()?.expires_at;
 
+  // oxlint-disable-next-line tests/no-wall-clock -- writes expiry relative to the live server's real clock.
   sql.query('UPDATE auth_sessions SET expires_at = ?').run(Date.now() + day);
   assert.equal((await list(server, clientToken)).status, 200);
+  // oxlint-disable-next-line tests/no-wall-clock -- verifies renewal relative to the live server's real clock.
   assert.ok((expiry() ?? 0) > Date.now() + 29 * day, 'using a session renews it');
 
+  // oxlint-disable-next-line tests/no-wall-clock -- sets session expired against the live server's real clock.
   sql.query('UPDATE auth_sessions SET expires_at = ?').run(Date.now() - 1);
   assert.equal((await list(server, clientToken)).status, 401);
 });

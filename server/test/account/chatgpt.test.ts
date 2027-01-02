@@ -200,6 +200,7 @@ test('chats share one renewal of the tokens, try it again when OpenAI is down, a
   assert.ok(model);
   const say = () =>
     models.completeSimple(model, { messages: [{ role: 'user', content: 'Hi', timestamp: 0 }] }, { maxTokens: 100 });
+  // oxlint-disable-next-line tests/no-wall-clock -- marks token expired against the live credentials clock.
   const expire = () => rig.credentials().signIn({ ...TOKENS, refresh: 'secret-old', expires: Date.now() - 1 });
 
   await expire();
@@ -268,6 +269,7 @@ test('signing out ends a sign-in under way, also one that OpenAI is about to ans
 
 test('a server that stops while tokens are renewed saves the new ones first', async () => {
   await using rig = await signInRig();
+  // oxlint-disable-next-line tests/no-wall-clock -- marks token expired against the live credentials clock.
   await rig.credentials().signIn({ ...TOKENS, refresh: 'secret-old', expires: Date.now() - 1 });
   const models = sessionModels(rig.credentials(), noImages);
   const model = models.getModel('chatgpt', 'gpt-6.2-sol');
@@ -284,7 +286,7 @@ test('a server that stops while tokens are renewed saves the new ones first', as
   await answer.catch(() => undefined);
 
   const restarted = rig.server.restart();
-  // Long enough for a server that doesn't wait to have closed its database.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet window proving shutdown waits for token renewal before closing DB.
   await Bun.sleep(100);
   openAi.answer();
   await restarted;

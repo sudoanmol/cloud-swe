@@ -1,84 +1,6 @@
 // The lint rules `tests/*`: what makes a test pass or fail with the load of the machine, and what is turned off without
 // a word. `.oxlintrc.json` says which files each rule reads. Adapted from T3 Code's oxlint plugin.
 
-import { relative } from 'node:path';
-
-// TEMPORARY_AUDIT_ALLOWLIST: files that broke a rule on the day it came. Delete the list, and `allowed` with it, once
-// each of them waits for what it means or says why it can't. Never add to it.
-const TEMPORARY_AUDIT_ALLOWLIST = {
-  'no-frame-waits': ['web/e2e/chat.e2e.ts', 'web/e2e/speed.e2e.ts'],
-  'no-polling-loop': ['server/test/live/boat-live.test.ts', 'server/test/sandboxes/boat.test.ts'],
-  'no-real-time-wait': [
-    'server/test/account/chatgpt.test.ts',
-    'server/test/commands/background-recovery.test.ts',
-    'server/test/commands/background.test.ts',
-    'server/test/commands/command-outage.test.ts',
-    'server/test/commands/command-recovery.test.ts',
-    'server/test/commands/handover.test.ts',
-    'server/test/commands/supervisor.test.ts',
-    'server/test/environments/environment-delivery.test.ts',
-    'server/test/git/handover.test.ts',
-    'server/test/git/initial-repo.test.ts',
-    'server/test/harness/threads.test.ts',
-    'server/test/harness/warming.test.ts',
-    'server/test/lib/scheduler.test.ts',
-    'server/test/mcp/calls.test.ts',
-    'server/test/sandboxes/boat.test.ts',
-    'server/test/sandboxes/lifecycle.test.ts',
-    'server/test/sandboxes/room-and-copies.test.ts',
-    'server/test/sandboxes/sandbox-start.test.ts',
-    'server/test/sandboxes/sandbox-wake.test.ts',
-    'server/test/server-process.test.ts',
-    'server/test/sessions/delegation.test.ts',
-    'server/test/sessions/live-disconnect.test.ts',
-    'server/test/sessions/session-delete.test.ts',
-    'server/test/sessions/session-title.test.ts',
-    'server/test/sessions/settle.test.ts',
-    'server/test/sessions/shared-sandbox.test.ts',
-    'server/test/sessions/two-clients.test.ts',
-    'web/e2e/app.e2e.ts',
-    'web/e2e/chat.e2e.ts',
-    'web/e2e/lost.e2e.ts',
-    'web/e2e/speed.e2e.ts',
-    'web/e2e/updates.e2e.ts',
-  ],
-  'no-wall-clock': [
-    'protocol/test/environments.test.ts',
-    'protocol/test/protocol.test.ts',
-    'server/test/account/auth.test.ts',
-    'server/test/account/chatgpt.test.ts',
-    'server/test/account/model-lists.test.ts',
-    'server/test/attachments/uploads.test.ts',
-    'server/test/commands/command-outage.test.ts',
-    'server/test/commands/command-recovery.test.ts',
-    'server/test/commands/still-running.test.ts',
-    'server/test/commands/supervisor.test.ts',
-    'server/test/commands/wakes.test.ts',
-    'server/test/environments/sandbox-sync.test.ts',
-    'server/test/environments/secret-answer-race.test.ts',
-    'server/test/harness/fold.test.ts',
-    'server/test/harness/history.test.ts',
-    'server/test/harness/threads.test.ts',
-    'server/test/harness/warming.test.ts',
-    'server/test/mcp/calls.test.ts',
-    'server/test/mcp/listing.test.ts',
-    'server/test/sandboxes/boat.test.ts',
-    'server/test/sandboxes/lifecycle.test.ts',
-    'server/test/sandboxes/room-and-copies.test.ts',
-    'server/test/sandboxes/workspace-store.test.ts',
-    'server/test/sandboxes/workspace.test.ts',
-    'server/test/server-process.test.ts',
-    'server/test/sessions/cancellation-scope.test.ts',
-    'server/test/sessions/delta-stream.test.ts',
-    'server/test/sessions/model-errors.test.ts',
-    'server/test/sessions/prompt-cache.test.ts',
-    'server/test/sessions/two-clients.test.ts',
-    'server/test/stored-records.test.ts',
-    'server/test/tools/answers.test.ts',
-    'web/e2e/chat.e2e.ts',
-  ],
-};
-
 const WRAPPERS = new Set([
   'ChainExpression',
   'ParenthesizedExpression',
@@ -375,17 +297,9 @@ const rules = {
   'require-suppression-reason': requireSuppressionReason,
 };
 
-const allowed = (rule, { cwd, filename }) => TEMPORARY_AUDIT_ALLOWLIST[rule]?.includes(relative(cwd, filename));
-
 export default {
   meta: { name: 'tests' },
   rules: Object.fromEntries(
-    Object.entries(rules).map(([rule, create]) => [
-      rule,
-      {
-        meta: { type: 'problem', schema: [] },
-        create: (context) => (allowed(rule, context) ? {} : create(context)),
-      },
-    ]),
+    Object.entries(rules).map(([rule, create]) => [rule, { meta: { type: 'problem', schema: [] }, create }]),
   ),
 };

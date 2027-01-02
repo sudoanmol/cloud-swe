@@ -174,7 +174,7 @@ test('a message racing the deletion is refused with 404, or it keeps the session
     const remove = () => rig.api(`/v1/sessions/${id}`, {}, 'DELETE');
     const [begin, follow] = lead < 0 ? [remove, send] : [send, remove];
     const first = begin();
-    // The head start is what this test varies.
+    // oxlint-disable-next-line tests/no-real-time-wait -- varies head start between racing message and deletion requests
     await (Number.isFinite(lead) ? setTimeout(Math.abs(lead)) : first);
     const second = follow();
     const [message, deletion] = await Promise.all(lead < 0 ? [second, first] : [first, second]);

@@ -120,9 +120,10 @@ test('an answer the chat still owes its agent waits until the chat is unsettled'
   assert.ok((await rig.putAway(id)).settledAt);
   const { length } = rig.bodies;
   key({ kind: 'api_key', key: 'fake-key-fake-key' });
-  // Two quiet periods, each of several tries to deliver.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period across several 50ms delivery ticks confirming settled chat asks no model
   await setTimeout(300);
   await rig.restart();
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period after restart confirming settled chat stays settled and asks no model
   await setTimeout(300);
   assert.ok((await rig.session(id)).settledAt, 'it stays settled');
   assert.equal(rig.bodies.length, length, 'and asks no model');

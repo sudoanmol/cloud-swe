@@ -19,7 +19,7 @@ async function isReloadedByUpdate(page: Page) {
     navigator.serviceWorker.dispatchEvent(new Event('controllerchange'));
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
-    // Chromium tells of a reload while it is asked for, and WebKit in the next task.
+    // oxlint-disable-next-line tests/no-real-time-wait -- Chromium reports reload synchronously, WebKit on the next macrotask.
     if (!isMoving) await new Promise((resolve) => setTimeout(resolve));
 
     return isMoving;

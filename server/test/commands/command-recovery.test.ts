@@ -267,7 +267,7 @@ test('after a restart, commands that still run are waited for while their sandbo
 
   const sent = await cutOff('/stop');
   const asked = rig.bodies.length;
-  // A quiet period: longer than the 5 s the first command may take, whose time begins once its sandbox is reached.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period longer than 5 s command limit while sandbox stays asleep.
   await Bun.sleep(7_000);
   assert.ok(rig.requests('POST', /\/resume$/).length >= 2);
   assert.equal((await rig.session(id)).run.kind, 'running');

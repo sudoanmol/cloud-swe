@@ -159,10 +159,12 @@ async function processRig() {
 
 /** Stops a server as systemd does, and returns how long it took to exit by itself. */
 async function stopped(child: Bun.Subprocess, signal: 'SIGTERM' | 'SIGINT') {
+  // oxlint-disable-next-line tests/no-wall-clock -- measures real child server process shutdown duration
   const asked = performance.now();
   child.kill(signal);
   assert.equal(await child.exited, 0);
 
+  // oxlint-disable-next-line tests/no-wall-clock -- measures real child server process shutdown duration
   return performance.now() - asked;
 }
 
@@ -250,7 +252,7 @@ test('a request waits as long as its sandbox takes to start', { timeout: 60_000 
     // On a connection of its own: fetch quietly sends a request again when one it reused is cut.
     const read = fetch(`http://127.0.0.1:${PORT}/v1/sessions/${id}/files`, { headers, keepalive: false });
     await resuming.promise;
-    // Longer than the 10 seconds Bun gives a silent connection by default, which it enforces up to 4 seconds late.
+    // oxlint-disable-next-line tests/no-real-time-wait -- holds request past Bun's 10s default idleTimeout (enforced up to 4s late)
     await sleep(14_500);
     release.resolve(undefined);
     assert.equal((await read).status, 200);

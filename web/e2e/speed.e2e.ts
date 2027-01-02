@@ -26,6 +26,7 @@ test('a first visit on a slow phone shows the page in time, and nothing in it ju
     const read = (type: string) =>
       new Promise<PerformanceEntry[]>((resolve) => {
         new PerformanceObserver((list) => resolve(list.getEntries())).observe({ type, buffered: true });
+        // oxlint-disable-next-line tests/no-real-time-wait -- fallback timeout when browser emits no buffered entry.
         setTimeout(() => resolve([]), 1_000);
       });
 
@@ -43,10 +44,11 @@ test('a first visit on a slow phone shows the page in time, and nothing in it ju
 });
 
 test('a page whose code is loaded shows at once', async ({ page }) => {
+  // Register before goto so `loadAhead` on Safari (30 ms after `load`) cannot win the race against `link.focus()`.
+  const code = page.waitForResponse(/\/assets\/_in-.*\.js$/);
   await page.goto('/nowhere');
   const link = page.getByRole('link', { name: 'Go to the start' });
-  // Pointing at it loads the page's code.
-  const code = page.waitForResponse(/\/assets\/_in-.*\.js$/);
+  // Pointing at it loads the page's code if `loadAhead` has not already done so.
   await link.focus();
   await code;
 

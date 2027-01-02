@@ -1,7 +1,7 @@
 // What an agent is told of its commands, and what takes that back, a write at a time.
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { OperationId, RunId } from '@cloud-swe/protocol';
 import { BACKGROUND_LIMITS } from '@cloud-swe/protocol/background';
@@ -24,7 +24,10 @@ import type { ToolHost } from '../../src/harness/tool-host.ts';
 import { noThreads, storedSession, transcriptOf } from '../support/fakes.ts';
 
 /** A chat with commands that are looked at by hand. */
-function chat() {
+function chat(t: TestContext) {
+  const at = Date.UTC(2026, 0, 1);
+  t.mock.timers.reset();
+  t.mock.timers.enable({ apis: ['Date'], now: at });
   const store = storedSession();
   const { conversationId } = store.requireSession();
   const inputs = new Inputs(store.db, store.id, transcriptOf(store));
@@ -70,7 +73,7 @@ function chat() {
     step: () => inputs.placeSteers(conversationId),
     starts: () => {
       const id = crypto.randomUUID();
-      const now = new Date().toISOString();
+      const now = new Date(at).toISOString();
 
       saveBackground(
         store,
@@ -80,7 +83,7 @@ function chat() {
           cwd: '/',
           conversationId: String(conversationId),
           startedAt: now,
-          record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, Date.now()),
+          record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, at),
           checkedAt: null,
           endedAt: null,
           handedOver: true,
@@ -95,7 +98,7 @@ function chat() {
       const row = read(id);
       const record = transition(row.record, { kind: 'sandbox_deleted' });
       store.transaction(() =>
-        saveBackground(store, withWake(host, { ...row, record, endedAt: new Date().toISOString() })),
+        saveBackground(store, withWake(host, { ...row, record, endedAt: '2026-01-01T00:00:01.000Z' })),
       );
     },
     /** Half an hour goes by. */
@@ -109,8 +112,8 @@ function chat() {
   };
 }
 
-test('what an agent is told of its own command is no step away from a person, however often it comes', () => {
-  const rig = chat();
+test('what an agent is told of its own command is no step away from a person, however often it comes', (t) => {
+  const rig = chat(t);
   rig.hears(3);
 
   for (let count = 0; count < 5; count++) {
@@ -125,7 +128,7 @@ test('what an agent is told of its own command is no step away from a person, ho
   }
 
   // Nor is it a new beginning: written before another chat's message, and read after it.
-  const other = chat();
+  const other = chat(t);
   other.ends(other.starts());
   other.hears(7);
   other.deliver();
@@ -143,8 +146,8 @@ function remindedOut(rig: ReturnType<typeof chat>) {
   return id;
 }
 
-test('a command that still runs after a day is let go, which the agent is told once', () => {
-  const rig = chat();
+test('a command that still runs after a day is let go, which the agent is told once', (t) => {
+  const rig = chat(t);
   const id = remindedOut(rig);
   const { startedAt, ...row } = rig.read(id);
   saveBackground(rig.store, { ...row, startedAt: new Date(Date.parse(startedAt) - 24 * 3_600_000).toISOString() });
@@ -161,9 +164,9 @@ test('a command that still runs after a day is let go, which the agent is told o
   assert.deepEqual(rig.arrived(), []);
 });
 
-test('a command that hangs reminds the agent 20 times at most, and its end is told all the same', () => {
+test('a command that hangs reminds the agent 20 times at most, and its end is told all the same', (t) => {
   for (const isDelivered of [true, false]) {
-    const rig = chat();
+    const rig = chat(t);
     const id = rig.starts();
     let reminders = 0;
 
@@ -190,9 +193,9 @@ test('a command that hangs reminds the agent 20 times at most, and its end is to
   }
 });
 
-test('an end that a call has read is told by no message, whether that is on its way or waits in the queue', () => {
+test('an end that a call has read is told by no message, whether that is on its way or waits in the queue', (t) => {
   for (const isQueued of [false, true]) {
-    const rig = chat();
+    const rig = chat(t);
     const id = rig.starts();
     rig.ends(id);
     if (isQueued) rig.deliver();
@@ -201,8 +204,8 @@ test('an end that a call has read is told by no message, whether that is on its 
   }
 });
 
-test('an end that comes just after a call read the output is still told', () => {
-  const rig = chat();
+test('an end that comes just after a call read the output is still told', (t) => {
+  const rig = chat(t);
   const id = rig.starts();
   const shown = rig.read(id);
   rig.ends(id);
@@ -210,8 +213,8 @@ test('an end that comes just after a call read the output is still told', () => 
   assert.equal(rig.arrived().length, 1);
 });
 
-test('what is on its way about a command waits for the call that reads it', () => {
-  const rig = chat();
+test('what is on its way about a command waits for the call that reads it', (t) => {
+  const rig = chat(t);
   const id = rig.starts();
   rig.ends(id);
   assert.equal(rig.arrived()[0]?.isAwaited, false);
@@ -219,8 +222,8 @@ test('what is on its way about a command waits for the call that reads it', () =
   assert.equal(rig.arrived()[0]?.isAwaited, true);
 });
 
-test('a stop takes back an end that is on its way', () => {
-  const rig = chat();
+test('a stop takes back an end that is on its way', (t) => {
+  const rig = chat(t);
   const id = rig.starts();
   rig.ends(id);
   assert.deepEqual(dismissCommands(rig.host, { stops: true }), [id]);
@@ -228,8 +231,8 @@ test('a stop takes back an end that is on its way', () => {
   assert.equal(listBackground(rig.store).filter(isOpenRow).length, 0);
 });
 
-test('a command stays in the list until its end has been told, however many ended with it', () => {
-  const rig = chat();
+test('a command stays in the list until its end has been told, however many ended with it', (t) => {
+  const rig = chat(t);
   const ids = Array.from({ length: BACKGROUND_LIMITS.ended + 5 }, rig.starts);
   const host = rig.host as unknown as ToolHost;
   endCommandsOfDeletedSandbox(host, undefined);
@@ -237,13 +240,14 @@ test('a command stays in the list until its end has been told, however many ende
   assert.equal(listBackground(rig.store).length, ids.length);
 
   rig.deliver();
+  t.mock.timers.tick(1);
   rig.starts();
   endCommandsOfDeletedSandbox(host, undefined);
   assert.equal(listBackground(rig.store).length, BACKGROUND_LIMITS.ended);
 });
 
-test('a deleted sandbox ends the commands in it, and none in the one that took its place', () => {
-  const rig = chat();
+test('a deleted sandbox ends the commands in it, and none in the one that took its place', (t) => {
+  const rig = chat(t);
   const [old, next] = [rig.starts(), rig.starts()];
   const { workspaceId } = rig.read(old).record.identity;
   endCommandsOfDeletedSandbox(rig.host as unknown as ToolHost, workspaceId);
@@ -253,8 +257,8 @@ test('a deleted sandbox ends the commands in it, and none in the one that took i
   );
 });
 
-test("a message of the person's ends a wait, and what an agent or the server sent does not", () => {
-  const rig = chat();
+test("a message of the person's ends a wait, and what an agent or the server sent does not", (t) => {
+  const rig = chat(t);
   const session = { sessionId: rig.store.requireSession().id, title: null };
   rig.add({ from: { kind: 'message', ...session } });
   rig.add({ from: { kind: 'report', ...session, state: 'completed' } });

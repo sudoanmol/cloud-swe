@@ -74,6 +74,7 @@ after(async () => {
   // One whose save still goes on is deleted once that is done, and this process must live until then.
   for (const id of installations) {
     await run(tidyCopies(env, 'boat', id));
+    // oxlint-disable-next-line tests/no-polling-loop -- waits for Boat's live API to finish deleting snapshots in teardown.
     while ((await namesOf(id)).length > 0) await Bun.sleep(1000);
   }
 });

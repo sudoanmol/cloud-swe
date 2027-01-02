@@ -325,7 +325,7 @@ test("a stop of a subagent's command that could not be sent is sent again", asyn
   await rig.run(child, 'Serve it', background('echo $$ > pid; exec sleep 60'));
   const [command] = await commands(rig, child);
   assert.ok(command);
-  // The last look that the subagent's own run leads to.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past 1s post-run keep-alive tick of subagent before intercepting cancel
   await delay(2000);
 
   rig.setIntercept(({ path, body }) =>
@@ -498,7 +498,7 @@ test('a subagent at work brings the keys of the sandbox up to date', async () =>
   const sent = () => rig.requests('POST', new RegExp(`${rig.workspace.id}/headers$`)).map(({ body }) => body);
   assert.match(sent().at(-1) ?? '', /api\.example\.test/);
 
-  // Its parent's last keep-alive step, a second after its run, would bring them itself.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past 1s post-run keep-alive tick of parent so only child can sync headers
   await delay(2500);
   const letGo = await thinking(rig, rig.child);
   deleteNetworkSecret(db, 'dev', 'KEY');

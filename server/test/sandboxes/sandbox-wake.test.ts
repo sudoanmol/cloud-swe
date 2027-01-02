@@ -55,12 +55,13 @@ test('a message leaves a paused sandbox asleep, and counts as activity', async (
   // The answer takes longer than a keep-alive tick, which asks nothing of a sandbox that sleeps, and the last one comes
   // after the run. Neither must wake it.
   rig.setAnswer(async () => {
+    // oxlint-disable-next-line tests/no-real-time-wait -- simulates slow model answer spanning a 1s keep-alive tick
     await setTimeout(1500);
 
     return modelAnswer(model.id, []);
   });
   await rig.run(session.id, 'What is a monad?');
-  // A quiet period, past that last tick.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period past post-run keep-alive tick confirming sandbox stays asleep
   await setTimeout(1500);
   assert.equal(await rig.boxState(box), 'stopped');
   await rig.services().sweep();
@@ -83,7 +84,7 @@ test('a tool call waits for a sandbox something else is waking', async () => {
     const read = files(rig, session.id);
     await resume.held();
     await rig.accepted(await rig.send(session.id, 'Look', undefined, rig.bash('printf awake')));
-    // Long enough for the call to have run in a sandbox that isn't there yet.
+    // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming tool waits for in-flight wake
     await setTimeout(500);
     resume.release();
     await rig.settled(session.id);

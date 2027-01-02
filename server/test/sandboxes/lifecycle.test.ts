@@ -66,6 +66,7 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   // a request is logged before the server has heard back from the provider.
   const { workspace, left } = await waitFor(async () => {
     const { workspace } = await rig.session(session.id);
+    // oxlint-disable-next-line tests/no-wall-clock -- checks live server sleepsAt deadline against current time
     const left = Date.parse(workspace.sleepsAt ?? '') - Date.now();
     const idle = deadlines(rig, id).filter((ttl) => ttl === IDLE_TTL).length;
 
@@ -78,7 +79,7 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   assert.ok(Math.abs(left - IDLE_TTL * 1000) < 5000, `it tells when it falls asleep: in ${left} ms`);
   assert.ok(workspace.sleepsAt);
 
-  // A quiet period: the keep-alive job must not renew again.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming keep-alive job stops once idle deadline is set
   await setTimeout(1500);
   assert.equal(deadlines(rig, id).length, list.length, 'the job stops once the deadline is set');
   assert.deepEqual(rig.requests('POST', /\/resume$/), [], 'and no renewal is a wake');
@@ -100,6 +101,7 @@ test('who follows a chat hears when its sandbox falls asleep as soon as that is 
   const { session } = await stream.until(
     ({ session: { workspace } }) => workspace.sleepsAt !== before.session.workspace.sleepsAt,
   );
+  // oxlint-disable-next-line tests/no-wall-clock -- checks live server sleepsAt deadline against current time
   const left = Date.parse(session.workspace.sleepsAt ?? '') - Date.now();
   assert.ok(Math.abs(left - IDLE_TTL * 1000) < 5000, `in ${left} ms`);
   stream.close();
@@ -137,7 +139,7 @@ test('a deadline goes by what every chat in the sandbox does as it is set, and w
   await slow.held();
   isWorking(true);
   const begins = tick(true);
-  // Long enough to pass the older one, if it could.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming queued renewal cannot pass held older renewal
   await setTimeout(100);
   slow.release();
   await Promise.all([ends, begins]);

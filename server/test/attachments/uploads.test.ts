@@ -229,8 +229,10 @@ test('an upload goes when it is removed, a week after it came, and oldest first 
   assert.equal(await isThere(removed), false);
 
   const old = await add();
+  // oxlint-disable-next-line tests/no-wall-clock -- sweeps relative to the upload's real creation timestamp.
   uploads.sweep(Date.now() + 6 * DAY_MS);
   assert.equal(await isThere(old), true);
+  // oxlint-disable-next-line tests/no-wall-clock -- sweeps past the 7-day retention window from real creation time.
   uploads.sweep(Date.now() + 8 * DAY_MS);
   assert.equal(await isThere(old), false);
 

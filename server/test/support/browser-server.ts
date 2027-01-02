@@ -131,7 +131,8 @@ start(folder, {
   APP_URL: `http://localhost:${PORT}`,
   PORT,
   ANTHROPIC_API_KEY: 'none',
-  // Nothing listens there.
+  // Nothing listens there; report unreachable promptly so browser tests don't wait out the 5 s landing grace.
   DOCKER_SANDBOX_URL: 'http://127.0.0.1:9',
   DOCKER_SANDBOX_TOKEN: 'none',
+  SANDBOX_LANDING_MS: '100',
 });

@@ -26,7 +26,7 @@ function busyChat() {
     cwd: '/',
     conversationId: String(conversationId),
     startedAt: at,
-    record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, Date.now()),
+    record: prepared({ workspaceId: crypto.randomUUID(), operationId: id }, Date.parse(at)),
     checkedAt: null,
     endedAt: null,
     handedOver: true,

@@ -35,7 +35,7 @@ function written() {
         command: 'make',
         cwd: '/',
         conversationId: String(conversation),
-        startedAt: new Date().toISOString(),
+        startedAt: '2026-01-01T00:00:00.000Z',
         checkedAt: null,
         state: 'running',
         stopping: false,

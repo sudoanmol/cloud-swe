@@ -34,7 +34,7 @@ test('a start whose dispatch never arrived never runs and ends lost; a restart k
   const [unconfirmed] = await commands(rig, session.id);
   assert.ok(unconfirmed);
 
-  // One look, long after the configured 2.5 s silence limit, as the app's or a keep-alive tick's would be.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit on the live server.
   await setTimeout(3_200);
   const lost = await output(rig, session, unconfirmed.id);
 
@@ -67,7 +67,7 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
   await output(rig, session, ticking.id);
 
   await rig.sandbox(id, '/stop', '{}');
-  // Asleep for longer than the configured 2.5 s silence limit, so the next look comes after a real gap.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit while sandbox is asleep.
   await setTimeout(3_200);
   const asleep = await output(rig, session, ticking.id);
   assert.equal(asleep.live, false);
@@ -110,7 +110,7 @@ test('a long pause is not silence, a killed supervisor ends its command lost, an
 
   assert.match(kill.output, /killed/);
 
-  // Past the configured 2.5 s silence limit, so a single look must end the dead command.
+  // oxlint-disable-next-line tests/no-real-time-wait -- waits past the 2.5 s silence limit so one look ends the dead command.
   await setTimeout(3_200);
   const silent = await output(rig, session, ticking.id);
 

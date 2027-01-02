@@ -41,6 +41,7 @@ async function handOver(rig: Rig, session: Session, ...steps: Call[][]) {
 /** A quiet period: long enough for a message that must not come. */
 async function quiet(rig: Rig, id: string, ms = 1500) {
   const { length } = rig.bodies;
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period proving no extra model request fires.
   await setTimeout(ms);
   assert.equal(rig.bodies.length, length, 'the agent was asked nothing more');
 

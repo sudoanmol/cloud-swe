@@ -142,7 +142,7 @@ test('a stopped run leaves the line, and nothing is made or woken for it', async
     (session) => session.workspace.state !== 'waiting',
   );
   vm.asked.length = 0;
-  // A quiet period: long enough for the line to ask again.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming cancelled run leaves room line and asks nothing
   await Bun.sleep(300);
   assert.deepEqual(vm.asked, []);
   assert.equal(vm.boxes.has(workspace.id), false);
@@ -175,7 +175,7 @@ test('a restart, a second message and a deleted chat leave no place in line stuc
   vm.room = 2;
   await rig.settled(waiting.id);
   assert.equal(await sandboxFile(waiting.workspace.id, 'made'), 'once\n');
-  // A quiet period: nothing is made for the deleted chat.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming no sandbox is created for deleted chat
   await Bun.sleep(300);
   assert.deepEqual([...vm.boxes.keys()].sort(), [busy.workspace.id, waiting.workspace.id].sort());
 });
@@ -267,7 +267,7 @@ test('a start gives no key to a sandbox that has them all, and opens no chat for
 
   await rig.restart();
   box.headers = 'untouched';
-  // A quiet period: the start of the server has nothing to send.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming server start sends no redundant headers
   await Bun.sleep(300);
   assert.equal(box.headers, 'untouched');
   assert.deepEqual([...rig.services().sessions['controllers'].keys()], []);
@@ -308,7 +308,7 @@ test('a stop without room for the sandbox fails at once and takes no place in li
     (session) => session.workspace.state === 'stopped',
   );
   await rig.cancel(id, runId);
-  // A quiet period: long enough for the line to ask again.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming failed cancel takes no place in room line
   await Bun.sleep(300);
   assert.equal(vm.asked.length, 2, 'the create, and one ask');
   assert.equal((await rig.session(id)).workspace.state, 'stopped');
@@ -364,10 +364,11 @@ test('a wait in line for a command that goes on does not hold up the end of the 
   vm.stuck = true;
   vm.asked.length = 0;
   await waitFor(() => vm.asked[0]);
+  // oxlint-disable-next-line tests/no-wall-clock -- measures real-server shutdown duration against 10s force-stop limit
   const since = Date.now();
   await rig.restart();
   vm.stuck = false;
-  // A stop waits ten seconds for work that does not end.
+  // oxlint-disable-next-line tests/no-wall-clock -- asserts real-server shutdown finished under 10s force-stop limit
   assert.ok(Date.now() - since < 9_000);
   await waits(rig, id);
 
@@ -415,7 +416,7 @@ test('a sandbox that still starts when its create is answered is waited for', as
   const { id, workspace } = await rig.begin();
   await rig.accepted(await rig.send(id, 'go', undefined, rig.bash('echo ready > made')));
   await waitFor(() => vm.boxes.get(workspace.id));
-  // A quiet period: the call neither gives up nor goes on.
+  // oxlint-disable-next-line tests/no-real-time-wait -- quiet period confirming tool waits while booting sandbox finishes
   await Bun.sleep(300);
   assert.equal((await rig.session(id)).workspace.state, 'starting');
 

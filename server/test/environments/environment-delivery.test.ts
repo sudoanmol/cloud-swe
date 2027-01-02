@@ -50,7 +50,7 @@ test('environment variables reach agent commands', async (t) => {
   rig.setIntercept(async ({ path }) => {
     if (delaySync && path.endsWith('/exec')) {
       delaySync = false;
-      // Longer than COMMAND_SILENCE_MS (2.5 s) so it proves a slow sync does not count against the fresh command.
+      // oxlint-disable-next-line tests/no-real-time-wait -- simulates a slow sync longer than the 2.5 s silence limit.
       await setTimeout(3_200);
     }
 

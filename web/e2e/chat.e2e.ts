@@ -167,7 +167,7 @@ test.describe('without a service worker', () => {
           head: { branch: 'work', sha },
           defaultBase: 'origin/main',
           refs: [],
-          commits: [{ sha, subject, author: 'octo', committedAt: new Date().toISOString() }],
+          commits: [{ sha, subject, author: 'octo', committedAt: '2026-01-01T00:00:00.000Z' }],
         },
       }),
     );
@@ -226,9 +226,11 @@ test('a reload shows a chat at its end at once, and it stays there while the res
       // After the frame's own work, so it is what the person sees.
       if (view && getComputedStyle(view).visibility === 'visible')
         setTimeout(() => seen.push(Math.round(view.scrollHeight - view.clientHeight - view.scrollTop)));
+      // oxlint-disable-next-line tests/no-frame-waits -- samples every rendered frame to catch a scroll flash on reload.
       requestAnimationFrame(look);
     };
 
+    // oxlint-disable-next-line tests/no-frame-waits -- starts frame-by-frame scroll sampling during reload.
     requestAnimationFrame(look);
   });
   await page.reload();
