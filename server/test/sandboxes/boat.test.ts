@@ -564,9 +564,12 @@ test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, u
   assert.equal(rig.lastResult()?.isError, true);
   assert.equal(starts(), 2);
 
-  // The app is told at once, and a tool call, the keep-alive and what goes on after a restart wait.
+  // The app is told at once, and a tool call, the keep-alive and what goes on after a restart wait together.
   assert.equal((await refusal(await rig.api(`/v1/sessions/${id}/files`))).code, 'sandbox_unreachable');
-  const call = assert.rejects(workspaces.binding(id, workspace.id, signal));
+  const [call, keepAlive] = [
+    assert.rejects(workspaces.binding(id, workspace.id, signal)),
+    assert.rejects(workspaces.keepAlive(id, workspace.id, true, () => true, signal)),
+  ];
   await restsFor(rig, id, restMs);
 
   // Nobody waits for the one that rests.
@@ -574,13 +577,13 @@ test('a sandbox that never comes up gets fewer and fewer starts, whoever asks, u
   assert.match(rig.lastOutput(), /here/);
   assert.equal(starts(), 2);
   t.mock.timers.tick(restMs);
-  await call;
+  await Promise.race([call, keepAlive]);
   assert.equal(starts(), 3);
 
-  const keepAlive = assert.rejects(workspaces.keepAlive(id, workspace.id, true, () => true, signal));
+  // The other queued caller now waits out the doubled rest before trying.
   await restsFor(rig, id, 2 * restMs);
   t.mock.timers.tick(2 * restMs);
-  await keepAlive;
+  await Promise.all([call, keepAlive]);
   assert.equal(starts(), 4);
 
   double.fails = false;

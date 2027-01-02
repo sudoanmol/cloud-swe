@@ -107,13 +107,16 @@ test('an error without a place on the page is a message that can be put away, an
   await expect(page.getByRole('heading', { name: 'cloud-swe' })).toBeVisible();
   await page.evaluate(() => {
     window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed.' }));
+    window.dispatchEvent(new ErrorEvent('error', { error: new Error('A real one') }));
     void Promise.reject(new Error('Nobody caught this'));
   });
   // There is a second one, for screen readers only.
   const message = page.locator('h2', { hasText: 'Nobody caught this' });
   await expect(message).toBeInViewport({ ratio: 1 });
-  await expect(page.getByLabel('Dismiss')).toHaveCount(1);
-  await page.getByLabel('Dismiss').click();
+  await expect(page.locator('h2', { hasText: 'A real one' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel('Dismiss')).toHaveCount(2);
+  await page.getByLabel('Dismiss').first().click();
+  await page.getByLabel('Dismiss').first().click();
   await expect(message).toHaveCount(0);
 });
 

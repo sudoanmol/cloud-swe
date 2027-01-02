@@ -240,7 +240,7 @@ test('another press on Stop asks at once, and a message that got no answer goes 
   isUp = true;
   await stop.click();
   // By itself the fifth would come after more than six seconds, which is longer than this waits.
-  await expect.poll(() => asked).toBe(5);
+  await expect.poll(() => asked, { timeout: 2_000 }).toBe(5);
   await expect(stop).toHaveCount(0);
   await expect(waiting).toBeVisible();
 });
