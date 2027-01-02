@@ -69,8 +69,11 @@ export function brokenAnswer(model: string, message: string) {
   return new Response(events.map(frame).join(''), { headers: { 'Content-Type': 'text/event-stream' } });
 }
 
-/** A plain text answer streamed in `chunks` over time, as a long generation arrives. Dropped connections just end it. */
-export function streamedAnswer(model: string, chunks: readonly string[], delayMs: number) {
+/**
+ * A plain text answer streamed in `chunks` over time, as a long generation arrives. Dropped connections just end it.
+ * With `hold`, it stays open after the last chunk until the promise resolves.
+ */
+export function streamedAnswer(model: string, chunks: readonly string[], delayMs: number, hold?: Promise<void>) {
   const encoder = new TextEncoder();
 
   const body = new NodeReadableStream<Uint8Array>({
@@ -86,6 +89,7 @@ export function streamedAnswer(model: string, chunks: readonly string[], delayMs
           await setTimeout(delayMs);
         }
 
+        await hold;
         send({ type: 'content_block_stop', index: 0 });
         send({
           type: 'message_delta',

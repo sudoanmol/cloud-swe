@@ -203,7 +203,7 @@ test(
         const output = await printed(async () => {
           await rig.run(session.id, first);
           await waitFor(() => rig.titleBodies[asked]);
-        });
+        }, /Title not written/);
 
         // The failure's own log line is the positive control: the server's output was captured.
         assert.match(output, /Title not written/);

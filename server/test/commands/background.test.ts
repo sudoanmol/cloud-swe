@@ -37,6 +37,14 @@ const progressReads = (rig: Rig, commandId: string) =>
     ({ method, path, search }) => method === 'GET' && path.endsWith('/file') && search.includes(commandId),
   );
 
+/** Indexes in the log of the ticks that set the deadline a run leaves behind. */
+const finalTtls = (rig: Rig) =>
+  rig.log.flatMap(({ method, path, body }, index) =>
+    method === 'POST' && path.endsWith('/ttl') && DockerTtl.parse(JSON.parse(body)).ttlSeconds === FINAL_TTL_SECONDS
+      ? [index]
+      : [],
+  );
+
 /** The PIDs among `pids` that are still alive (zombies count as dead). */
 async function alive(workspaceId: string, pids: string[]) {
   const script = `for p in ${pids.join(' ')}; do if [ -e /proc/$p ] && ! grep -q 'State:.*Z' /proc/$p/status; then echo $p; fi; done`;
@@ -81,14 +89,10 @@ test('a background command outlives its run, is refreshed by every keep-alive ti
   assert.ok(running);
 
   // The run's final tick refreshes the command once more, then nothing reads the sandbox again.
-  const ttls = () =>
-    rig.log.flatMap(({ method, path, body }, index) =>
-      method === 'POST' && path.endsWith('/ttl') && DockerTtl.parse(JSON.parse(body)).ttlSeconds === FINAL_TTL_SECONDS
-        ? [index]
-        : [],
-    );
-
-  const final = await waitFor(ttls, (list) => list.length > 0);
+  const final = await waitFor(
+    () => finalTtls(rig),
+    (list) => list.length > 0,
+  );
   const after = () => progressReads(rig, running.id).filter((read) => rig.log.indexOf(read) > (final[0] ?? 0));
   await waitFor(after, (reads) => reads.length > 0);
 
@@ -174,15 +178,20 @@ test('cancelling a run leaves its commands running; a stop by the route or bash_
   assert.equal(agentStopped?.state === 'exited' && agentStopped.stoppedBy, 'agent');
   assert.deepEqual(await alive(id, bPids), []);
 
-  // Asleep: wait for the run's final keep-alive tick so it doesn't race the stop check below.
-  const ttlsBefore = rig.requests('POST', /\/ttl$/).length;
+  // Asleep: wait for the run's final keep-alive tick to be answered and to finish its look, so it can't race the
+  // stop check below.
+  const ttlsBefore = finalTtls(rig).length;
   await run(rig, session, [background('echo $$ > c.pid; exec sleep 600')]);
-  await waitFor(
-    async () => rig.requests('POST', /\/ttl$/).length,
-    (count) => count > ttlsBefore,
+  const final = await waitFor(
+    () => finalTtls(rig),
+    (list) => list.length > ttlsBefore,
   );
   const [asleep] = await commands(rig, session.id);
   assert.ok(asleep);
+  await waitFor(
+    () => progressReads(rig, asleep.id).filter((read) => rig.log.indexOf(read) > (final.at(-1) ?? 0)),
+    (reads) => reads.length > 0,
+  );
   const cPids = await pidsOf(id, 'c.pid');
   await rig.sandbox(id, '/stop', '{}');
   const before = rig.log.length;

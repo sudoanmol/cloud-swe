@@ -7,6 +7,7 @@ import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer } from '../support/model-answer.ts';
 import { toolResults } from '../support/provider-request.ts';
 import { type Call, call, model, waitFor } from '../support/rig.ts';
+import { commandIdentity, commandProgress } from '../support/sandbox-reader.ts';
 
 test('read/write/edit and parallel bash calls use the session sandbox', async () => {
   await using rig = await lifecycleRig();
@@ -157,9 +158,18 @@ test('what an answer asks for after an edit sees it, while calls that change no 
   const session = await rig.create();
   await rig.run(session.id, 'Begin', rig.bash('echo old > a; echo old > b'));
 
-  // The edits take longer than a command.
-  rig.setIntercept(async ({ method, path }) => {
-    if (method === 'POST' && path.endsWith('/file')) await new Promise((resolve) => setTimeout(resolve, 700));
+  // The edits wait until the first command (which runs beside them) has read the old file.
+  let first: ReturnType<typeof commandIdentity> | undefined;
+  rig.setIntercept(async ({ method, path, body }) => {
+    if (method === 'POST' && path.endsWith('/commands') && first === undefined) first = commandIdentity(body);
+
+    if (method === 'POST' && path.endsWith('/file')) {
+      const identity = await waitFor(async () => first);
+      await waitFor(
+        () => commandProgress(identity),
+        (progress) => progress?.kind === 'exited',
+      );
+    }
 
     return undefined;
   });
