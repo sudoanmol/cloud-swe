@@ -1,9 +1,12 @@
 // Runs the test suite in Docker Compose; each flag swaps one double for the real service (--github: real GitHub on the
 // scratch repository, --anthropic, --google, --openai, --opencode, --opencode-go: that provider's billed real models), and
-// flags compose. Given test files, runs only those. Refuses to start while another checkout's run is up.
+// flags compose. Given test files, runs only those. `--shard 1/3` runs the first of three parts of the server's tests, each
+// of which takes about as long (test-timings.json), and `--update-timings` runs them all and measures them for that again.
+// Refuses to start while another checkout's run is up.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { parseArgs } from 'node:util';
 
 // What each flag needs from the environment, and what it sets. Its variables reach the tests only when it is on, and a
 // provider's live tests run whenever its key does.
@@ -17,15 +20,26 @@ const FLAGS = {
   '--opencode-go': { needs: ['OPENCODE_API_KEY'], sets: { OPENCODE_GO: '1' } },
 };
 
-const args = process.argv.slice(2);
-const files = args.filter((arg) => arg.endsWith('.test.ts'));
-const flags = new Set(args.filter((arg) => !files.includes(arg)));
+const USAGE = `Usage: bun run test [${Object.keys(FLAGS).join('] [')}] [--shard <part>/<parts> | --update-timings | server/test/<folder>/<name>.test.ts …]`;
 
-if ([...flags].some((flag) => !Object.hasOwn(FLAGS, flag))) {
-  throw new Error(
-    'Usage: bun run test [--github] [--anthropic] [--google] [--openai] [--opencode] [--opencode-go] [server/test/<folder>/<name>.test.ts …]',
-  );
-}
+const { values, positionals: files } = parseArgs({
+  allowPositionals: true,
+  options: {
+    ...Object.fromEntries(Object.keys(FLAGS).map((flag) => [flag.slice(2), { type: 'boolean' }])),
+    shard: { type: 'string' },
+    'update-timings': { type: 'boolean' },
+  },
+});
+
+const { shard, 'update-timings': updates } = values;
+const [, part, parts] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard ?? '1/1') ?? [];
+
+if (
+  files.some((file) => !file.endsWith('.test.ts')) ||
+  !(Number(part) <= Number(parts)) ||
+  [shard, updates, files.length > 0].filter(Boolean).length > 1
+)
+  throw new Error(USAGE);
 
 const env = { ...process.env, WORKSPACE_BACKEND: 'docker', GITHUB_BACKEND: 'fake' };
 
@@ -34,7 +48,7 @@ for (const { needs, sets = {} } of Object.values(FLAGS))
   for (const name of [...needs, ...Object.keys(sets)]) env[name] = '';
 
 for (const [flag, { needs, sets }] of Object.entries(FLAGS)) {
-  if (!flags.has(flag)) continue;
+  if (!values[flag.slice(2)]) continue;
   const missing = needs.filter((name) => !process.env[name]);
 
   if (missing.length > 0) throw new Error(`${flag} requires ${missing.join(' and ')} in the environment`);
@@ -65,14 +79,25 @@ try {
 
   if (built.error) throw built.error;
 
-  // Without files, the image's own command runs every suite.
-  const paths = files.map((file) => file.replace(/^server\//, './'));
-  const inServer = files.length > 0 ? ['--workdir', '/app/server'] : [];
-  const only = files.length > 0 ? ['bun', 'test', '--parallel', '--timeout', '120000', ...paths] : [];
+  // Without files or a shard, the image's own command runs every suite. Bun gives each file to exactly one shard, also a
+  // file that has no timing yet.
+  const isPart = Boolean(shard || updates) || files.length > 0;
+  const inServer = isPart ? ['--workdir', '/app/server'] : [];
+  // The new timings are written to the checkout, not to the container.
+  const volume = updates ? ['--volume', `${process.cwd()}/scripts:/app/scripts`] : [];
+  const only = isPart
+    ? ['bun', 'test', '--parallel', '--timeout', '120000', '--timings', '../scripts/test-timings.json']
+    : [];
+  if (shard) only.push('--shard', shard);
+  if (updates) only.push('--update-timings');
+  if (isPart) only.push(...(files.length > 0 ? files.map((file) => file.replace(/^server\//, './')) : ['./test']));
 
   const result =
     built.status === 0
-      ? spawnSync('docker', [...compose, 'run', '--rm', ...inServer, 'tests', ...only], { stdio: 'inherit', env })
+      ? spawnSync('docker', [...compose, 'run', '--rm', ...inServer, ...volume, 'tests', ...only], {
+          stdio: 'inherit',
+          env,
+        })
       : built;
 
   if (result.error) throw result.error;
