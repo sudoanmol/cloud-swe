@@ -2,7 +2,7 @@ import { FinishChatGptSignInRequest, StartChatGptSignInResponse } from '@cloud-s
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { z } from 'zod';
 
-import { oneAtATime, untilAborted } from '../lib/concurrency.ts';
+import { oneAtATime, timeoutSignal, untilAborted } from '../lib/concurrency.ts';
 import { failure, logCallFailed, respond, type Result, success } from '../lib/errors.ts';
 import { parseBody, type Routes } from '../lib/http.ts';
 import { deterministicUuid } from '../lib/ids.ts';
@@ -63,7 +63,7 @@ export class ChatGptSignIns {
     const page = Promise.withResolvers<string>();
     const pasted = Promise.withResolvers<string>();
     const stopped = new AbortController();
-    const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(SIGN_IN_MS)]);
+    const signal = AbortSignal.any([stopped.signal, timeoutSignal(SIGN_IN_MS)]);
 
     const login = OAUTH.login(
       {

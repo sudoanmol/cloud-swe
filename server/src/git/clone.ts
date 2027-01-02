@@ -5,6 +5,7 @@ import type { GitIdentity } from '../account/github.ts';
 import { learnRepo } from '../guidance/repo-files.ts';
 import type { StoredRepo, StoredRepos } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { quote } from '../lib/text.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 
@@ -149,9 +150,9 @@ export async function firstClone(host: ToolHost, sandbox: Sandbox, repo: Repo, c
     const clone = await prepareClone(host, sandbox, { url: repo.url, path, branch: repo.branch });
     const { promise, resolve: ended } = Promise.withResolvers<void>();
 
-    await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, AbortSignal.timeout(10_000), {
+    await sandbox.dispatch(`cd ${quote(clone.root)}\n${clone.script}`, timeoutSignal(10_000), {
       ended,
-      signal: AbortSignal.any([closing, AbortSignal.timeout(CLONE_TIMEOUT_SECONDS * 1000)]),
+      signal: AbortSignal.any([closing, timeoutSignal(CLONE_TIMEOUT_SECONDS * 1000)]),
     });
     await promise;
     closing.throwIfAborted();

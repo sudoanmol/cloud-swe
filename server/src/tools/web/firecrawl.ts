@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { timeoutSignal } from '../../lib/concurrency.ts';
 import { logCallFailed } from '../../lib/errors.ts';
 
 export type SearchBody = {
@@ -90,7 +91,7 @@ async function post<T extends z.ZodType>(
   body: SearchBody | FetchBody,
   signal: AbortSignal | undefined,
 ): Promise<Fetched<z.infer<T>>> {
-  const timeout = AbortSignal.timeout(upstreamMs + headroomMs);
+  const timeout = timeoutSignal(upstreamMs + headroomMs);
 
   try {
     const response = await fetch(API + path, {

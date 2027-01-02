@@ -92,6 +92,64 @@
         "typescript/no-unsafe-return": "off",
         "eslint/no-console": "off"
       }
+    },
+    {
+      "files": ["server/src/**"],
+      "rules": {
+        "eslint/no-restricted-globals": [
+          "error",
+          {
+            "name": "setTimeout",
+            "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)."
+          },
+          {
+            "name": "setInterval",
+            "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)."
+          },
+          {
+            "name": "setImmediate",
+            "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)."
+          }
+        ],
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "node:timers", "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)." },
+              {
+                "name": "node:timers/promises",
+                "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)."
+              },
+              { "name": "timers", "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)." },
+              {
+                "name": "timers/promises",
+                "message": "Use Effect timers or lib/concurrency.ts (server/AGENTS.md)."
+              }
+            ]
+          }
+        ],
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "object": "Bun",
+            "property": "sleep",
+            "message": "Use Effect sleeps or lib/concurrency.ts (server/AGENTS.md)."
+          },
+          {
+            "object": "AbortSignal",
+            "property": "timeout",
+            "message": "Use timeoutSignal from lib/concurrency.ts, so timeouts go through one place."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["server/src/lib/**"],
+      "rules": {
+        "eslint/no-restricted-globals": "off",
+        "eslint/no-restricted-imports": "off",
+        "eslint/no-restricted-properties": "off"
+      }
     }
   ]
 }

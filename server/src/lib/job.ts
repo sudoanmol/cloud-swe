@@ -1,7 +1,7 @@
 // Work the server repeats on a timer. Nothing about a job is stored: after a restart, whoever owns the work it was
 // doing starts it again.
 
-import { Deferred, Effect, Exit, Fiber } from 'effect';
+import { Clock, Deferred, Effect, Exit, Fiber } from 'effect';
 
 import { tryAsync } from './concurrency.ts';
 import { logFault } from './errors.ts';
@@ -42,7 +42,7 @@ export class Job {
       return;
     }
 
-    if (Date.now() + this.#firstAfterMs < this.#waiting.at) {
+    if (Effect.runSync(Clock.currentTimeMillis) + this.#firstAfterMs < this.#waiting.at) {
       this.#nextDelay = this.#firstAfterMs;
       Deferred.doneUnsafe(this.#waiting.wake, Exit.void);
     }
@@ -66,7 +66,8 @@ export class Job {
 
       while (delay !== undefined && !this.#stopped) {
         const wake = Deferred.makeUnsafe<void>();
-        this.#waiting = { at: Date.now() + delay, wake };
+        const now = yield* Clock.currentTimeMillis;
+        this.#waiting = { at: now + delay, wake };
         this.#nextDelay = undefined;
         yield* Effect.raceFirst(Effect.sleep(delay), Deferred.await(wake)).pipe(
           Effect.ensuring(Effect.sync(() => void (this.#waiting = undefined))),

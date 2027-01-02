@@ -2,12 +2,13 @@
 // steps always happen in the same order. Import this before any code of the server: some of it keeps the functions it finds.
 
 import { mock } from 'bun:test';
-import * as files from 'node:fs/promises';
 
 const real = {
   Date,
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
+  setInterval: globalThis.setInterval,
+  clearInterval: globalThis.clearInterval,
   setImmediate: globalThis.setImmediate,
   sleep: Bun.sleep,
   timeout: AbortSignal.timeout.bind(AbortSignal),
@@ -27,7 +28,7 @@ type Timer = { at: number; order: number; fire: () => void; isServers: boolean }
 
 // Read by the timers and dates of everything in this process, which no test can hand a time to.
 let current: Time | undefined;
-// Files, keys and the bodies of answers are for real, and take real time.
+// Keys and the bodies of answers are for real, and take real time.
 let atWork = 0;
 
 function real_<A extends unknown[], T>(work: (...given: A) => Promise<T>) {
@@ -104,6 +105,13 @@ export class Time {
       await new Promise<void>((resolve) => real.setImmediate(resolve));
       quiet = this.#activity === before && atWork === 0 ? quiet + 1 : 0;
     }
+  }
+
+  /** Waits briefly in real time for any tracked native work (`crypto.subtle`, body decode) to settle before disposal. */
+  async drainReal(maxMs = 500) {
+    const began = real.now();
+
+    while (atWork > 0 && real.now() - began < maxMs) await new Promise<void>((resolve) => real.setImmediate(resolve));
   }
 
   #next(until: number) {
@@ -186,6 +194,12 @@ Object.assign(globalThis, {
   Date: MadeUpDate,
   setTimeout: setTimer,
   clearTimeout: clearTimer,
+  setInterval: (...args: Parameters<typeof setInterval>) => {
+    if (current) throw new Error('Untracked timer in random test: setInterval is not allowed');
+
+    return real.setInterval(...args);
+  },
+  clearInterval: real.clearInterval,
   setImmediate: (fire: (...args: unknown[]) => void, ...args: unknown[]) => {
     current?.stir();
 
@@ -204,15 +218,27 @@ AbortSignal.timeout = (ms) => {
   return controller.signal;
 };
 
-for (const name of ['importKey', 'sign'] as const) {
-  const original = crypto.subtle[name].bind(crypto.subtle) as (...given: unknown[]) => Promise<unknown>;
-  Object.defineProperty(crypto.subtle, name, { value: real_(original) });
+// Track every WebCrypto method so no new signing/hashing call can slip past `settle()`.
+const subtleProto: object = Object.getPrototypeOf(crypto.subtle);
+
+for (const name of Object.getOwnPropertyNames(subtleProto)) {
+  if (name === 'constructor') continue;
+  const original: unknown = Reflect.get(subtleProto, name);
+  if (typeof original !== 'function') continue;
+
+  Object.defineProperty(crypto.subtle, name, {
+    value: real_((...given: unknown[]) =>
+      (original as (...args: unknown[]) => Promise<unknown>).apply(crypto.subtle, given),
+    ),
+  });
 }
 
 // Not `text`, with which the server also listens to a command for as long as it runs.
 for (const { prototype } of [Request, Response])
-  for (const name of ['json', 'arrayBuffer'] as const) {
+  for (const name of ['json', 'arrayBuffer', 'bytes', 'blob', 'formData'] as const) {
     const original = prototype[name] as (this: unknown) => Promise<unknown>;
+    if (typeof original !== 'function') continue;
+
     Object.defineProperty(prototype, name, {
       value(this: unknown) {
         return real_(() => original.call(this))();
@@ -220,14 +246,40 @@ for (const { prototype } of [Request, Response])
     });
   }
 
-const { mkdir, open, readFile, rename, rm } = files;
-void mock.module('node:fs/promises', () => ({
-  ...files,
-  mkdir: real_(mkdir),
-  open: real_(open),
-  readFile: real_(readFile),
-  rename: real_(rename),
-  rm: real_(rm),
-}));
+const TIMERS_INTEROP = new Set<PropertyKey>(['default', '__esModule', 'then', Symbol.toStringTag]);
 
-void mock.module('node:timers/promises', () => ({ setTimeout: sleep, default: { setTimeout: sleep } }));
+/** Fail-closed `node:timers/promises` replacement: only `setTimeout` is allowed. */
+export const fakeTimersPromises = new Proxy(
+  { setTimeout: sleep },
+  {
+    get(target, prop, receiver) {
+      if (prop === 'default') return target;
+      if (Reflect.has(target, prop) || TIMERS_INTEROP.has(prop) || typeof prop === 'symbol')
+        return Reflect.get(target, prop, receiver);
+
+      throw new Error(`Untracked timer in random test: timers/promises.${String(prop)} is not allowed`);
+    },
+  },
+);
+
+void mock.module('node:timers/promises', () => fakeTimersPromises);
+
+// Any direct `node:fs/promises` call outside `process.ts`'s `MemoryFs` (e.g. from a dependency) fails loud during a run.
+void mock.module(
+  'node:fs/promises',
+  () =>
+    new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          if (TIMERS_INTEROP.has(prop) || typeof prop === 'symbol') return undefined;
+
+          return () => {
+            throw new Error(
+              `Untracked async I/O in random test: direct node:fs/promises.${String(prop)} is not allowed`,
+            );
+          };
+        },
+      },
+    ),
+);

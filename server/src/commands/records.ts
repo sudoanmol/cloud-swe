@@ -1,11 +1,12 @@
 import { OperationId, RunId, Timestamp, ToolCallId } from '@cloud-swe/protocol';
-import { type Duration, Effect, Schedule } from 'effect';
+import { Clock, type Duration, Effect, Schedule } from 'effect';
 import { z } from 'zod';
 
 import { decode, encode } from '../db/state.ts';
 import type { CallRef } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import type { ToolHost } from '../harness/tool-host.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logEvent } from '../lib/errors.ts';
 import { recordsAt, type Sandbox } from '../sandboxes/index.ts';
 import { FileError } from '../sandboxes/provider.ts';
@@ -142,7 +143,7 @@ export const logOf = ({ store }: Pick<ToolHost, 'store'>, { identity }: Pick<She
 
 export async function writeCancelMarker(sandbox: Sandbox, identity: CommandRecord['identity']) {
   try {
-    await sandbox.write(commandPrefix(sandbox, identity) + '.cancel', 'cancel', AbortSignal.timeout(5000));
+    await sandbox.write(commandPrefix(sandbox, identity) + '.cancel', 'cancel', timeoutSignal(5000));
   } catch (error) {
     // A missing sandbox runs nothing, so there is nothing left to stop.
     if (!(error instanceof FileError && error.code === 'not_found')) throw error;
@@ -154,7 +155,7 @@ export async function readProgress(sandbox: Sandbox, identity: CommandRecord['id
   let text: string;
 
   try {
-    text = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', AbortSignal.timeout(5000));
+    text = await sandbox.readText(commandPrefix(sandbox, identity) + '.json', timeoutSignal(5000));
   } catch (error) {
     if (error instanceof FileError && error.code === 'not_found') return null;
     throw error;
@@ -189,15 +190,16 @@ function nextBeat(
   sandbox: Sandbox,
   identity: OpenRecord['identity'],
   from: ShellProgress | null,
+  clock?: Clock.Clock,
 ): Promise<ShellProgress | undefined> {
   const last = from?.kind === 'running' ? from.heartbeat : -1;
-
-  return Effect.promise(() => readProgress(sandbox, identity)).pipe(
+  const beat = Effect.promise(() => readProgress(sandbox, identity)).pipe(
     Effect.map((next) => (next && (next.kind === 'exited' || next.heartbeat > last) ? next : undefined)),
     Effect.delay('250 millis'),
     Effect.repeat({ until: Boolean, schedule: Schedule.during(host.env.COMMAND_CONFIRM_MS) }),
-    Effect.runPromise,
   );
+
+  return Effect.runPromise(clock ? Effect.provideService(beat, Clock.Clock, clock) : beat);
 }
 
 type Look = { progress: ShellProgress | null; verdict: Verdict };
@@ -206,16 +208,17 @@ type Look = { progress: ShellProgress | null; verdict: Verdict };
  * Reads what the supervisor of an open command last reported and says what it means. Throws when the sandbox can't be
  * reached, which says nothing about the command. `prove` says when to watch the heartbeat move before trusting the
  * read: on `silence`, or also when the command looks alive (`always`). `never` is for a command already asked to stop:
- * its marker ends it either way, and a cancel shouldn't wait longer.
+ * its marker ends it either way, and a cancel shouldn't wait longer. `clock` is the clock its timers run on.
  */
 export async function look(
   host: ToolHost,
   sandbox: Sandbox,
   record: OpenRecord,
   limits: ProgressLimits,
-  { reachedAt, prove }: { reachedAt?: number; prove: 'never' | 'silence' | 'always' },
+  { reachedAt, prove, clock }: { reachedAt?: number; prove: 'never' | 'silence' | 'always'; clock?: Clock.Clock },
 ): Promise<Look> {
   const { identity } = record;
+  const now = () => clock?.currentTimeMillisUnsafe() ?? Date.now();
 
   // It ran in one that was replaced since, and knows nothing of this one.
   if (identity.workspaceId !== sandbox.id) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
@@ -229,12 +232,12 @@ export async function look(
     return { progress: null, verdict: { kind: 'sandbox_deleted' } };
   }
 
-  const verdict = judge(record, progress, limits, Date.now(), reachedAt);
+  const verdict = judge(record, progress, limits, now(), reachedAt);
 
   if (verdict.kind !== 'silent' && !(prove === 'always' && progress?.kind === 'running')) return { progress, verdict };
-  const moved = prove === 'never' ? undefined : await nextBeat(host, sandbox, identity, progress);
+  const moved = prove === 'never' ? undefined : await nextBeat(host, sandbox, identity, progress, clock);
 
-  if (moved) return { progress: moved, verdict: { kind: 'reported', progress: moved, at: Date.now() } };
+  if (moved) return { progress: moved, verdict: { kind: 'reported', progress: moved, at: now() } };
 
   // A deleted sandbox answers a read like a missing file, so ask before calling the command silent.
   if (await sandboxDeleted(host, sandbox.id)) return { progress: null, verdict: { kind: 'sandbox_deleted' } };
@@ -251,10 +254,11 @@ async function reconcileCommand(
   operation: CommandOperation,
   limits: ProgressLimits,
   reachedAt: number,
+  clock?: Clock.Clock,
 ): Promise<{ operation: CommandOperation; progress: ShellProgress | null }> {
   if (!isOpen(operation)) return { operation, progress: lastReport(host, operation) ?? null };
   const prove = operation.record.stoppedBy ? 'never' : 'silence';
-  const seen = await look(host, sandbox, operation.record, limits, { reachedAt, prove });
+  const seen = await look(host, sandbox, operation.record, limits, { reachedAt, prove, clock });
 
   if (seen.verdict.kind === 'waiting') return { operation, progress: seen.progress };
 
@@ -314,23 +318,32 @@ export function pollCommand(
     return Effect.raceFirst(spaced, heard);
   });
 
-  const read = Effect.tryPromise(async () => {
-    reachedAt ??= Date.now();
-    let result: Awaited<ReturnType<typeof reconcileCommand>>;
+  const read = Effect.clockWith((clock) =>
+    Effect.tryPromise(async () => {
+      reachedAt ??= clock.currentTimeMillisUnsafe();
+      let result: Awaited<ReturnType<typeof reconcileCommand>>;
 
-    try {
-      result = await reconcileCommand(host, sandbox, operation, options.limits ?? watchingLimits(host.env), reachedAt);
-    } catch (error) {
-      reachedAt = undefined;
-      throw error;
-    }
+      try {
+        result = await reconcileCommand(
+          host,
+          sandbox,
+          operation,
+          options.limits ?? watchingLimits(host.env),
+          reachedAt,
+          clock,
+        );
+      } catch (error) {
+        reachedAt = undefined;
+        throw error;
+      }
 
-    operation = result.operation;
+      operation = result.operation;
 
-    if (result.progress) options.onProgress?.(result.progress);
+      if (result.progress) options.onProgress?.(result.progress);
 
-    return result;
-  }).pipe(Effect.retry({ schedule: READ_BACKOFF }));
+      return result;
+    }),
+  ).pipe(Effect.retry({ schedule: READ_BACKOFF }));
 
   const poll = pause.pipe(Effect.andThen(read), Effect.repeat({ while: (result) => isOpen(result.operation) }));
 

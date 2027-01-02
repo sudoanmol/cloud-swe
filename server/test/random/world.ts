@@ -11,6 +11,7 @@ import { call, headers } from '../support/rig.ts';
 import { Boxes, HOST_URL, workText } from './boxes.ts';
 import { ignoreCommits, onCommit } from './commits.ts';
 import { dispatch } from './dispatch.ts';
+import { MemoryFs } from './memory-fs.ts';
 import type { Scripted, Step, Turn } from './steps.ts';
 import { Time } from './time.ts';
 
@@ -37,6 +38,7 @@ type Server = {
   services: InstanceType<ServerCode['Services']>;
   app: ReturnType<ServerCode['api']>;
   folder: string;
+  kill: () => void;
 };
 
 const HOUR = 3_600_000;
@@ -91,6 +93,7 @@ export class World {
   readonly #open = new Set<Ask>();
   readonly #last = new Map<string, { asked: Asked; at: number; beginning: string }>();
   readonly #folder = mkdtempSync(join(tmpdir(), 'cloud-swe-random-'));
+  readonly #fs = new MemoryFs(this.#folder);
   #folders = 0;
   readonly #console = console.error;
   readonly #random: () => number;
@@ -158,7 +161,13 @@ export class World {
   }
 
   #open_(folder: string, isNew: boolean) {
-    const { api, readEnv, Services } = newProcess();
+    let isAlive = true;
+    const { api, readEnv, Services } = newProcess({
+      fs: this.#fs,
+      onError: (line) => {
+        if (isAlive) this.#logged(line);
+      },
+    });
     const env = readEnv({
       ...settings,
       DATA_DIR: folder,
@@ -170,7 +179,14 @@ export class World {
     const services = new Services(env);
     services.db.sql.run('PRAGMA synchronous = OFF');
     if (isNew) signIn(services);
-    this.#server = { services, app: api(services), folder };
+    this.#server = {
+      services,
+      app: api(services),
+      folder,
+      kill: () => {
+        isAlive = false;
+      },
+    };
     this.#isClosing = false;
     if (this.#crashing) this.#armCrash();
     services.sessions.start();
@@ -189,6 +205,7 @@ export class World {
     if (!server) return;
     this.#crashing = undefined;
     ignoreCommits();
+    server.kill();
     this.#isDead = true;
     this.note('the server crashes');
     const image = server.services.db.sql.serialize();
@@ -218,6 +235,7 @@ export class World {
     await this.time.pass(15_000, () => isClosed);
     if (this.#server !== server) return;
     if (!isClosed) throw new Error('The server does not close within 15 seconds');
+    server.kill();
     this.#server = undefined;
     this.time.dropServers();
     this.boxes.forgetListeners();
@@ -903,9 +921,31 @@ export class World {
     ignoreCommits();
     const server = this.#server;
     this.#server = undefined;
+    this.#isDead = true;
+    this.#isClosing = true;
+    server?.kill();
+
+    // Interrupt running fibers/jobs before tearing down SQLite so nothing from a failed run leaks into `explain()`.
+    if (server) {
+      let isClosed = false;
+      void server.services
+        .close()
+        .catch(() => undefined)
+        .finally(() => {
+          isClosed = true;
+          this.time.stir();
+        });
+      await this.time.pass(5_000, () => isClosed).catch(() => undefined);
+    }
+
     this.time.dropServers();
     await this.time.settle().catch(() => undefined);
-    server?.services.db.sql.close();
+    await this.time.drainReal();
+    try {
+      server?.services.db.sql.close();
+    } catch {
+      // Already closed by `services.close()`.
+    }
     this.time[Symbol.dispose]();
     Math.random = real.random;
     crypto.randomUUID = real.uuid;

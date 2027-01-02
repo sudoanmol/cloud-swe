@@ -5,6 +5,7 @@ import { syncSandbox } from '../environments/sync.ts';
 import type { Diagnostic } from '../harness/entries.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import { handOver } from './background.ts';
 import {
@@ -71,7 +72,7 @@ async function start(
 
   try {
     const command = supervisorCommand(sandbox, operation.record.identity, input, envPath);
-    await sandbox.dispatch(command, AbortSignal.timeout(5000), { ended: heard.resolve, signal: connection });
+    await sandbox.dispatch(command, timeoutSignal(5000), { ended: heard.resolve, signal: connection });
   } catch {
     // A failed receipt does not mean dispatch failed. Inspect this UUID; never resend the shell command.
     heard.resolve();

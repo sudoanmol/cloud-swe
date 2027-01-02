@@ -5,6 +5,7 @@ import { Buffer } from 'node:buffer';
 import { WorkspaceId } from '@cloud-swe/protocol';
 import { z } from 'zod';
 
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { isRefusal, WorkspaceError } from './errors.ts';
 import { errorName } from './guest.ts';
 import {
@@ -126,12 +127,12 @@ function open(env: ProviderKeys, sandboxId: string): SandboxApi {
       void response.text().then(listener.ended, listener.ended);
     },
     exec: async (command, timeoutMs) => {
-      const response = await request('/exec', AbortSignal.timeout(timeoutMs + 5000), { command, timeoutMs });
+      const response = await request('/exec', timeoutSignal(timeoutMs + 5000), { command, timeoutMs });
 
       return DockerExecResult.parse(await response.json());
     },
     setHeaders: async (headers) => {
-      await request('/headers', AbortSignal.timeout(10_000), { headers });
+      await request('/headers', timeoutSignal(10_000), { headers });
     },
   };
 }

@@ -1,3 +1,4 @@
+import { timeoutSignal } from '../../lib/concurrency.ts';
 import { type Sandbox, sandboxPath, type Start } from '../../sandboxes/index.ts';
 import { FileError, statusError } from '../../sandboxes/provider.ts';
 
@@ -22,7 +23,7 @@ const spellings = (path: string) => [
 ];
 
 /** A limit for one file operation, which starts when the sandbox is there: starting one may take longer. */
-export const brief = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+export const brief = (signal: AbortSignal) => AbortSignal.any([signal, timeoutSignal(5_000)]);
 
 export type FoundFile = { path: string; absolute: string; info: Awaited<ReturnType<Sandbox['info']>> };
 

@@ -8,7 +8,7 @@ import { Transcript } from '../harness/store.ts';
 import { thread, waitsFor } from '../harness/threads.ts';
 import { through } from '../harness/tool-call.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
-import { untilAborted } from '../lib/concurrency.ts';
+import { timeoutSignal, untilAborted } from '../lib/concurrency.ts';
 import { logFault, renderMessage } from '../lib/errors.ts';
 import { quote } from '../lib/text.ts';
 import { platformPath, type Sandbox } from '../sandboxes/index.ts';
@@ -53,7 +53,7 @@ const PACKED = /^([0-9a-f]{40,64}) (\S+) (\d+) (\d+)(?: (.*))?$/;
 const TOO_LARGE = 'too large';
 
 const within = (signal: AbortSignal | undefined) =>
-  AbortSignal.any([AbortSignal.timeout(PACK_MS), ...(signal ? [signal] : [])]);
+  AbortSignal.any([timeoutSignal(PACK_MS), ...(signal ? [signal] : [])]);
 
 type Given = Pick<StoredRepo, 'path'> & { start: NonNullable<StoredRepo['start']> };
 
@@ -376,7 +376,7 @@ type Bringing = {
  * for the end of its report. When that fails it says why, and how to try again. Only a stop of the server makes it throw.
  */
 export async function bringCommits(host: ToolHost, id: string, { isWanted, stopped }: Bringing): Promise<string> {
-  const late = AbortSignal.timeout(HANDOVER_MS);
+  const late = timeoutSignal(HANDOVER_MS);
   const signal = AbortSignal.any([stopped, late]);
 
   try {

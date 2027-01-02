@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import type { Credentials } from '../account/credentials.ts';
 import type { ModelLists } from '../account/model-lists.ts';
 import type { Env } from '../env.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import type { Job } from '../lib/job.ts';
 import type { Sandbox, Start } from '../sandboxes/index.ts';
 import type { Workspaces } from '../sandboxes/lifecycle.ts';
@@ -74,7 +75,7 @@ export async function startOf({ store }: Pick<ToolHost, 'store'>, sandbox: Sandb
   const from = posix.join(home, session.worktree.path);
 
   if (!session.worktree.isGone) {
-    const info = await sandbox.info(from, AbortSignal.timeout(5_000)).catch((error: unknown) => {
+    const info = await sandbox.info(from, timeoutSignal(5_000)).catch((error: unknown) => {
       if (error instanceof FileError && error.code === 'not_found') return undefined;
       throw new Error(`Your worktree ~/${session.worktree?.path} could not be looked at; try again`, { cause: error });
     });

@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { decode, encode, type StateDb } from '../db/state.ts';
 import { sandboxDiskKey } from '../db/vault.ts';
 import type { Env } from '../env.ts';
-import { oneAtATime } from '../lib/concurrency.ts';
+import { oneAtATime, timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed, parse, refusal } from '../lib/errors.ts';
 import { type Handler, parseBody, type Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
@@ -76,7 +76,7 @@ const REVOKE_MS = 10_000;
 
 /** Has OpenAI forget a sign-in. It counts here no more either way. */
 async function revoke({ refresh, clientId }: z.infer<typeof Tokens>): Promise<void> {
-  const signal = AbortSignal.timeout(REVOKE_MS);
+  const signal = timeoutSignal(REVOKE_MS);
 
   try {
     const addresses = await (await fetch(OPENAI_ADDRESSES, { signal })).json();

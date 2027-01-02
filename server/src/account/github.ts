@@ -4,6 +4,7 @@ import { importPKCS8, SignJWT } from 'jose';
 import { z } from 'zod';
 
 import type { Env } from '../env.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { logCallFailed } from '../lib/errors.ts';
 
 // Resolved at sign-in from the allowed GitHub account; identity values are not secrets and may enter a sandbox.
@@ -27,7 +28,7 @@ export class GitHubError extends Error {
 
 /** One request to GitHub. The text of its own errors is never surfaced. */
 async function send<S extends z.ZodType>(schema: S, url: string, init: RequestInit): Promise<z.output<S>> {
-  const response = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(15_000) }).catch(() => {
+  const response = await fetch(url, { ...init, redirect: 'manual', signal: timeoutSignal(15_000) }).catch(() => {
     logCallFailed('github', { status: 0 });
     throw new GitHubError(0);
   });

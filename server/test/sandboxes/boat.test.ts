@@ -757,11 +757,16 @@ test('a call that waits on after the start of another call failed still says so'
   const ask = () =>
     room.ask({ sessionId: 'chat', workspaceId: 'sandbox' }, attempt, (why) => why, { signal: stop.signal });
   const first = ask();
-  await Bun.sleep(20);
+  await waitFor(
+    () => room.waitOf('sandbox')?.for,
+    (why) => why === 'sandbox',
+  );
   const second = assert.rejects(ask(), { name: 'AbortError' });
   await first;
-  await Bun.sleep(100);
-  assert.equal(room.waitOf('sandbox')?.for, 'sandbox');
+  await waitFor(
+    () => room.waitOf('sandbox')?.for,
+    (why) => why === 'sandbox',
+  );
   stop.abort();
   await second;
 });
@@ -905,9 +910,13 @@ test('a sandbox that was made and failed is no sign that Boat has machines again
     await waits(rig, id);
   }
 
-  await Bun.sleep(4000);
-  const renewed = rig.requests('PATCH', new RegExp(`/${double.of(awake.workspace.id)?.id}$`)).length;
-  assert.equal(renewed, 1, 'it is one outage');
+  const renewed = () => rig.requests('PATCH', new RegExp(`/${double.of(awake.workspace.id)?.id}$`)).length;
+  const started = Date.now();
+  await waitFor(renewed, (count) => count >= 1);
+  // A quiet period: the outage renews each awake sandbox once, and the refused chats don't start in a loop.
+  const left = 4000 - (Date.now() - started);
+  if (left > 0) await Bun.sleep(left);
+  assert.equal(renewed(), 1, 'it is one outage');
   assert.ok(double.starts.length < 20, `${double.starts.length} starts were asked for`);
 });
 
@@ -1125,16 +1134,21 @@ test('a key that changes while a tunnel opens is the one it has then', async () 
   const box = double.of(workspace.id)?.id ?? '';
   const asked = (path: string) => rig.requests('PUT', new RegExp(`/sandboxes/${box}${path}$`)).length;
   double.tunnels.clear();
-  double.connectMs = 400;
   const [opens, sets] = [asked(''), asked('/headers')];
-  const run = rig.run(id, 'again', rig.bash('true'));
-  await waitFor(() => asked('') > opens, Boolean);
   const access = { hosts: ['api.example.test'], header: 'Authorization', format: 'Bearer {key}' };
   const change = (value: string) => setNetworkSecret(rig.services().db, 'dev', 'KEY', { value, ...access });
   const headers = () => JSON.stringify(double.tunnels.get(box)?.headers);
   // The open tunnel is given the newer one, which takes so long that the newest gets there first.
-  const [arrives, acts] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const [opened, arrives, acts] = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+  ];
   rig.setIntercept(async (request) => {
+    if (request.host === 'tunnels' && request.method === 'PUT' && request.path.endsWith(`/sandboxes/${box}`)) {
+      await opened.promise;
+    }
+
     if (request.path.endsWith('/headers') && double.tunnels.has(box) && request.body.includes('newer-one')) {
       arrives.resolve();
       await acts.promise;
@@ -1142,9 +1156,12 @@ test('a key that changes while a tunnel opens is the one it has then', async () 
 
     return double.intercept(request);
   });
+  const run = rig.run(id, 'again', rig.bash('true'));
+  await waitFor(() => asked('') > opens, Boolean);
   change('newer-one');
   await waitFor(() => asked('/headers') > sets, Boolean);
   assert.equal(double.tunnels.has(box), false, 'it still opens');
+  opened.resolve();
   await arrives.promise;
   change('newest-one');
   await waitFor(headers, (now) => now.includes('newest-one'));

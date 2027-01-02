@@ -124,21 +124,26 @@ async function survives(
 }
 
 test('an outage past the silence limit, then an old heartbeat, does not end a running command', async () => {
-  let stale: string | undefined;
+  let stale = '';
+  let capturedAt: number | undefined;
   let replayed = false;
 
-  await survives('sleep 5; printf finished', async (sinceDispatch, forward) => {
-    if (sinceDispatch < 600) {
+  await survives('sleep 5; printf finished', async (_sinceDispatch, forward) => {
+    // The first look that reads the progress file is the one whose heartbeat the outage hides.
+    if (capturedAt === undefined) {
       const response = await forward();
-      stale = await response.text();
+      const text = await response.text();
+      if (!response.ok) return new Response(text, { status: response.status });
+      stale = text;
+      capturedAt = Date.now();
 
-      return new Response(stale, { status: response.status });
+      return new Response(text, { status: response.status });
     }
 
     // Longer than the configured 2.5 s silence limit, then one read that still shows the heartbeat from before it.
-    if (sinceDispatch < 3_200) return new Response('sandbox unreachable', { status: 503 });
+    if (Date.now() - capturedAt < 3_200) return new Response('sandbox unreachable', { status: 503 });
 
-    if (replayed || stale === undefined) return undefined;
+    if (replayed) return undefined;
     replayed = true;
 
     return new Response(stale, { status: 200 });

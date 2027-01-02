@@ -20,6 +20,9 @@ export async function runAbortable<A>(effect: Effect.Effect<A, unknown>, signal?
 export const sleep = (duration: Duration.Input, signal?: AbortSignal): Promise<void> =>
   runAbortable(Effect.sleep(duration), signal);
 
+/** A signal that aborts with a `TimeoutError` once `ms` pass. The one place the server asks for one directly. */
+export const timeoutSignal = (ms: number): AbortSignal => AbortSignal.timeout(ms);
+
 /** Concurrent calls for one key share the first call's fiber until it settles. */
 export function singleFlight<T>() {
   const inFlight = new Map<string, Fiber.Fiber<T, unknown>>();

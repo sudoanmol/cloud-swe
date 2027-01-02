@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 
 import { z } from 'zod';
 
@@ -22,7 +23,52 @@ const Sent = z.looseObject({ max_tokens: z.number(), messages: z.array(z.unknown
 async function building(text = PROMPT, ...then: Said[]) {
   const rest = Array.from({ length: 20 }, () => ({ text: 'Done' }));
   const world = providers({ calls: [call('build', {})] }, ...then, ...rest);
-  answerFetch(world.outbound);
+  let inFlight = 0;
+
+  // Counts a model request until the server has read its whole answer, not only until it was sent.
+  const track = async (request: Request) => {
+    inFlight++;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      inFlight--;
+    };
+
+    try {
+      const response = await world.outbound(request);
+      if (!response?.body) {
+        finish();
+
+        return response;
+      }
+
+      const reader = response.body.getReader();
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const read = await reader.read();
+          if (cancelled) return;
+          if (read.done) {
+            finish();
+            controller.close();
+          } else controller.enqueue(read.value);
+        },
+        async cancel(reason) {
+          cancelled = true;
+          finish();
+          await reader.cancel(reason);
+        },
+      });
+
+      return new Response(body, { status: response.status, headers: response.headers });
+    } catch (error) {
+      finish();
+      throw error;
+    }
+  };
+
+  answerFetch(track);
   const done = Promise.withResolvers<void>();
 
   const build = defineTool({
@@ -73,10 +119,27 @@ async function building(text = PROMPT, ...then: Said[]) {
     },
     status: () => rig.input(operationId)?.status,
     sent: () => world.asked.map(({ body }) => Sent.parse(JSON.parse(body))),
-    /** Lets time pass, and whatever that sends be answered. */
-    wait: async (ms: number) => {
+    /**
+     * Lets time pass, and whatever that sends be answered. `sends` is how many new model requests the time should
+     * bring: zero is a quiet period, where a bug that sends too much should show up.
+     */
+    wait: async (ms: number, sends = 0) => {
+      const before = world.asked.length;
       await rig.pass(ms);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      if (sends > 0)
+        await waitFor(
+          () => world.asked.length,
+          (count) => count >= before + sends,
+        );
+      else await setTimeout(50);
+
+      await waitFor(
+        () => inFlight,
+        (count) => count === 0,
+      );
+      // Let the answer's continuation save what it paid and schedule the next wait before the clock moves again.
+      await setImmediate();
     },
     finish: async () => {
       done.resolve();
@@ -94,8 +157,8 @@ test('while a command runs, the last request is sent again before its prompt cac
   await using rig = await building();
   await rig.wait(4 * MINUTE);
   assert.equal(rig.sent().length, 1);
-  await rig.wait(MINUTE);
-  await rig.wait(4.5 * MINUTE);
+  await rig.wait(MINUTE, 1);
+  await rig.wait(4.5 * MINUTE, 1);
 
   const [first, ...again] = rig.sent();
   assert.equal(again.length, 2, 'once every four and a half minutes');
@@ -113,12 +176,12 @@ test('while a command runs, the last request is sent again before its prompt cac
 
 test('a cache that is lost while it is kept warm is logged', async () => {
   await using rig = await building(PROMPT, { text: 'Done', cached: 0 });
-  assert.match(await printed(() => rig.wait(4.5 * MINUTE)), /Prompt cache lost/);
+  assert.match(await printed(() => rig.wait(4.5 * MINUTE, 1), /Prompt cache lost/), /Prompt cache lost/);
 });
 
 test('a cache is kept for an hour at most', async () => {
   await using rig = await building();
-  for (let waited = 0; waited < 90; waited += 4.5) await rig.wait(4.5 * MINUTE);
+  for (let index = 1; index <= 20; index++) await rig.wait(4.5 * MINUTE, index <= 13 ? 1 : 0);
 
   assert.equal(rig.sent().length, 1 + 13);
 });
@@ -126,13 +189,13 @@ test('a cache is kept for an hour at most', async () => {
 test('one error does not end it, and two in a row do', async () => {
   const failed = { status: 529 };
   await using rig = await building(PROMPT, failed, { text: 'Done' }, failed, failed);
-  await rig.wait(4.5 * MINUTE);
+  await rig.wait(4.5 * MINUTE, 1);
   assert.equal(rig.sent().length, 2);
-  await rig.wait(5000);
+  await rig.wait(5000, 1);
   assert.equal(rig.sent().length, 3, 'it is tried again before the cache is lost');
 
-  await rig.wait(4.5 * MINUTE);
-  await rig.wait(5000);
+  await rig.wait(4.5 * MINUTE, 1);
+  await rig.wait(5000, 1);
   assert.equal(rig.sent().length, 5);
   await rig.wait(5000);
   await rig.wait(10 * MINUTE);
@@ -162,7 +225,7 @@ test('a chat that its command is to wake is kept warm until then, and is not at 
   await using rig = await building();
   rig.owesWake(true);
   await rig.finish();
-  await rig.wait(5 * MINUTE);
+  await rig.wait(5 * MINUTE, 1);
 
   const sent = rig.sent();
   assert.equal(sent.length, 3);
@@ -173,7 +236,7 @@ test('a chat that its command is to wake is kept warm until then, and is not at 
   rig.send('More');
   await rig.idle();
   assert.equal(rig.sent().length, 4);
-  await rig.wait(5 * MINUTE);
+  await rig.wait(5 * MINUTE, 1);
   assert.equal(rig.sent().length, 5, 'one request at a time, for the newest answer');
 
   rig.owesWake(false);

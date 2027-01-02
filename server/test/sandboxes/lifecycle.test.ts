@@ -62,19 +62,21 @@ test('keep-alive renews while a run is active, then sets the deadline of an idle
   await run;
   assert.match(rig.lastOutput(), /alive/);
 
-  // The final renewal fails once and is retried by the same job.
-  await waitFor(
-    () => deadlines(rig, id),
-    (list) => list.filter((ttl) => ttl === IDLE_TTL).length >= 2,
-  );
+  // The final renewal fails once and is retried by the same job. Wait until its answer has set the deadline too:
+  // a request is logged before the server has heard back from the provider.
+  const { workspace, left } = await waitFor(async () => {
+    const { workspace } = await rig.session(session.id);
+    const left = Date.parse(workspace.sleepsAt ?? '') - Date.now();
+    const idle = deadlines(rig, id).filter((ttl) => ttl === IDLE_TTL).length;
+
+    return idle >= 2 && Math.abs(left - IDLE_TTL * 1000) < 5000 ? { workspace, left } : undefined;
+  });
   const list = deadlines(rig, id);
   const during = list.slice(0, -2);
   assert.ok(during.length >= 3 && during.every((ttl) => ttl === ACTIVE_TTL), 'renewed every second while active');
   assert.deepEqual(list.slice(-2), [IDLE_TTL, IDLE_TTL]);
-
-  const { workspace } = await rig.session(session.id);
-  const left = Date.parse(workspace.sleepsAt ?? '') - Date.now();
   assert.ok(Math.abs(left - IDLE_TTL * 1000) < 5000, `it tells when it falls asleep: in ${left} ms`);
+  assert.ok(workspace.sleepsAt);
 
   // A quiet period: the keep-alive job must not renew again.
   await setTimeout(1500);

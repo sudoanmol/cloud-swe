@@ -9,6 +9,7 @@ import {
 } from '@cloud-swe/protocol/account';
 import { BranchName, canonicalRepoUrl, repoName } from '@cloud-swe/protocol/git';
 
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { apiError, logFault, parse, refusal } from '../lib/errors.ts';
 import { queryOf, type Routes } from '../lib/http.ts';
 import type { Services } from '../services.ts';
@@ -68,7 +69,7 @@ export const accountRoutes = ({ env, credentials }: Services): Routes => ({
     async GET() {
       const picture = await fromGitHub('Avatar', async () => {
         const answer = await fetch(`https://avatars.githubusercontent.com/u/${env.GITHUB_ALLOWED_USER_ID}?s=96&v=4`, {
-          signal: AbortSignal.timeout(AVATAR_TIMEOUT_MS),
+          signal: timeoutSignal(AVATAR_TIMEOUT_MS),
         });
 
         const type = answer.headers.get('Content-Type') ?? '';

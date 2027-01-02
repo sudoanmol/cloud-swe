@@ -1,5 +1,5 @@
 import { BACKGROUND_LIMITS, type BackgroundCommand } from '@cloud-swe/protocol/background';
-import { type Duration, Effect, Schedule } from 'effect';
+import { type Clock, type Duration, Effect, Schedule } from 'effect';
 
 import { decode } from '../db/state.ts';
 import { syncSandbox } from '../environments/sync.ts';
@@ -7,6 +7,7 @@ import { callKey, type Diagnostic } from '../harness/entries.ts';
 import type { SessionStore } from '../harness/session-store.ts';
 import { type ToolHost, toolWorkspace } from '../harness/tool-host.ts';
 import type { ToolCallContext } from '../harness/tools.ts';
+import { timeoutSignal } from '../lib/concurrency.ts';
 import { deterministicUuid } from '../lib/ids.ts';
 import type { Sandbox } from '../sandboxes/index.ts';
 import {
@@ -171,7 +172,7 @@ export async function startBackground(
   if (wakes) host.reconciler.watch();
 
   try {
-    await sandbox.dispatch(supervisorCommand(sandbox, row.record.identity, input, envPath), AbortSignal.timeout(5000));
+    await sandbox.dispatch(supervisorCommand(sandbox, row.record.identity, input, envPath), timeoutSignal(5000));
   } catch {
     // A failed receipt does not mean dispatch failed. A refresh inspects this ID; the command is never sent again.
   }
@@ -196,21 +197,23 @@ async function refreshBackground(
   sandbox: Sandbox,
   id: string,
   limits: ProgressLimits = watchingLimits(host.env),
+  clock?: Clock.Clock,
 ): Promise<Refreshed> {
   const row = readBackground(host.store, id);
 
   if (!row || !isOpenRow(row)) return { row, progress: null, changed: false };
+  const now = () => clock?.currentTimeMillisUnsafe() ?? Date.now();
 
   // A heartbeat newer than the last look proves the supervisor ran since then, not that it runs now: after a long gap
   // it may have died right after. The first look after a wake-up can also land before the next heartbeat.
-  const gap = Date.now() - Date.parse(row.checkedAt ?? row.startedAt) > watchingLimits(host.env).frozenMs;
-  const seen = await look(host, sandbox, row.record, limits, { prove: gap ? 'always' : 'silence' });
+  const gap = now() - Date.parse(row.checkedAt ?? row.startedAt) > watchingLimits(host.env).frozenMs;
+  const seen = await look(host, sandbox, row.record, limits, { prove: gap ? 'always' : 'silence', clock });
 
   // A stop asked for while the sandbox slept, or whose marker didn't arrive, is sent again until the command ends.
   if (row.record.stoppedBy && seen.verdict.kind !== 'sandbox_deleted' && seen.progress?.kind !== 'exited')
     await writeCancelMarker(sandbox, row.record.identity);
 
-  const next = move(host, id, seen.verdict, iso(Date.now()));
+  const next = move(host, id, seen.verdict, iso(now()));
 
   return { row: next, progress: seen.progress, changed: next?.record.kind !== row.record.kind };
 }
@@ -227,7 +230,11 @@ function settling(
     done = () => false,
   }: { limits: ProgressLimits; ms: number; every?: Duration.Input; done?: (row: Row) => boolean },
 ) {
-  return Effect.tryPromise(() => refreshBackground(host, sandbox, id, limits)).pipe(
+  const read = Effect.clockWith((clock) =>
+    Effect.tryPromise(() => refreshBackground(host, sandbox, id, limits, clock)),
+  );
+
+  return read.pipe(
     Effect.map(({ row }) => row),
     Effect.catch(() => Effect.sync(() => readBackground(host.store, id))),
     Effect.repeat({

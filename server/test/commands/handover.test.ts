@@ -179,7 +179,11 @@ test('a message sent into the run ends a wait, unless the command ends soon afte
   assert.match(await read(2), /How is it going\?/);
   assert.match(rig.lastOutput(), /begun go[^]*still running/);
 
-  await setTimeout(1_000);
+  // Let the answer call bash_output and start waiting before the steer ends its wait.
+  await waitFor(
+    () => rig.snapshot(id),
+    (snapshot) => snapshot.live.tools.some(({ name }) => name === 'bash_output'),
+  );
   await say('And now?', 'steer');
   assert.match(await read(3), /And now\?/);
   assert.match(rig.lastOutput(), /running\. Output bytes/);
@@ -205,7 +209,11 @@ test('a call that reads the end of a command is the only one to tell of it', asy
   });
   await rig.accepted(await rig.send(id, 'go'));
   await waitFor(() => rig.bodies[1]);
-  await setTimeout(1_000);
+  // Let the answer call bash_output and start waiting before the command ends.
+  await waitFor(
+    () => rig.snapshot(id),
+    (snapshot) => snapshot.live.tools.some(({ name }) => name === 'bash_output'),
+  );
   await letEnd(session, 'go');
   assert.equal((await rig.settled(id)).run.kind, 'completed');
   assert.match(rig.lastOutput(), /exited[^]*ended go/);

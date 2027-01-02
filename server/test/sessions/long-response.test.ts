@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 
 import { lifecycleRig } from '../support/lifecycle-rig.ts';
 import { modelAnswer, streamedAnswer } from '../support/model-answer.ts';
@@ -56,8 +55,11 @@ test('a restart during a generation retries it, so the run still completes', asy
 
   await rig.accepted(await rig.send(session.id, 'Write for a long time'));
   await waitFor(() => answers, Boolean);
-  // Let the answer stream briefly before the restart cuts it.
-  await setTimeout(400);
+  // Wait until the answer is streaming, then restart so it cuts the generation partway.
+  await waitFor(
+    async () => (await rig.snapshot(session.id)).live.message,
+    (message) => JSON.stringify(message).includes('part-0;'),
+  );
   await rig.restart();
 
   assert.equal((await rig.settled(session.id)).run.kind, 'completed');
