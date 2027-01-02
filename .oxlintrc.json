@@ -4,7 +4,7 @@
   },
   "plugins": ["oxc", "typescript", "unicorn", "node", "import", "promise"],
   "ignorePatterns": [".agents/**", ".claude/**", "web/src/routeTree.gen.ts"],
-  "jsPlugins": ["./scripts/lint-lists.mjs"],
+  "jsPlugins": ["./scripts/lint-lists.mjs", "./scripts/lint-tests.mjs"],
   "rules": {
     "eslint/complexity": [
       "error",
@@ -32,6 +32,7 @@
     "import/no-cycle": "error",
     "import/no-duplicates": "error",
     "lists/no-gaps": "error",
+    "tests/require-suppression-reason": "error",
     "typescript/consistent-type-imports": "error",
     "typescript/no-misused-promises": "error",
     "typescript/no-non-null-assertion": "error",
@@ -80,6 +81,41 @@
         "eslint/complexity": "off",
         "eslint/no-nested-ternary": "off",
         "eslint/max-lines": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.e2e.ts"],
+      "rules": {
+        "tests/no-polling-loop": "error",
+        "tests/no-real-time-wait": "error",
+        "tests/no-unreasoned-skip": "error",
+        "tests/no-wall-clock": "error"
+      }
+    },
+    {
+      "files": ["web/e2e/**", "web/test/**"],
+      "rules": {
+        "tests/no-frame-waits": "error",
+        "tests/no-real-time-wait": "error"
+      }
+    },
+    {
+      "files": ["server/test/live/**", "server/test/random/**", "server/test/support/**"],
+      "rules": {
+        "tests/no-real-time-wait": "off",
+        "tests/no-wall-clock": "off"
+      }
+    },
+    {
+      "files": ["server/test/random/**", "server/test/support/**"],
+      "rules": {
+        "tests/no-polling-loop": "off"
+      }
+    },
+    {
+      "files": ["web/e2e/speed.e2e.ts"],
+      "rules": {
+        "tests/no-wall-clock": "off"
       }
     },
     {

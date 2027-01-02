@@ -1,4 +1,4 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["eval.ts", "eval"]
+  "include": ["eval.ts", "eval", "lint-tests.test.ts"]
 }
